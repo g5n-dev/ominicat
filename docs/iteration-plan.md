@@ -31,6 +31,14 @@ This pass inspected kernel lifecycle and plugin creation, conversation policies 
 
 Only the excerpt repair is selected in this pass. Other candidates remain unimplemented; the live-provider trial still requires the explicit service configuration listed below. Before the repair, four of six initial unit tests and both positive wire tests failed. Java 17 coverage/SBOM verification then passed 350 tests with no failures, errors or skips, plus 512 runtime stress seeds; the final suite includes 12 new regression tests and 512 synthetic Unicode examples. See [PR #34](https://github.com/g5n-dev/ominicat/pull/34); all protected-main checks remain required at its current head.
 
+## WebSocket interruption ordering
+
+On `553ceb1`, a worker could pass the generation guard and enter JSON encoding before interruption, then submit the old output after acknowledgment. The loopback regression reproduced both a stale frame and a stale oversized output closing the socket with `1013` in observed and unobserved sessions. A separate event-loop fixture holds a previously submitted worker write and confirms acknowledgment follows it. The fix checks the active dispatch generation under the connection output monitor before budget rejection or write submission. The acknowledgment queues behind earlier writes on the Netty event loop. Previously queued acknowledgments also precede the close frame in normal drain and peer-close tests. Accepted `END` continues draining.
+
+Java 17 coverage/SBOM verification passed 434 tests and 512 stress seeds, including the worker scope and continuation fixtures. A same-host loopback smoke alternated baseline and candidate JARs in four fresh JVMs and validated 514,848 echo responses and resource drain. The candidate echo rate was lower and one fork had a higher p99. See the exact per-fork observations in the pull request. These local observations cover echo transport and guide regression checking. Linux archive results retain their original scope. See the [protocol](protocol.md#controls-cancellation-and-failure-events) and [WebSocket regressions](../ominicat-server/src/test/java/io/ominicat/server/OminiCatServerTest.java).
+
+For subsequent work, exercise retired `SessionInvocation` reachability in a session fixture before repairing its retained references. For full-duplex voice, validate a bounded provider continuation adapter while another input remains admissible, then use a chunked PCM fixture to measure first audio, cancellation and resource release. A single ordered FIFO remains appropriate for this repair. Changes to scheduling priority need a workload that exhibits starvation and an ordering policy that preserves drain and capacity.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

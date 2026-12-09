@@ -33,6 +33,8 @@ public final class PipelineSession implements AutoCloseable {
     private final ArrayDeque<AutoCloseable> cancellations = new ArrayDeque<>();
     private final CompletableFuture<Void> completion = new CompletableFuture<>();
     private final Thread worker;
+    // Only the worker reads and writes this dispatch scope.
+    private Pending activeDispatch;
     private State state = State.OPEN;
     private long generation;
     private boolean interruptPending;
@@ -150,6 +152,18 @@ public final class PipelineSession implements AutoCloseable {
             worker.interrupt();
             changed.signalAll();
         } finally { lock.unlock(); }
+    }
+
+    /**
+     * Checks the originating generation during a synchronous output sink call on
+     * this session's worker. Other threads and code outside frame dispatch get false.
+     * A transport that needs to order a write against its interruption command must
+     * serialize the check and write submission with that command.
+     */
+    public boolean isCurrentOutput() {
+        if (Thread.currentThread() != worker) return false;
+        Pending dispatch = activeDispatch;
+        return dispatch != null && valid(dispatch.generation());
     }
 
     private boolean valid(long frameGeneration) {
@@ -336,13 +350,19 @@ public final class PipelineSession implements AutoCloseable {
                     if (pending.frame() == null) {
                         drainCancellations();
                         pipeline.interruptProcessors();
-                    } else if (pipeline.hasAsync()) {
-                        pipeline.dispatchAsyncSession(pending.nextStage(), pending.frame(), output,
-                                () -> valid(pending.generation()),
-                                (processor, frame, nextStage) -> startAsync(processor, frame, nextStage, pending.generation()));
-                    } else pipeline.dispatchSession(0, pending.frame(), output, () -> valid(pending.generation()));
+                    } else {
+                        activeDispatch = pending;
+                        if (pipeline.hasAsync()) {
+                            pipeline.dispatchAsyncSession(pending.nextStage(), pending.frame(), output,
+                                    () -> valid(pending.generation()),
+                                    (processor, frame, nextStage) -> startAsync(processor, frame, nextStage, pending.generation()));
+                        } else pipeline.dispatchSession(0, pending.frame(), output, () -> valid(pending.generation()));
+                    }
                 } catch (Throwable failure) { error = failure; }
-                finally { Thread.interrupted(); }
+                finally {
+                    activeDispatch = null;
+                    Thread.interrupted();
+                }
                 lock.lock();
                 try {
                     totalProcessingNanos += System.nanoTime() - started;

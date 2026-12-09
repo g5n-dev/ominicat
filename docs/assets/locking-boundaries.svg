@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1310" viewBox="0 0 1440 1310" role="img" aria-labelledby="title desc">
 <title id="title">OminiCat — Locks guard state. Workers own execution.</title>
-<desc id="desc">Submitters, lifecycle callers and asynchronous emitters use the session ReentrantLock to update a bounded FIFO, generation and handles. Processor, output and cancellation calls run after this lock is released. Registry, observation, HTTP body and transport locks have separate scopes; this is not a lock-free runtime.</desc>
+<desc id="desc">Submitters, lifecycle callers and asynchronous emitters use the session ReentrantLock to update a bounded FIFO, generation and handles. Processor, output and cancellation calls run after this lock is released. The WebSocket output lock orders generation invalidation against write submission. The interrupt acknowledgment enters the Netty task queue after previously submitted writes.</desc>
 <defs><linearGradient id="background" x2="1" y2="1"><stop stop-color="#101e28"/><stop offset="1" stop-color="#0b1220"/></linearGradient>
 <pattern id="dots" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#6a91a8" opacity=".13"/></pattern>
 <marker id="arrow-teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#64d8c3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -55,7 +55,7 @@
 <text x="946" y="605" font-size="17" font-weight="400" fill="#64d8c3">Take pending work; release Ls</text>
 <rect x="56" y="628" width="1328" height="226" rx="18" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <text x="80" y="668" font-size="14" font-weight="700" fill="#64d8c3" letter-spacing="1.5">ONE OWNER WORKER</text>
-<text x="428" y="668" font-size="19" font-weight="400" fill="#9badc2">Stage entry and final output each check the originating generation.</text>
+<text x="428" y="668" font-size="19" font-weight="400" fill="#9badc2">Stage entry and sink entry check the originating generation.</text>
 <rect x="80" y="696" width="260" height="106" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <rect x="80" y="714" width="3" height="70" rx="1.5" fill="#64d8c3"/>
 <text x="102" y="730" font-size="21" font-weight="700" fill="#e4edf8">valid(g)</text>
@@ -74,12 +74,12 @@
 <rect x="1020" y="696" width="340" height="106" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <rect x="1020" y="714" width="3" height="70" rx="1.5" fill="#64d8c3"/>
 <text x="1042" y="730" font-size="21" font-weight="700" fill="#e4edf8">FrameSink / transport</text>
-<text x="1042" y="759" font-size="16" font-weight="400" fill="#9badc2">Output runs outside Ls</text>
-<text x="1042" y="784" font-size="16" font-weight="400" fill="#9badc2">Separate transport accounting</text>
+<text x="1042" y="759" font-size="16" font-weight="400" fill="#9badc2">Encode outside session lock</text>
+<text x="1042" y="784" font-size="16" font-weight="400" fill="#9badc2">Then check at write submission</text>
 <path d="M340 749H380" fill="none" stroke="#64d8c3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
 <path d="M680 749H720" fill="none" stroke="#64d8c3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
 <path d="M980 749H1020" fill="none" stroke="#64d8c3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
-<text x="80" y="834" font-size="18" font-weight="400" fill="#76adf7">SynchronousSink: invocation thread only; invalidate and detach delegate in finally.</text>
+<text x="80" y="834" font-size="18" font-weight="400" fill="#76adf7">Synchronous stage sinks accept output only on their invocation thread.</text>
 <text x="56" y="903" font-size="13" font-weight="700" fill="#9badc2" letter-spacing="1.5">SEPARATE LOCK SCOPES</text>
 <rect x="56" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <rect x="56" y="944" width="3" height="149" rx="1.5" fill="#e9b96e"/>
@@ -98,7 +98,7 @@
 <text x="986" y="960" font-size="23" font-weight="700" fill="#e4edf8">HTTP / transport</text>
 <text x="986" y="989" font-size="17" font-weight="400" fill="#9badc2">HTTP body: separate stateLock</text>
 <text x="986" y="1014" font-size="17" font-weight="400" fill="#9badc2">Netty output: outputLock + atomics</text>
-<text x="986" y="1039" font-size="17" font-weight="400" fill="#9badc2">Output lock is per connection.</text>
+<text x="986" y="1039" font-size="17" font-weight="400" fill="#9badc2">Serializes interrupt and write submission.</text>
 <rect x="56" y="1145" width="1328" height="65" rx="12" fill="#142536" stroke="#2a3f53" stroke-width="1.2"/>
 <text x="80" y="1185" font-size="21" font-weight="400" fill="#9badc2">Outside Ls does not mean outside every lock. Built-in HTTP stages remain synchronous.</text>
 <path d="M56 1237H1384" fill="none" stroke="#9badc2" stroke-width="0.6" stroke-linecap="round" stroke-linejoin="round"/>

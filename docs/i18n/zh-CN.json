@@ -1,4 +1,10 @@
 {
+  "Stage entry and sink entry check the originating generation.": "阶段入口和输出接收端入口都检查来源代际。",
+  "Encode outside session lock": "在会话锁外编码",
+  "Then check at write submission": "提交写入前复核代际",
+  "Synchronous stage sinks accept output only on their invocation thread.": "同步阶段的输出接收端仅允许所属调用线程使用。",
+  "Serializes interrupt and write submission.": "明确中断与写入提交的顺序。",
+  "Submitters, lifecycle callers and asynchronous emitters use the session ReentrantLock to update a bounded FIFO, generation and handles. Processor, output and cancellation calls run after this lock is released. The WebSocket output lock orders generation invalidation against write submission. The interrupt acknowledgment enters the Netty task queue after previously submitted writes.": "提交者、生命周期调用者和异步 emitter 使用会话锁更新有界 FIFO、代际及活跃句柄。处理、输出和取消调用在会话锁释放后执行。WebSocket 输出锁明确代际失效与写入提交的顺序。中断确认在先前提交的写入之后进入 Netty 任务队列。",
   "OminiCat — high-performance multimodal pipelines for Java 17+": "OminiCat — Java 17+ 高性能多模态流水线",
   "A geometric cat, flowing audio signal and modular pipeline on a midnight background.": "深色背景上的几何猫形标识、流动音频与模块化流水线。",
   "High-performance multimodal pipelines.": "高性能多模态会话流水线",

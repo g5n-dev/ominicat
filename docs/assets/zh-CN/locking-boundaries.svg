@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1310" viewBox="0 0 1440 1310" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">OminiCat — 锁保护状态，工作线程执行处理</title>
-<desc id="desc">提交方、生命周期调用方及异步输出方通过会话 ReentrantLock 更新有界 FIFO、代次与句柄；释放此锁后才调用处理器、输出与取消动作。注册表、观测、HTTP 响应体及传输各有独立锁范围；此运行时并非无锁实现。</desc>
+<desc id="desc">提交者、生命周期调用者和异步 emitter 使用会话锁更新有界 FIFO、代际及活跃句柄。处理、输出和取消调用在会话锁释放后执行。WebSocket 输出锁明确代际失效与写入提交的顺序。中断确认在先前提交的写入之后进入 Netty 任务队列。</desc>
 <defs><linearGradient id="background" x2="1" y2="1"><stop stop-color="#101e28" /><stop offset="1" stop-color="#0b1220" /></linearGradient>
 <pattern id="dots" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#6a91a8" opacity=".13" /></pattern>
 <marker id="arrow-teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L7 4L1 7" fill="none" stroke="#64d8c3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></marker>
@@ -56,7 +56,7 @@
 <text x="946" y="605" font-size="17" font-weight="400" fill="#64d8c3" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">取出待处理项，释放 Ls</text>
 <rect x="56" y="628" width="1328" height="226" rx="18" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <text x="80" y="668" font-size="14" font-weight="700" fill="#64d8c3" letter-spacing="1.5" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">单一所属工作线程</text>
-<text x="428" y="668" font-size="19" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">进入阶段与最终输出前，均检查来源代次。</text>
+<text x="428" y="668" font-size="19" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">阶段入口和输出接收端入口都检查来源代际。</text>
 <rect x="80" y="696" width="260" height="106" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <rect x="80" y="714" width="3" height="70" rx="1.5" fill="#64d8c3" />
 <text x="102" y="730" font-size="21" font-weight="700" fill="#e4edf8">valid(g)</text>
@@ -75,12 +75,12 @@
 <rect x="1020" y="696" width="340" height="106" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <rect x="1020" y="714" width="3" height="70" rx="1.5" fill="#64d8c3" />
 <text x="1042" y="730" font-size="21" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">FrameSink / 传输</text>
-<text x="1042" y="759" font-size="16" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">Ls 锁外执行输出</text>
-<text x="1042" y="784" font-size="16" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">传输预算独立计量</text>
+<text x="1042" y="759" font-size="16" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">在会话锁外编码</text>
+<text x="1042" y="784" font-size="16" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">提交写入前复核代际</text>
 <path d="M340 749H380" fill="none" stroke="#64d8c3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)" />
 <path d="M680 749H720" fill="none" stroke="#64d8c3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)" />
 <path d="M980 749H1020" fill="none" stroke="#64d8c3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)" />
-<text x="80" y="834" font-size="18" font-weight="400" fill="#76adf7" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">SynchronousSink：仅调用线程可用；finally 中使其失效并解除委托引用。</text>
+<text x="80" y="834" font-size="18" font-weight="400" fill="#76adf7" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">同步阶段的输出接收端仅允许所属调用线程使用。</text>
 <text x="56" y="903" font-size="13" font-weight="700" fill="#9badc2" letter-spacing="1.5" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">独立的锁范围</text>
 <rect x="56" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <rect x="56" y="944" width="3" height="149" rx="1.5" fill="#e9b96e" />
@@ -99,11 +99,11 @@
 <text x="986" y="960" font-size="23" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">HTTP / 传输</text>
 <text x="986" y="989" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">HTTP 响应体：独立 stateLock</text>
 <text x="986" y="1014" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">Netty 输出：outputLock + 原子量</text>
-<text x="986" y="1039" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">每个连接独立持有输出锁。</text>
+<text x="986" y="1039" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">明确中断与写入提交的顺序。</text>
 <rect x="56" y="1145" width="1328" height="65" rx="12" fill="#142536" stroke="#2a3f53" stroke-width="1.2" />
 <text x="80" y="1185" font-size="21" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">Ls 锁外不等于所有锁外；内置 HTTP 阶段仍同步执行。</text>
 <path d="M56 1237H1384" fill="none" stroke="#9badc2" stroke-width="0.6" stroke-linecap="round" stroke-linejoin="round" />
 <text x="56" y="1265" font-size="14" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">04 / 各锁独立界定范围；回调接纳不等于输出送达</text>
 <text x="1384" y="1265" font-size="14" font-weight="400" fill="#9badc2" text-anchor="end" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">源码：PipelineSession · Pipeline · 适配器</text>
 </g>
-<metadata id="ominicat-locale-source">{"geometrySha256": "02f84e9388b69bb96842b44fffac013cc8bcd7656b3002848dd7b9955de3aeb2", "language": "zh-CN", "recoveredGlyphLabels": 0, "sha256": "81c66fcf0255df8ff0af3fc57f9c5a14f53e173bb200d741f1561738d69d7bcc", "source": "docs/assets/locking-boundaries.svg"}</metadata></svg>
+<metadata id="ominicat-locale-source">{"geometrySha256": "02f84e9388b69bb96842b44fffac013cc8bcd7656b3002848dd7b9955de3aeb2", "language": "zh-CN", "recoveredGlyphLabels": 0, "sha256": "84f4e560eaa0b845f09f815bc7996a83a64b146a1bb315c3b086113a27233033", "source": "docs/assets/locking-boundaries.svg"}</metadata></svg>

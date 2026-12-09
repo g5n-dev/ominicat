@@ -51,6 +51,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -446,6 +447,8 @@ public final class OminiCatServer implements AutoCloseable {
         }
     }
 
+    private enum OutputKind { CONTROL, PIPELINE, INTERRUPT_ACK }
+
     private final class WsHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
         private final ActivitySession activity;
         private final AtomicLong pendingBytes = new AtomicLong();
@@ -495,7 +498,7 @@ public final class OminiCatServer implements AutoCloseable {
             if (incoming instanceof CloseWebSocketFrame close) {
                 beginClose(close.retain());
             } else if (incoming instanceof PingWebSocketFrame ping) {
-                sendFrame(new PongWebSocketFrame(ping.content().retain()), ping.content().readableBytes());
+                sendFrame(new PongWebSocketFrame(ping.content().retain()), ping.content().readableBytes(), null, OutputKind.CONTROL);
             } else if (incoming instanceof PongWebSocketFrame) {
                 // ReadTimeoutHandler already records this activity.
             } else if (incoming instanceof TextWebSocketFrame text) {
@@ -505,9 +508,7 @@ public final class OminiCatServer implements AutoCloseable {
                     framesIn.increment();
                     Frame payload = frame instanceof FrameEnvelope envelope ? envelope.frame() : frame;
                     if (payload instanceof Frame.Control control && control.signal() == Frame.Signal.INTERRUPT) {
-                        pipeline.interrupt();
-                        if (activity != null) activity.record("interrupt", frame, "requested");
-                        sendOutput(frame);
+                        interrupt(frame);
                     } else if (payload instanceof Frame.Control control && control.signal() == Frame.Signal.END) {
                         if (submit(frame)) { endAccepted = true; pipeline.finish(); }
                         else {
@@ -534,65 +535,124 @@ public final class OminiCatServer implements AutoCloseable {
             return accepted;
         }
 
-        private void sendOutput(Frame frame) throws IOException {
-            if (activity == null) { send(codec.encode(frame)); return; }
-            ActivityJournal.Description description = ActivityJournal.describe(frame);
-            String message = codec.encode(frame);
-            if (terminating.get()) { activity.transport("transport_output_failed", description, "closed"); return; }
-            int size = ByteBufUtil.utf8Bytes(message);
-            if (size > config.maxFrameBytes()) {
-                activity.transport("transport_output_failed", description, "capacity_rejected");
-                rejected.increment(); terminate(1013, "Output capacity reached"); return;
+        private void interrupt(Frame frame) throws IOException {
+            synchronized (outputLock) {
+                pipeline.interrupt();
+                if (activity != null) activity.record("interrupt", frame, "requested");
+                sendOutput(frame, OutputKind.INTERRUPT_ACK);
             }
-            sendFrame(new TextWebSocketFrame(message), size, description);
+        }
+
+        private void sendOutput(Frame frame) throws IOException {
+            sendOutput(frame, OutputKind.PIPELINE);
+        }
+
+        private void sendOutput(Frame frame, OutputKind kind) throws IOException {
+            ActivityJournal.Description description = activity == null ? null : ActivityJournal.describe(frame);
+            send(codec.encode(frame), description, kind);
         }
 
         private void send(String message) {
-            if (terminating.get()) return;
-            int size = ByteBufUtil.utf8Bytes(message);
-            if (size > config.maxFrameBytes()) {
-                rejected.increment();
-                terminate(1013, "Output capacity reached");
+            send(message, null, OutputKind.CONTROL);
+        }
+
+        private void send(String message, ActivityJournal.Description description, OutputKind kind) {
+            if (terminating.get()) {
+                recordOutputFailure(description, "closed");
                 return;
             }
-            sendFrame(new TextWebSocketFrame(message), size);
+            int size = ByteBufUtil.utf8Bytes(message);
+            if (size > config.maxFrameBytes()) {
+                synchronized (outputLock) {
+                    if (canSubmitOutput(kind, description)) rejectOutputCapacity(description);
+                }
+                return;
+            }
+            sendFrame(new TextWebSocketFrame(message), size, description, kind);
         }
 
-        private void sendFrame(WebSocketFrame frame, int size) {
-            sendFrame(frame, size, null);
+        // Called under outputLock, which also orders WebSocket interrupt commands.
+        private boolean canSubmitOutput(OutputKind kind, ActivityJournal.Description description) {
+            if (channel == null || terminating.get() || !channel.isActive()) {
+                recordOutputFailure(description, "closed");
+                return false;
+            }
+            if (kind == OutputKind.PIPELINE && !pipeline.isCurrentOutput()) {
+                recordOutputFailure(description, "stale_generation");
+                return false;
+            }
+            return true;
         }
 
-        private void sendFrame(WebSocketFrame frame, int size, ActivityJournal.Description description) {
-            boolean overloaded = false;
+        private void sendFrame(WebSocketFrame frame, int size, ActivityJournal.Description description, OutputKind kind) {
             synchronized (outputLock) {
-                Channel connection = channel;
-                if (connection == null || terminating.get() || !connection.isActive()) {
+                if (!canSubmitOutput(kind, description)) {
                     frame.release();
-                    if (description != null) activity.transport("transport_output_failed", description, "closed");
                     return;
                 }
+                Channel connection = channel;
                 if (pendingBytes.get() + size > 4L * config.maxFrameBytes() || !connection.isWritable()) {
                     frame.release();
-                    overloaded = true;
+                    rejectOutputCapacity(description);
+                    return;
+                }
+                pendingBytes.addAndGet(size);
+                pendingOutputBytes.addAndGet(size);
+                framesOut.increment();
+                bytesOut.add(size);
+                if (description != null) activity.transport("transport_output_queued", description, "queued");
+                if (kind == OutputKind.INTERRUPT_ACK) {
+                    // Inline event-loop writes could overtake worker writes already
+                    // submitted to the loop. Enqueue the ACK in their order.
+                    try {
+                        connection.eventLoop().execute(() -> {
+                            // Closing stops new output submissions. A previously
+                            // reserved ACK still precedes the queued close frame.
+                            if (!connection.isActive()) {
+                                frame.release();
+                                releaseOutputBytes(size);
+                                recordOutputFailure(description, "closed");
+                                return;
+                            }
+                            writeOutput(connection, frame, size, description);
+                        });
+                    } catch (RejectedExecutionException stopping) {
+                        frame.release();
+                        releaseOutputBytes(size);
+                        recordOutputFailure(description, "write_failed");
+                        connection.close();
+                    }
                 } else {
-                    pendingBytes.addAndGet(size);
-                    pendingOutputBytes.addAndGet(size);
-                    framesOut.increment(); bytesOut.add(size);
-                    if (description != null) activity.transport("transport_output_queued", description, "queued");
-                    connection.writeAndFlush(frame).addListener(future -> {
-                        pendingBytes.addAndGet(-size);
-                        pendingOutputBytes.addAndGet(-size);
-                        if (description != null) activity.transport(future.isSuccess() ? "transport_output_written" : "transport_output_failed",
-                                description, future.isSuccess() ? "netty_write" : "write_failed");
-                        if (!future.isSuccess()) terminate(1011, "Output failed");
-                    });
+                    writeOutput(connection, frame, size, description);
                 }
             }
-            if (overloaded) {
-                if (description != null) activity.transport("transport_output_failed", description, "capacity_rejected");
-                rejected.increment();
-                terminate(1013, "Output capacity reached");
-            }
+        }
+
+        private void writeOutput(Channel connection, WebSocketFrame frame, int size, ActivityJournal.Description description) {
+            connection.writeAndFlush(frame).addListener(future -> {
+                releaseOutputBytes(size);
+                if (future.isSuccess()) {
+                    if (description != null) activity.transport("transport_output_written", description, "netty_write");
+                } else {
+                    recordOutputFailure(description, "write_failed");
+                    terminate(1011, "Output failed");
+                }
+            });
+        }
+
+        private void releaseOutputBytes(int size) {
+            pendingBytes.addAndGet(-size);
+            pendingOutputBytes.addAndGet(-size);
+        }
+
+        private void recordOutputFailure(ActivityJournal.Description description, String reason) {
+            if (description != null) activity.transport("transport_output_failed", description, reason);
+        }
+
+        private void rejectOutputCapacity(ActivityJournal.Description description) {
+            recordOutputFailure(description, "capacity_rejected");
+            rejected.increment();
+            terminate(1013, "Output capacity reached");
         }
 
         private void terminate(int status, String reason) {
@@ -609,14 +669,21 @@ public final class OminiCatServer implements AutoCloseable {
             PipelineSession active = pipeline;
             if (active != null) active.close();
             synchronized (outputLock) {
-                connection.writeAndFlush(close).addListener(ChannelFutureListener.CLOSE);
+                // Close follows writes and acknowledgments already submitted to the loop.
+                try {
+                    connection.eventLoop().execute(() -> connection.writeAndFlush(close).addListener(ChannelFutureListener.CLOSE));
+                } catch (RejectedExecutionException stopping) {
+                    close.release();
+                    connection.close();
+                    return;
+                }
             }
             try {
                 ScheduledFuture<?> deadline = connection.eventLoop().schedule(() -> { connection.close(); },
                         CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 closeDeadline = deadline;
                 if (socketInactive.get()) deadline.cancel(false);
-            } catch (java.util.concurrent.RejectedExecutionException stopping) { connection.close(); }
+            } catch (RejectedExecutionException stopping) { connection.close(); }
         }
 
         private void releaseAdmission() {
