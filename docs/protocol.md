@@ -77,7 +77,7 @@ Nanosecond values describe a monotonic clock domain, not Unix timestamps. Client
 | --- | --- |
 | `turn_end` | Queued as a normal `Control(TURN_END)`; the browser sends it after a form submission or recording |
 | `start` | Queued as an explicit `Control(START)`; the browser sends it once on connection |
-| `interrupt` | Drop pending work, fence active-generation output, interrupt blocking stage I/O, acknowledge `interrupt`; keep the session usable |
+| `interrupt` | In an open session, drop pending work, fence the old generation at output submission, interrupt blocking stage I/O and acknowledge with `interrupt`. After accepted `end`, the same acknowledgment confirms receipt while draining continues. |
 | `end` | Queue `Control(END)`, stop input, drain accepted work, clean up processors, then close normally |
 | `cancel` | Forward an application cancellation event; the application/driver owns scope and target matching |
 | `failure` | Forward a classified application event; it does not automatically trigger retries or terminate the session |
@@ -88,7 +88,7 @@ An `end` signal is not a barrier for independent asynchronous provider callbacks
 
 Cancellation scopes are `request`, `turn` and `session`. The linear WebSocket driver does not maintain an owned request/turn index and does not broaden a scoped `cancel` into an unconditional session interruption. Use `interrupt` for the transport's implemented interruption behavior. Identity fields do not permit cancelling a different socket's work.
 
-Interruptions are cooperative. A stage must honor Java thread interruption and clear turn-local buffers in its interruption callback. Emissions from a stale generation are fenced, but previously transmitted data and external side effects cannot be recalled. Clients must stop already scheduled audio playback themselves. The bundled browser's Interrupt button stops playback and pending recording locally; it does not implement automatic barge-in.
+For an open session, the interrupt acknowledgment follows output that was already submitted to Netty. Output still being encoded from the invalidated generation is discarded before byte reservation and write submission, including output that exceeds the configured limit. The acknowledgment confirms logical invalidation. Worker reset and provider cleanup proceed cooperatively, and already submitted output or external effects can still take effect. Clients manage their own playout buffers. Studio stops local playback when it requests an interruption and can also trigger an interruption from capture energy while recording and playing a reply. See [Studio controls](studio.md).
 
 Control output includes lowercase `start`, `end`, `interrupt`, `turn_end`, `speech_started` and `speech_stopped`. The standalone decoder only accepts the listed client controls; voice activity signals can be produced by plugins or submitted through Java.
 
