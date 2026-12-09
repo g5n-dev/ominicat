@@ -2,6 +2,7 @@ package io.ominicat.server;
 
 import io.netty.channel.Channel;
 import io.netty.channel.group.ChannelGroup;
+import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.ominicat.core.WorkerThreads;
 import io.ominicat.core.Frame;
@@ -28,6 +29,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -236,6 +238,73 @@ class OminiCatServerTest {
                 socket.abort();
             }
         } finally { allowOutput.countDown(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedInterruptAcknowledgmentPrecedesAcceptedEndAndNormalClose(boolean observed) throws Exception {
+        assertQueuedAcknowledgmentPrecedesClose(observed, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedInterruptAcknowledgmentPrecedesRapidPeerClose(boolean observed) throws Exception {
+        assertQueuedAcknowledgmentPrecedesClose(observed, true);
+    }
+
+    private void assertQueuedAcknowledgmentPrecedesClose(boolean observed, boolean peerClose) throws Exception {
+        var workerReady = new CountDownLatch(1);
+        var worker = new AtomicReference<Thread>();
+        var commandsProcessed = new CompletableFuture<Void>();
+        try (var server = server(config(), () -> (frame, next) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("prepare close ordering")) {
+                worker.set(Thread.currentThread());
+                workerReady.countDown(); // This preparation frame intentionally emits nothing.
+            } else next.accept(frame);
+        }).start(); var http = TestHttpClient.create()) {
+            var inbox = new Inbox();
+            URI uri = URI.create(ws(server) + (observed ? "?observe=1" : ""));
+            var socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).buildAsync(uri, inbox).join();
+            try {
+                socket.sendText("{\"type\":\"text\",\"text\":\"prepare close ordering\"}", true).join();
+                assertTrue(workerReady.await(3, TimeUnit.SECONDS));
+                var connectionsField = OminiCatServer.class.getDeclaredField("connections");
+                connectionsField.setAccessible(true);
+                var connections = (ChannelGroup) connectionsField.get(server);
+                assertEquals(1, connections.size());
+                Channel connection = connections.iterator().next();
+                var handler = connection.pipeline().get("websocket-session");
+                assertNotNull(handler);
+                var closeDeadlineField = handler.getClass().getDeclaredField("closeDeadline");
+                closeDeadlineField.setAccessible(true);
+                connection.eventLoop().execute(() -> {
+                    try {
+                        assertTrue(connection.eventLoop().inEventLoop());
+                        assertNotSame(Thread.currentThread(), worker.get());
+                        connection.pipeline().fireChannelRead(new TextWebSocketFrame("{\"type\":\"interrupt\"}"));
+                        if (peerClose) {
+                            connection.pipeline().fireChannelRead(new CloseWebSocketFrame(1000, "synthetic peer close"));
+                        } else {
+                            connection.pipeline().fireChannelRead(new TextWebSocketFrame("{\"type\":\"end\"}"));
+                        }
+                        connection.pipeline().fireChannelReadComplete();
+                        // The event loop cannot service its queued ACK/END/Close
+                        // writes until this runnable returns. Worker termination
+                        // includes its synchronous completion/close callback.
+                        worker.get().join(3000);
+                        assertFalse(worker.get().isAlive(), "pipeline worker did not complete while writes were held");
+                        assertNotNull(closeDeadlineField.get(handler), "Close must be submitted before the held loop resumes");
+                        commandsProcessed.complete(null);
+                    } catch (Throwable failure) { commandsProcessed.completeExceptionally(failure); }
+                });
+                commandsProcessed.get(5, TimeUnit.SECONDS);
+                assertEquals("{\"type\":\"interrupt\"}", inbox.next(),
+                        "an already-reserved ACK must not be discarded or overtaken when closing starts");
+                if (!peerClose) assertEquals("{\"type\":\"end\"}", inbox.next());
+                assertEquals(1000, inbox.closed.get(5, TimeUnit.SECONDS));
+                assertTrue(inbox.messages.isEmpty(), "no ACK or data may be written after the close frame");
+            } finally { socket.abort(); }
+        }
     }
 
     @ParameterizedTest

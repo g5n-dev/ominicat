@@ -606,7 +606,9 @@ public final class OminiCatServer implements AutoCloseable {
                     // submitted to the loop. Enqueue the ACK in their order.
                     try {
                         connection.eventLoop().execute(() -> {
-                            if (terminating.get() || !connection.isActive()) {
+                            // Closing stops new output submissions. A previously
+                            // reserved ACK still precedes the queued close frame.
+                            if (!connection.isActive()) {
                                 frame.release();
                                 releaseOutputBytes(size);
                                 recordOutputFailure(description, "closed");
@@ -667,7 +669,14 @@ public final class OminiCatServer implements AutoCloseable {
             PipelineSession active = pipeline;
             if (active != null) active.close();
             synchronized (outputLock) {
-                connection.writeAndFlush(close).addListener(ChannelFutureListener.CLOSE);
+                // Close follows writes and acknowledgments already submitted to the loop.
+                try {
+                    connection.eventLoop().execute(() -> connection.writeAndFlush(close).addListener(ChannelFutureListener.CLOSE));
+                } catch (RejectedExecutionException stopping) {
+                    close.release();
+                    connection.close();
+                    return;
+                }
             }
             try {
                 ScheduledFuture<?> deadline = connection.eventLoop().schedule(() -> { connection.close(); },
