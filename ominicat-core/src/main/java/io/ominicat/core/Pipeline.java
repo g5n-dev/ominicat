@@ -146,10 +146,10 @@ public final class Pipeline {
      * scheduler instead of recursing synchronously.
      */
     private static final class SessionInvocation implements FrameSink {
-        private final Processor[] processors;
-        private final BooleanSupplier valid;
-        private final FrameSink output;
-        private final AsyncDispatch async;
+        private Processor[] processors;
+        private BooleanSupplier valid;
+        private FrameSink output;
+        private AsyncDispatch async;
         private final int nextIndex;
         private Thread owner = Thread.currentThread();
 
@@ -162,8 +162,10 @@ public final class Pipeline {
         }
 
         void run(Processor processor, Frame frame) throws Exception {
-            if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
-            try { processor.process(frame, this); }
+            try {
+                if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
+                processor.process(frame, this);
+            }
             finally { retire(); }
         }
 
@@ -192,7 +194,12 @@ public final class Pipeline {
         }
 
         void retire() {
+            // A retained sink must release the chain and callbacks that capture the session.
             owner = null;
+            processors = null;
+            valid = null;
+            output = null;
+            async = null;
         }
     }
 
