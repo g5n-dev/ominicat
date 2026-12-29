@@ -105,6 +105,12 @@ Java 17 coverage and SBOM passed 509 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Java 21 passed 51 focused tests. Independent comparisons with the JDK literal matcher cover 50000 seeded texts, Unicode case equivalents, malformed surrogate inputs and first-match offsets. An exhaustive mapping test checks the unified ideograph range on each supported JDK.
 
+## Studio observer deadlines and recovery
+
+Nine regressions failed against the previous page. An aborted JSON read could retain ownership, apply late data or block refresh. A missing first snapshot could permanently suppress activity after a token change. [Studio](studio.md#read-only-runtime-api) now gives each endpoint one owned deadline, aborts stale reads and schedules retries independently. Task history is retired on authorization loss, including previously hidden details. Endpoints, media and WebSocket session lifetimes are unchanged.
+
+All 21 tests in `node --test scripts/test_console.cjs` passed using synthetic DOM, clock, HTTP and page lifecycle events. Checks include a delayed timer, deferred response JSON, cursor continuity, malformed pagination, transient errors, authorization recovery, visibility and BFCache. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Separately measure how empty activity pages and frame metrics affect task cards in a real browser.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

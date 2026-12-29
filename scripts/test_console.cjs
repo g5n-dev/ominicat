@@ -443,6 +443,204 @@ test('metadata polling has one owned request and stops on hidden/pagehide', asyn
   assert.equal(h.sockets.length, 0, 'restoration must not create a session or restart media');
 });
 
+function respond(request, data, status = 200) {
+  request.active = false;
+  request.operation.resolve({ok: status === 200, status, json: () => Promise.resolve(data)});
+  return settle();
+}
+const activityReads = h => h.fetches.filter(item => item.url.startsWith('/api/activity'));
+const runtimeReads = h => h.fetches.filter(item => item.url === '/api/runtime');
+
+test('a token change after a failed initial snapshot enables advertised activity exactly once', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], null, 401);
+  assert.equal(h.element('runtime-status').textContent, '需要访问令牌');
+  assert.equal(activityReads(h).length, 0);
+  h.element('token').value = 'fixture';
+  await h.element('token').emit('change');
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  assert.equal(activityReads(h).length, 1);
+  assert.equal(activityReads(h)[0].config.headers.Authorization, 'Bearer fixture');
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1)]));
+  assert.equal(h.element('task-total').textContent, '1');
+  await h.time.tick(1000);
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  assert.equal(activityReads(h).length, 2, 'metadata must not overlap an existing activity fetch');
+  assert.equal(activityReads(h)[1].url, '/api/activity?after=1');
+});
+
+test('one metadata deadline covers headers and a stuck body and fences late JSON', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const body = deferred(), original = h.fetches[0];
+  await h.time.tick(4900);
+  await respond(original, body.promise);
+  await h.time.tick(99);
+  assert.equal(original.config.signal.aborted, false);
+  await h.time.tick(1);
+  assert.ok(original.aborted);
+  assert.match(h.element('runtime-status').textContent, /离线/);
+  await h.time.tick(999); assert.equal(h.fetches.length, 1);
+  await h.time.tick(1); assert.equal(h.fetches.length, 2);
+  await respond(h.fetches[1], runtime());
+  const stale = observedRuntime(); stale.runtime.javaVersion = 'stale';
+  body.resolve(stale); await settle();
+  assert.doesNotMatch(h.element('runtime-version').textContent, /stale/);
+  assert.equal(activityReads(h).length, 0);
+  await h.time.tick(1000); assert.equal(h.fetches.length, 3);
+});
+
+test('refresh and BFCache restoration detach old pending bodies without waiting for rejection', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const old = deferred(), oldPage = deferred();
+  await respond(h.fetches[0], old.promise);
+  await h.element('refresh-runtime').click();
+  assert.ok(h.fetches[0].aborted);
+  assert.equal(h.fetches.length, 2);
+  await respond(h.fetches[1], observedRuntime());
+  await respond(activityReads(h)[0], oldPage.promise);
+  await h.window.emit('pagehide');
+  await h.time.tick(10000);
+  assert.equal(h.fetches.length, 3);
+  await h.window.emit('pageshow', {persisted: true}); await settle();
+  assert.equal(runtimeReads(h).length, 3);
+  assert.equal(activityReads(h).length, 2);
+  await respond(activityReads(h)[1], activityPage('new', [activityEvent(1, {preview: 'fresh'})]));
+  old.reject(new Error('late failure')); oldPage.resolve(activityPage('old', [activityEvent(2)])); await settle();
+  assert.match(h.element('scene-nodes').textContent, /fresh/);
+  assert.equal(h.element('runtime-status').textContent, '运行时在线');
+  await h.time.tick(700);
+  assert.equal(activityReads(h).at(-1).url, '/api/activity?after=1');
+  assert.equal(activityReads(h).length, 3);
+});
+
+test('activity retries a timeout and transient HTTP failures at the retained cursor, pauses on 401', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const latest = () => activityReads(h).at(-1);
+  await respond(h.fetches[0], observedRuntime());
+  await respond(latest(), activityPage('x', [activityEvent(1, {preview: 'earlier'})]));
+  await h.time.tick(700);
+  const body = deferred(), stuck = latest();
+  await respond(stuck, body.promise);
+  await h.time.tick(5000);
+  assert.ok(stuck.aborted);
+  await h.time.tick(1999);
+  assert.equal(activityReads(h).length, 2);
+  await h.time.tick(1);
+  assert.equal(activityReads(h).length, 3);
+  assert.equal(latest().url, '/api/activity?after=1');
+  await respond(latest(), null, 503);
+  await h.time.tick(1999); assert.equal(activityReads(h).length, 3);
+  await h.time.tick(1); assert.equal(activityReads(h).length, 4);
+  await respond(latest(), activityPage('x', [activityEvent(2, {preview: 'latest'})]));
+  body.resolve(activityPage('x', [activityEvent(3, {preview: 'stale'})])); await settle();
+  assert.match(h.element('scene-nodes').textContent, /latest/);
+  assert.doesNotMatch(h.element('scene-nodes').textContent, /stale/);
+  await h.time.tick(700);
+  assert.equal(latest().url, '/api/activity?after=2');
+  await respond(latest(), null, 401);
+  assert.equal(h.element('task-total').textContent, '0');
+  assert.doesNotMatch(h.element('scene-nodes').textContent, /earlier|latest/);
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  await h.time.tick(5000);
+  assert.equal(activityReads(h).length, 5);
+  await h.element('activity-refresh').click();
+  assert.equal(activityReads(h).length, 6);
+  assert.equal(latest().url, '/api/activity?after=0');
+});
+
+test('metadata authorization loss discards task details and fences the pending activity page', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], observedRuntime());
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1, {preview: 'retired'})]));
+  await h.element('scene-nodes').querySelector('.task-card').click();
+  await h.time.tick(1000);
+  const page = deferred();
+  await respond(activityReads(h)[1], page.promise);
+  await respond(runtimeReads(h)[1], null, 401);
+  assert.ok(activityReads(h)[1].aborted);
+  page.resolve(activityPage('a', [activityEvent(2, {preview: 'stale'})])); await settle();
+  assert.equal(h.element('overview-details').hidden, true);
+  assert.doesNotMatch(h.element('task-detail').textContent, /retired|stale/);
+  assert.equal(h.element('task-total').textContent, '0');
+  await h.time.tick(1000);
+  await respond(runtimeReads(h)[2], observedRuntime());
+  assert.equal(activityReads(h)[2].url, '/api/activity?after=0');
+});
+
+test('expired metadata loses to the deadline even when the timer task has not run yet', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const body = deferred();
+  await respond(h.fetches[0], body.promise);
+  h.time.now = 5001;
+  body.resolve(observedRuntime()); await settle();
+  assert.ok(h.fetches[0].aborted);
+  assert.match(h.element('runtime-status').textContent, /离线/);
+  assert.equal(activityReads(h).length, 0);
+  await h.time.tick(1000);
+  assert.equal(h.fetches.length, 2);
+  await respond(h.fetches[1], runtime());
+  assert.equal(h.element('runtime-status').textContent, '运行时在线');
+});
+
+test('changing a token drops the old projection, waits for support and restarts at zero', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], observedRuntime());
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1, {preview: 'previous'})]));
+  await h.time.tick(700);
+  h.element('token').value = 'replacement';
+  await h.element('token').emit('change');
+  assert.equal(h.element('task-total').textContent, '0');
+  assert.ok(activityReads(h)[1].aborted);
+  assert.equal(activityReads(h).length, 2);
+  await respond(runtimeReads(h).at(-1), runtime());
+  await h.time.tick(1000);
+  assert.equal(activityReads(h).length, 2, 'older metadata never enables automatic activity');
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  assert.equal(activityReads(h).length, 3);
+  assert.equal(activityReads(h)[2].url, '/api/activity?after=0');
+  assert.equal(activityReads(h)[2].config.headers.Authorization, 'Bearer replacement');
+});
+
+test('only forward pagination can bypass the activity retry delay', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const latest = () => activityReads(h).at(-1);
+  await respond(h.fetches[0], observedRuntime());
+  await respond(latest(), activityPage('x', [activityEvent(1)], {latestSeq: 2}));
+  await h.time.tick(0);
+  assert.equal(latest().url, '/api/activity?after=1');
+  for (const nextCursor of [1, 0, 3]) {
+    const count = activityReads(h).length;
+    await respond(latest(), activityPage('x', [], {oldestSeq: 1, latestSeq: 2, nextCursor}));
+    await h.time.tick(1999);
+    assert.equal(activityReads(h).length, count, 'malformed pagination must back off');
+    await h.time.tick(1);
+    assert.equal(latest().url, '/api/activity?after=1');
+    assert.equal(h.element('task-total').textContent, '1');
+  }
+  await respond(latest(), activityPage('x', [], {reset: true}));
+  await h.time.tick(0);
+  assert.equal(latest().url, '/api/activity?after=0');
+  const reset = latest();
+  await respond(reset, activityPage('x', [], {reset: true}));
+  await h.time.tick(1999);
+  assert.equal(latest(), reset, 'a second reset at zero cannot create a busy loop');
+  await h.time.tick(1);
+  assert.notEqual(latest(), reset);
+});
+
+test('a closed task inspector cannot retain a hidden preview across token replacement', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], observedRuntime());
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1, {preview: 'withdrawn'})]));
+  await h.element('scene-nodes').querySelector('.task-card').click();
+  assert.match(h.element('task-detail').textContent, /withdrawn/);
+  await h.element('overview-close').click();
+  h.element('token').value = 'new';
+  await h.element('token').emit('change');
+  assert.doesNotMatch(h.element('task-detail').textContent, /withdrawn/);
+  assert.equal(h.element('task-detail').children.length, 0);
+});
+
 test('overloaded END restores controls for an explicit drain retry', async t => {
   const h = await harness(); t.after(() => h.dispose()); const socket = await connect(h);
   await h.element('finish').click(); assert.equal(h.element('finish').disabled, true);
