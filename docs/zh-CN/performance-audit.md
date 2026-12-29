@@ -110,6 +110,33 @@ python3 scripts/session_admission.py reports/local/admission.json --collect repo
 python3 scripts/session_admission.py reports/performance-audit/session-admission-2026-12-29/paired.json
 ```
 
+## HTTP 响应体读取与空闲超时
+
+[响应体读取器](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java)用一个按需交付的批次和独立的终态字段取代队列条目。单缓冲区批次无需创建迭代器。只有缺少可读取数据并启用空闲限制时，才开始为此次读取计时。一个响应仍只有一个总时限定时任务。[本地 HTTP 回归](../../ominicat-providers/src/test/java/io/ominicat/providers/ResponseIdleTimeoutTest.java)覆盖持续出字、永久停顿、下一次请求及总时限。
+
+[读取探针](../../ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/BodyReadProbe.java)使用同步的合成发布者，每次按需求交付一个可复用的缓冲区，核对完整字节、计数、额外请求、EOF 和取消。每次操作为一次请求和读取，包括输出校验。测量排除了流构造、传输、线程切换、解析和阻塞等待。A 使用 `efa7726` 的旧实现，B 使用新实现默认值，C 启用 `bodyIdleTimeoutMillis=1000`。
+
+[原始测量](../../reports/performance-audit/body-read-2026-12-29/paired.json)在 Apple M2 Pro、macOS 26.3、Homebrew Java 17.0.21.1 和 512 MiB 固定堆上使用同一探针 JAR，对应服务端 JAR 在类路径首位。JMH 1.37 每个场景运行 3 组，顺序为 `ABCCBA`、`BCAACB`、`CABBAC`，每个版本与大小组合有 6 个独立 JVM。单线程，每次预热 3 × 500 毫秒，测量 5 × 500 毫秒，启用 GC 分析。下表列出各次均值的平均及范围，最后一列是组内基线耗时除以对应实现耗时的平均及范围。
+
+| 字节 | 版本 | ns/op [范围] | B/op | 相对 A [范围] |
+| ---: | --- | ---: | ---: | ---: |
+| 64 | A | 48.12 [45.35–52.35] | 56.001 | 1.00× [1.00–1.00] |
+| 64 | B | 28.50 [27.45–30.86] | 0.000 | 1.69× [1.59–1.78] |
+| 64 | C | 62.99 [59.09–67.64] | 0.001 | 0.76× [0.72–0.79] |
+| 4096 | A | 193.13 [180.32–205.43] | 56.002 | 1.00× [1.00–1.00] |
+| 4096 | B | 174.99 [168.89–181.66] | 0.002 | 1.10× [1.07–1.16] |
+| 4096 | C | 215.87 [195.47–233.71] | 0.003 | 0.89× [0.87–0.92] |
+
+两种新配置都去掉了合成单缓冲区读取中每次约 56 B 的分配。接近零的数值包含分析工具噪声。启用空闲时限增加单调时钟开销。共享主机上的耗时范围不代表服务吞吐或模型延迟。以下命令在干净目录中复跑，最后一行只复算归档。
+
+```sh
+git worktree add --detach reports/local/body-base efa7726ff8e0c213ac77fb1e1d2ad0c615ae84ca
+(cd reports/local/body-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/body.json --base reports/local/body-base --collect body
+python3 scripts/paired_workload.py reports/performance-audit/body-read-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

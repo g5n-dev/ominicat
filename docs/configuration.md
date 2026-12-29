@@ -56,11 +56,14 @@ stages:
       apiKeyEnv: OPENAI_API_KEY
       baseUrl: https://api.openai.com/v1
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "5000"
       maxOutputTokens: "1024"
       systemPrompt: "Respond concisely."
 ```
 
 The `type` is an installed `ProcessorFactory.type()`. Plugin options use strings, including numeric and boolean settings. `apiKeyEnv` is the **name** of an environment variable, not its secret value. Model names are selected by the caller; availability and modality support depend on the chosen provider. The compatible HTTP client requires HTTPS, except for loopback endpoints used for local development and tests. HTTP redirects are not followed.
+
+The example opts into a 5000 ms body read-idle limit for chat. The range for `bodyIdleTimeoutMillis` is `0..300000` and it defaults to `0` (disabled). Each successful byte read renews the next read's budget. The separate request and whole-body limits from `timeoutSeconds` still apply. WebSocket pings refresh the connection's `idleTimeoutSeconds` only. See the [HTTP settings](../ominicat-providers/README.md#http-settings).
 
 The built-in factories are `echo`, `rms-vad`, `audio-channel-split`, `transcript-gate`, `openai-transcribe`, `openai-chat`, `openai-speech`, `conversation-evaluator`, `prompt-template`, and `step-flow`. Refer to [plugin documentation](plugins.md) and [conversation primitives](../ominicat-conversation/README.md) for individual options and frame behavior. Different provider stages can use different endpoints, models and credential environment variables.
 

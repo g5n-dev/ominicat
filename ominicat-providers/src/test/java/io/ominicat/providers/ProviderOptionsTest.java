@@ -32,6 +32,22 @@ class ProviderOptionsTest {
         assertThrows(IllegalArgumentException.class, () -> new TranscriptionFactory().create(options("maxAudioBytes", "1")));
     }
 
+    @Test void idleTimeoutIsSharedOnlyByCompatibleHttpAdapters() throws Exception {
+        for (var factory : List.of(new ChatFactory(), new SpeechFactory(), new TranscriptionFactory())) {
+            for (String valid : List.of("0", "1", "300000")) {
+                try (var processor = factory.create(options("bodyIdleTimeoutMillis", valid))) { assertNotNull(processor); }
+            }
+            for (String invalid : List.of("-1", "300001", "abc")) {
+                assertThrows(IllegalArgumentException.class,
+                        () -> factory.create(options("bodyIdleTimeoutMillis", invalid)));
+            }
+            assertThrows(IllegalArgumentException.class, () -> factory.create(options("idleTimeoutSeconds", "1")));
+        }
+        assertDoesNotThrow(() -> new TranscriptionFactory().describe(Map.of("bodyIdleTimeoutMillis", "1000")));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TranscriptGateFactory().create(Map.of("bodyIdleTimeoutMillis", "1000")));
+    }
+
     private static Map<String, String> options(String key, String value) {
         Map<String, String> options = new HashMap<>(Map.of("model", "test", "baseUrl", "http://127.0.0.1:1/v1", "apiKeyEnv", ""));
         options.put(key, value);

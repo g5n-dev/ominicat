@@ -110,6 +110,33 @@ python3 scripts/session_admission.py reports/local/admission.json --collect repo
 python3 scripts/session_admission.py reports/performance-audit/session-admission-2026-12-29/paired.json
 ```
 
+## HTTP body reads and idle expiry
+
+The [body reader](../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) replaces queue entries with one demanded batch and independent terminal state. A single-buffer batch needs no iterator. Only an unmet read with the idle limit enabled starts the clock. Each response still has a single scheduled whole-body deadline. The [loopback regressions](../ominicat-providers/src/test/java/io/ominicat/providers/ResponseIdleTimeoutTest.java) cover sustained progress, a held-open stall, the next request and the hard limit.
+
+The [read probe](../ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/BodyReadProbe.java) uses a synchronous synthetic publisher that supplies one reusable buffer per demand. It checks all bytes, counts, excess requests, EOF and cancellation. An operation includes a request, a read and the output checks. It excludes stream construction, networking, thread handoff, parsing and blocking. A runs the original reader on `efa7726`, B uses the new defaults and C enables `bodyIdleTimeoutMillis=1000`.
+
+The [observations](../reports/performance-audit/body-read-2026-12-29/paired.json) used one probe JAR with the corresponding deployed server JAR first on the classpath on an Apple M2 Pro, macOS 26.3, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. JMH 1.37 ran 3 blocks in `ABCCBA`, `BCAACB`, `CABBAC` order for 6 fresh JVMs per variant and size. Each fork used one thread, 3 × 500 ms warmup, 5 × 500 ms measurement and GC profiling. Times show means and ranges of fork averages. Ratios show the mean and range of the within-block divisions of baseline time by variant time.
+
+| Bytes | Variant | ns/op [range] | B/op | Relative to A [range] |
+| ---: | --- | ---: | ---: | ---: |
+| 64 | A | 48.12 [45.35–52.35] | 56.001 | 1.00× [1.00–1.00] |
+| 64 | B | 28.50 [27.45–30.86] | 0.000 | 1.69× [1.59–1.78] |
+| 64 | C | 62.99 [59.09–67.64] | 0.001 | 0.76× [0.72–0.79] |
+| 4096 | A | 193.13 [180.32–205.43] | 56.002 | 1.00× [1.00–1.00] |
+| 4096 | B | 174.99 [168.89–181.66] | 0.002 | 1.10× [1.07–1.16] |
+| 4096 | C | 215.87 [195.47–233.71] | 0.003 | 0.89× [0.87–0.92] |
+
+Both configurations removed about 56 B per synthetic single-buffer operation. The near-zero estimates include profiler noise. The optional idle limit adds clock reads. These shared-host timing ranges do not establish service throughput or model latency. Reproduce in a clean checkout or use the last command alone to summarize the archive.
+
+```sh
+git worktree add --detach reports/local/body-base efa7726ff8e0c213ac77fb1e1d2ad0c615ae84ca
+(cd reports/local/body-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/body.json --base reports/local/body-base --collect body
+python3 scripts/paired_workload.py reports/performance-audit/body-read-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

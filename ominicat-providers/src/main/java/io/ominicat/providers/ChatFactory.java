@@ -19,7 +19,7 @@ import java.util.Map;
 public final class ChatFactory implements ProcessorFactory {
     @Override public String type() { return "openai-chat"; }
     @Override public Processor create(Map<String, String> options) {
-        Options.allowed(options, "baseUrl", "model", "apiKeyEnv", "timeoutSeconds", "maxResponseBytes", "systemPrompt", "imagePrompt", "maxOutputTokens", "maxInputChars");
+        Options.allowedHttp(options, "systemPrompt", "imagePrompt", "maxOutputTokens", "maxInputChars");
         CompatibleClient client = new CompatibleClient(options);
         int maxTokens = Options.integer(options, "maxOutputTokens", 1024, 1, 16384);
         int maxInputChars = Options.integer(options, "maxInputChars", 65536, 1, 1_000_000);

@@ -72,7 +72,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | 会话 `ReentrantLock` 与 `Condition` | 入口状态、代次更新、FIFO、活跃句柄、取消队列与指标 | 获取锁超时会直接更新原子拒绝计数。处理器调用、取消动作、重置钩子与逆序清理均在此锁外执行。 |
 | 信封与可选观测包装器的 monitor | 回调终态、元数据与委托句柄引用 | 输出时可能在仍持有包装器 monitor 的情况下进入核心会话锁。提供方取消动作在包装器释放自身 monitor 后执行。 |
 | 显式并行分支锁 | 每个分支的处理、重置与关闭所有权 | 分支代码执行时持有自身锁。这不同于调用处理器前即释放的会话锁。 |
-| HTTP 响应体 `stateLock` | subscription／需求状态、当前字节缓冲区与终态 | 本地检查及缓冲区／队列更新。阻塞的 `items.take()`、`Subscription.request(1)` 与 `Subscription.cancel()` 均在此 monitor 外执行。 |
+| HTTP 响应体 `stateLock` | 订阅和需求量、当前字节缓冲区与终态 | 条件等待期间释放锁。`Subscription.request(1)` 和 `Subscription.cancel()` 在锁外调用。 |
 | 服务器 `outputLock` | WebSocket 中断、输出代际检查、可写性、字节预留与写入提交 | 服务端在持有此锁时使代际失效或提交输出。工作线程核对派发代次与已发布的代次。写入完成后归还预留量。 |
 | `PluginRegistry` monitor | 工厂注册、查找与处理器创建 | `register` 在同步保护内调用 `factory.type`，`create` 在同步保护内调用 `factory.create`。`describe` 获取配置快照后，在 monitor 外调用描述方法。发现流程不属于逐帧分发路径。 |
 | 可选 `ActivityJournal` monitor | 环形记录写入、会话编号与事件分页序列化 | 当前 `json` 在写入方共用的 monitor 内构建并编码页面，并未对脱离锁的快照进行序列化。 |
@@ -107,9 +107,9 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 ### HTTP 适配器与响应所有权
 
-内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建的仍是同步 `Processor`。在会话路径上，工作线程发起 HTTP 请求并读取响应。JDK Flow 回调写入独立的内部响应体队列；它们不是 `AsyncEmitter` 回调，不执行下游阶段。一个请求中的 `List<ByteBuffer>` 批次与一个终态槽位提供背压，无需轮询或为每个响应建立读取线程。批次数量与原始响应字节预算是两种独立限制。
+内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。
 
-HTTP 请求超时与响应体截止时间分属两个阶段：后者在响应头到达后才开始。过期状态先记录，再关闭响应体。阻塞读取响应体时若发生中断，会取消 subscription、恢复线程中断标志并抛出 `InterruptedIOException`。关闭会清除队列／缓冲区／subscription 引用、唤醒读取方，再在响应体 monitor 外取消上游；迟到数据被忽略。正常终态通知释放 subscription 引用，但会保留先到数据，按顺序读取后才暴露 EOF 或错误。即使解析或下游代码抛出，每个适配器也会关闭自己的 `Response`，取消截止时间任务并关闭响应体。共享 HTTP 连接池与守护截止时间调度器仍属于进程生命周期。
+响应头到达后开始独立的响应体总时限，超时后先记录过期状态再关闭响应体。可选的 `bodyIdleTimeoutMillis` 为每次非零长度读取提供一份单调时钟预算。空批次不能续期，收到字节也不会延长总时限。条件等待使用剩余时间，无须逐块安排定时任务。空闲超时抛出 `HttpTimeoutException`。被中断的读取会恢复中断标志并抛出 `InterruptedIOException`。两者均会关闭流，清除缓冲区与订阅引用，唤醒读取方并在锁外取消仍活跃的订阅。迟到数据会被忽略。每个适配器都会关闭 `Response` 并取消总时限任务，解析或下游代码抛出异常时也一样。共享 HTTP 连接池与守护定时器的生命周期与进程一致。
 
 Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[DONE]` 时不会输出成功的 `TURN_END`。Speech 只在完整读取并校验 PCM 响应后输出音频。转写与语音合成在请求前已消耗相应缓冲输入，失败不会自动将它重新排队，也不会自动重试远端操作。转写中断会丢弃待处理 PCM，同时保留已接纳采样的时间线。这些本地清理动作均无法回滚提供方已经收到的远端请求。
 
