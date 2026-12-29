@@ -25,6 +25,11 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'vad': dict(fixture='VadFrameProbe', method='detect', parameter='scenario',
+                scenarios=[f'{k}-{b}' for b in (640, 3840, 32000) for k in ('quiet', 'active', 'tail')]
+                          + ['near-32000'],
+                variants={'A': None, 'B': None}, source=BODY + 'RmsVadFactory.java',
+                shared=[CORE + 'Frame.java'], extra=BODY + 'PcmEnergy.java'),
     'sse': dict(fixture='SseStreamProbe', method='stream', parameter='scenario',
                 scenarios=['one', 'ascii', 'unicode-cr', 'fragmented', 'multiline', 'comment-32k', 'payload-16k'],
                 variants={'A': None, 'B': None}, source=BODY + 'ChatFactory.java',

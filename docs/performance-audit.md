@@ -510,6 +510,37 @@ python3 scripts/paired_workload.py reports/local/sse.json --base reports/local/s
 python3 scripts/paired_workload.py reports/performance-audit/sse-stream-2026-12-29/paired.json
 ```
 
+## Whole-frame PCM energy decisions
+
+`VadFrameProbe` resets the detector before each prebuilt 16 kHz mono PCM16 frame. It verifies the onset decision against the original normalized sum, event order and identity of the forwarded audio. Sizes are 640, 3840 and 32000 bytes (20, 120 and 1000 ms). Quiet samples have magnitude below 64. Active samples range from 4096 to 20479 with deterministic random signs. Tail cases have active samples only in the last tenth. Near-threshold samples have magnitude 656. The threshold is 0.02. This measures synthetic frame decisions after reset. It excludes frame construction, microphone capture, transport, recognition quality and waiting for the PCM frame to arrive.
+
+Baseline `e10c602` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/pcm-energy-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `quiet-640` | 256.62 [249.39–260.77] | 147.95 [146.13–149.63] | 1.73× [1.72–1.76] | 0.00 → 0.00 |
+| `active-640` | 258.88 [253.47–262.80] | 6.61 [6.52–6.78] | 39.19× [38.71–39.49] | 0.00 → 0.00 |
+| `tail-640` | 257.38 [251.41–262.12] | 148.85 [146.30–154.53] | 1.73× [1.70–1.75] | 0.00 → 0.00 |
+| `quiet-3840` | 1712.09 [1660.35–1753.99] | 784.94 [771.26–810.81] | 2.18× [2.16–2.20] | 56.02 → 0.01 |
+| `active-3840` | 1709.39 [1672.68–1746.54] | 6.65 [6.56–6.73] | 257.17× [254.41–260.72] | 56.02 → 0.00 |
+| `tail-3840` | 1719.10 [1674.91–1763.54] | 715.72 [703.10–730.18] | 2.40× [2.38–2.42] | 56.02 → 0.01 |
+| `quiet-32000` | 14385.20 [14078.68–14692.24] | 6400.29 [6317.10–6485.11] | 2.25× [2.23–2.27] | 56.17 → 0.07 |
+| `active-32000` | 14419.03 [14064.70–15030.72] | 35.07 [34.42–36.33] | 411.16× [401.17–417.78] | 72.17 → 0.00 |
+| `tail-32000` | 14391.98 [14021.41–14688.17] | 5827.44 [5695.31–6015.84] | 2.47× [2.45–2.49] | 63.25 → 0.07 |
+| `near-32000` | 14453.32 [14015.37–14864.10] | 6435.19 [6303.69–6565.29] | 2.25× [2.21–2.31] | 63.18 → 0.07 |
+
+The squared sum of at most 8388608 PCM16 samples is at most 2 to the power of 53 and is exactly representable as a double. A packed read supplies four signed samples at a time. Each square is widened before summation. After the first 8 samples and every subsequent batch of up to 64, the detector checks partial sums against the denominator for the entire frame and confirms with the original inclusive RMS test. More samples cannot decrease the sum. Larger frames preserve sequential floating-point summation. Active frames measured 39.19× [38.71–39.49], 257.17× [254.41–260.72] and 411.16× [401.17–417.78] in increasing size order. Quiet frames at the shortest and longest sizes measured 1.73× [1.72–1.76] and 2.25× [2.23–2.27]. In the longest frame, activity confined to the tail measured 2.47× [2.45–2.49] and the near-threshold control measured 2.25× [2.21–2.31]. The largest gain requires enough early energy relative to the entire frame. The decision occurs after receipt of the full immutable frame.
+
+The [first candidate](../reports/performance-audit/pcm-energy-2026-12-29/initial.json) checked every 32 samples. It measured 15.12× and 1.70× for active and quiet 20 ms frames, 100.08× for 120 ms active frames and 448.58× for 1000 ms active frames. The revised batches favor the shorter active inputs. The first candidate had the higher mean ratio for 1000 ms active frames. The two experiments used 120 fresh JVMs each with the same baseline and probe. The table compares the revised batching directly to that baseline.
+
+```sh
+git worktree add --detach reports/local/vad-base e10c602fcd17cfebcb5d967c4a497caaa977338d
+(cd reports/local/vad-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/vad.json --base reports/local/vad-base --collect vad
+python3 scripts/paired_workload.py reports/performance-audit/pcm-energy-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
