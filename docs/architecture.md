@@ -146,6 +146,8 @@ Source: [session intake, handles and generation checks](../ominicat-core/src/mai
 
 `ParallelProcessor` owns named, distinct branch instances, bounds each branch's buffered frames, applies one deadline and emits joined results in declaration order only after every branch succeeds. A failure, timeout or parent interruption cancels siblings. It is an explicit fork/join node, not an arbitrary YAML DAG scheduler.
 
+Each parallel task owns one completion signal. Cancellation removes unstarted tasks from the bounded executor queue. Shutdown cancels discarded tasks so parents waiting on those completions can exit immediately. Branch lock acquisition, scheduling and completion waits share one monotonic budget. A successfully joined batch uses private, exact-length arrays and remains in declaration order. The deadline excludes downstream delivery. Running processor code still has to cooperate with interruption.
+
 `FallbackProcessor` uses a secondary only if the primary fails before any output. It never replays a partially delivered stream or falls back on interruption. Adapter deadlines remain explicit. `AsyncOutlet` separates slow delivery from the session worker using a bounded queue; saturation, sink failures and drain completion are observable. It does not supply durable retries or exactly-once delivery.
 
 The server bounds sessions, frame bytes, ingress capacity and pending outbound bytes. Overload is explicit rather than a silent loss of control frames. Client code must react to errors/closure and stop sending. Global quotas and multi-node admission control belong in an edge service or application plugin.

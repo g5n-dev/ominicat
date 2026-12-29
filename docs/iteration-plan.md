@@ -63,6 +63,12 @@ The gate keeps one FIFO and a secondary index of unfinished IDs. The index cover
 
 Java 17 coverage/SBOM verification passed 472 tests and 512 stress seeds. A separate ordered-list model checks 80000 steps and boundary tests cover 31, 32, 33, 99, 100 and 101 unfinished IDs, overflow, reuse and consecutive resets. The [paired probes](performance-audit.md#transcript-reset-and-partial-revisions) isolate the gate from transport. At 10000 slots, one unfinished segment improved 957.02× across blocks. At the default 256 slots it improved 15.79×. Dense and commit results need a quieter host before interpreting small differences.
 
+## Parallel cancellation and ordered join
+
+Before this change, a slow first branch and two subsequent waits produced a queue rejection on the third call. A queued caller also stayed asleep when shutdown discarded its task. Both failures reproduced in the [recovery tests](../ominicat-core/src/test/java/io/ominicat/core/ParallelRecoveryTest.java). Timeout now removes an unstarted task, and close wakes its parent. One budget bounds submission, branch lock acquisition and waiting for results. Cleanup still serializes with branch execution.
+
+Java 17 coverage and SBOM verification passed 476 tests with 512 stress seeds. Java 21 passed 28 targeted tests. The [paired measurements](performance-audit.md#parallel-cancellation-and-ordered-join) check order and allocation across six workloads. All six allocated less, including 2027 → 1297 B/op at four branches with one frame each. Timing varied substantially.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

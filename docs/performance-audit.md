@@ -167,6 +167,31 @@ python3 scripts/paired_workload.py reports/local/reset.json --base reports/local
 python3 scripts/paired_workload.py reports/performance-audit/transcript-reset-2026-12-29/paired.json
 ```
 
+## Parallel cancellation and ordered join
+
+`ParallelJoinProbe` runs one outstanding request through the actual parallel processor and checks every output identity in declaration order. Each scenario gives branch count and frames per branch. For instance, `2-4096` joins 8192 frames. Workers, inputs and immutable outputs are created before timing. The measurement includes scheduling, synchronous sink checks, the join and output validation. It excludes networks and provider inference. A first five-iteration run was rejected because two final iterations lacked normalized allocation. For the complete rerun a sixth iteration was added to every fork. Worker shutdown overlaps this final profiler snapshot. The archive records it separately under `teardown` (null for unavailable allocation). Only the five preceding complete iterations contribute to either metric.
+
+Baseline `3e03bf4` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/parallel-recovery-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 46274.98 [26621.89–74165.63] | 53628.55 [29244.39–98110.42] | 0.88× [0.68–1.02] | 747.17 → 432.51 |
+| `1-1` | 55677.35 [41783.16–81365.84] | 50844.55 [32548.43–94857.09] | 1.19× [0.77–1.51] | 910.37 → 536.85 |
+| `4-1` | 79760.87 [48098.03–117501.54] | 78382.70 [42771.75–117228.75] | 1.16× [0.63–1.95] | 2027.43 → 1297.21 |
+| `8-4` | 147112.60 [62957.55–419292.19] | 115624.34 [69833.03–219115.21] | 1.41× [0.68–2.47] | 3801.88 → 2372.81 |
+| `4-256` | 127150.95 [79945.23–175747.21] | 152113.71 [84075.54–325727.10] | 0.96× [0.51–1.36] | 28025.20 → 23313.85 |
+| `2-4096` | 597838.05 [267581.17–789089.01] | 531511.06 [394566.88–735501.35] | 1.14× [0.92–1.40] | 167184.93 → 133974.53 |
+
+The processor cancels the actual enqueued task. Its completion signal no longer needs an outer task. It transfers results as exact-length private arrays, so an interrupted or failed round cannot expose a mutable buffer. All six workloads allocated less. The four-branch case with one output each moved from 2027 → 1297 B/op. The largest join used 167185 → 133975 B/op. All three-block timing ranges cross parity. One empty branch and the 4 × 256 join had slower mean times. The deployment decision relies on recovery, ordering and lower allocation.
+
+```sh
+git worktree add --detach reports/local/parallel-base 3e03bf4b43fcc21e5889c137b1a4ca3ea8782c9b
+(cd reports/local/parallel-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/parallel.json --base reports/local/parallel-base --collect parallel
+python3 scripts/paired_workload.py reports/performance-audit/parallel-recovery-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
@@ -176,7 +201,7 @@ python3 scripts/paired_workload.py reports/performance-audit/transcript-reset-20
 | Activity journal lock scope | [Journal reads](../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java) serialize a whole event page while holding the same monitor used by traced writers. | Multi-session append plus concurrent pagination, exact cursor/gap checks and bounded immutable event snapshots. Measure observation-enabled workloads separately from default sessions. |
 | Transcription request copies | [Transcription buffering](../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java) copies PCM through temporary chunks, accumulation, WAV and multipart materialization. Source inspection identifies at least six payload-length copies before upload, excluding growth, immutable input construction and HTTP internals. This is a copy count, not measured allocation or RSS. | Separate append, WAV and complete request construction with exact byte oracles, stream isolation, interruption and near-limit inputs. Preserve defensive ownership. |
 | SSE parsing | [Chat parsing](../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java) performs character scanning, line/event assembly and JSON-tree parsing for streamed text. | In-memory UTF-8 event fixtures with fragmented reads, per-event allocation and first-event delivery. Retain strict decoding, limits, cancellation, CR handling and the explicit completion marker. |
-| Parallel result copies and flush batching | [Branch joining](../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java) copies a private reference buffer; transport flushes each output. | Measure these separately. Reference transfer can retain excess capacity; flush batching can worsen single-frame tail latency. Preserve all-success ordered joins, deadlines and per-frame transport reservations. |
+| Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
 
 ## Acceptance and follow-up
 
