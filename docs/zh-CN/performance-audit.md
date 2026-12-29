@@ -167,6 +167,31 @@ python3 scripts/paired_workload.py reports/local/reset.json --base reports/local
 python3 scripts/paired_workload.py reports/performance-audit/transcript-reset-2026-12-29/paired.json
 ```
 
+## 并行取消与有序汇合
+
+`ParallelJoinProbe` 在真实并行处理器中一次处理一个请求，按声明顺序核对每个输出对象。场景名分别给出分支数和每个分支的输出帧数。例如 `2-4096` 汇合 8192 帧。工作线程、输入及不可变输出在计时前创建。测量包含调度、同步输出检查、汇合与输出校验，不含网络或提供方推理。首次每个 JVM 测量 5 轮时，有两处末轮缺少单位分配数据，因此整组未采用。完整重测时所有 JVM 一律增加第 6 轮。工作线程关闭与末轮分析器快照重叠，归档将该轮单列在 `teardown`（分配量缺失记为空值）。两项指标都只统计前面完整的 5 轮。
+
+基线 `3e03bf4`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/parallel-recovery-2026-12-29/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 46274.98 [26621.89–74165.63] | 53628.55 [29244.39–98110.42] | 0.88× [0.68–1.02] | 747.17 → 432.51 |
+| `1-1` | 55677.35 [41783.16–81365.84] | 50844.55 [32548.43–94857.09] | 1.19× [0.77–1.51] | 910.37 → 536.85 |
+| `4-1` | 79760.87 [48098.03–117501.54] | 78382.70 [42771.75–117228.75] | 1.16× [0.63–1.95] | 2027.43 → 1297.21 |
+| `8-4` | 147112.60 [62957.55–419292.19] | 115624.34 [69833.03–219115.21] | 1.41× [0.68–2.47] | 3801.88 → 2372.81 |
+| `4-256` | 127150.95 [79945.23–175747.21] | 152113.71 [84075.54–325727.10] | 0.96× [0.51–1.36] | 28025.20 → 23313.85 |
+| `2-4096` | 597838.05 [267581.17–789089.01] | 531511.06 [394566.88–735501.35] | 1.14× [0.92–1.40] | 167184.93 → 133974.53 |
+
+处理器直接取消排队任务，完成信号无需额外的外层任务。结果以长度精确的私有数组交付，中断或失败的轮次不会暴露可变缓冲区。所有 6 种负载的分配量均下降。4 个分支各输出一帧时为 2027 → 1297 B/op，最大汇合场景为 167185 → 133975 B/op。所有场景的三组耗时比值范围都跨过 1。单分支无输出及 4 × 256 帧汇合的平均耗时升高。采用此次变更的依据是故障恢复、输出顺序和分配量。
+
+```sh
+git worktree add --detach reports/local/parallel-base 3e03bf4b43fcc21e5889c137b1a4ca3ea8782c9b
+(cd reports/local/parallel-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/parallel.json --base reports/local/parallel-base --collect parallel
+python3 scripts/paired_workload.py reports/performance-audit/parallel-recovery-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
@@ -176,7 +201,7 @@ python3 scripts/paired_workload.py reports/performance-audit/transcript-reset-20
 | 活动记录锁范围 | [日志读取](../../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java)持有与被追踪写入者相同的监视器，完成整页事件序列化。 | 多会话追加与并发分页，精确游标／缺口检查，以及有界不可变事件快照。开启观测的负载应与默认会话分开测量。 |
 | 转写请求复制 | [转写缓冲](../../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java)使 PCM 经过临时块、累积缓冲、WAV 与 multipart 实体化。源码至少可确认上传前六次载荷长度的复制，不含扩容、不可变输入构造和 HTTP 内部。这是复制次数，不是实测分配或 RSS。 | 分开测追加、WAV 及完整请求构造，逐字节验证输出，并检查流隔离、中断及接近上限的输入。保留防御性所有权。 |
 | SSE 解析 | [聊天解析](../../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java)对流式文本逐字符扫描、组装行／事件，并解析 JSON 树。 | 用内存 UTF-8 事件及碎片化读取测每事件分配和首事件交付。保留严格解码、限制、取消、CR 处理和显式完成标记。 |
-| 并行结果复制与刷出合并 | [分支汇合](../../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java)复制私有引用缓冲；传输逐输出刷出。 | 二者分别测量。转移引用可能更久保留富余容量，合并刷出可能恶化单帧尾延迟。保留全成功后的有序汇合、截止时间和逐帧传输预算预留。 |
+| 传输刷出合并 | [传输写入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)仍逐条刷出输出。 | 分别测量单条及突发流量。保持输出顺序和字节预留，检查单帧尾延迟。 |
 
 ## 验收与后续
 

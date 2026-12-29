@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import statistics
 import subprocess
 import tempfile
@@ -20,7 +21,12 @@ FIXTURES = ROOT / 'ominicat-benchmarks/src/main/java/io/ominicat/benchmarks'
 HEAP = ['-Xms512m', '-Xmx512m']
 ARGS = ['-f', '1', '-wi', '3', '-i', '5', '-w', '500ms', '-r', '500ms', '-t', '1', '-foe', 'true', '-prof', 'gc']
 BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
+CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 WORKLOADS = {
+    'parallel': dict(fixture='ParallelJoinProbe', method='join', parameter='scenario', worker_teardown=True,
+                     scenarios=['1-0', '1-1', '4-1', '8-4', '4-256', '2-4096'],
+                     variants={'A': None, 'B': None}, source=CORE + 'ParallelProcessor.java',
+                     shared=[CORE + 'WorkerThreads.java', CORE + 'SynchronousSink.java']),
     'reset': dict(fixture='TranscriptResetProbe', method='exercise', parameter='scenario',
                   scenarios=['256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
                              '10000-100', '10000-101', '10000-2048', '256-256', 'commit'],
@@ -44,20 +50,47 @@ def schedule(spec):
             yield block + 1, side
 
 
+def source_files(spec, side):
+    paths = [spec['source'], *spec.get('shared', [])]
+    if side == 'B' and 'extra' in spec:
+        paths.append(spec['extra'])
+    return paths
+
+
 def fingerprints(base, spec):
     files = {name: sha(FIXTURES / name) for name in (spec['fixture'] + '.java', 'DeploymentProbe.java')}
     variants = {}
     for side, root in [('A', base), ('B', ROOT)]:
-        sources = [spec['source']]
-        if side == 'B' and 'extra' in spec:
-            sources.append(spec['extra'])
+        sources = source_files(spec, side)
         variants[side] = dict(jar=sha(root / SERVER), sources={path: sha(root / path) for path in sources})
     return dict(probe=sha(JAR), fixture=files, variants=variants)
+
+
+def jmh_args(spec):
+    args = ARGS.copy()
+    if spec.get('worker_teardown'):
+        args[args.index('-i') + 1] = '6'
+    return args
+
+
+def measurements(ns, allocated, transcript, spec):
+    if not spec.get('worker_teardown'):
+        return dict(ns=ns, bytes=allocated)
+    # The last JMH iteration also shuts down workers before the GC profiler's
+    # snapshot. Keep that observation separate, even when the counter looks normal.
+    rounds = re.split(r'^Iteration\s+\d+:', transcript, flags=re.MULTILINE)[1:]
+    if (len(ns) != 6 or len(rounds) != 6 or len(allocated) not in (5, 6)
+            or any('gc.alloc.rate.norm:' not in r for r in rounds[:5])
+            or ('gc.alloc.rate.norm:' in rounds[5]) != (len(allocated) == 6)):
+        raise ValueError('incomplete pre-teardown iteration')
+    return dict(ns=ns[:5], bytes=allocated[:5],
+                teardown=dict(ns=ns[5], bytes=allocated[5] if len(allocated) == 6 else None))
 
 
 def collect(base, name):
     spec = WORKLOADS[name]
     hashes = fingerprints(base, spec)
+    iterations = 6 if spec.get('worker_teardown') else 5
     jvm = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True).splitlines()
     if len(jvm) != 3 or 'version "17.' not in jvm[0]:
         raise ValueError('expected Java 17')
@@ -65,7 +98,7 @@ def collect(base, name):
     if platform.system() == 'Darwin':
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
     host = dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
-    data = dict(workload=name, host=host, hashes=hashes, heap=HEAP, args=ARGS, rows=[])
+    data = dict(workload=name, host=host, hashes=hashes, heap=HEAP, args=jmh_args(spec), rows=[])
     entry = 'io.ominicat.benchmarks.' + spec['fixture'] + '.' + spec['method']
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / 'jmh.json'
@@ -79,10 +112,15 @@ def collect(base, name):
             command = ['java', *HEAP, '-Dominicat.serverSha256=' + hashes['variants'][dist]['jar'],
                        '-Dominicat.probeSha256=' + hashes['probe'], '-cp', os.pathsep.join([str(jar), str(JAR)]),
                        'org.openjdk.jmh.Main', '^' + entry.replace('.', r'\.') + '$', *params,
-                       *ARGS, '-rf', 'json', '-rff', str(path)]
+                       *data['args'], '-rf', 'json', '-rff', str(path)]
             print('Block', block, 'variant', side, flush=True)
             path.unlink(missing_ok=True)
-            subprocess.run(command, check=True, timeout=300)
+            run = subprocess.run(command, timeout=300, stdout=subprocess.PIPE, text=True)
+            print(run.stdout, flush=True)
+            run.check_returncode()
+            logs = run.stdout.split('# Parameters: ')[1:]
+            if len(logs) != len(spec['scenarios']):
+                raise ValueError('missing parameter log')
             observations = parse_json('jmh', path.read_text())
             if len(observations) != len(spec['scenarios']):
                 raise ValueError('missing or duplicated JMH cases')
@@ -91,12 +129,17 @@ def collect(base, name):
                 key = row['params'][spec['parameter']]
                 if (row['benchmark'] != entry or row['params'].get('mode') != mode or row['forks'] != 1
                         or (row['warmupTime'], row['measurementTime']) != ('500 ms', '500 ms')
-                        or row['threads'] != 1 or row['warmupIterations'] != 3 or row['measurementIterations'] != 5
+                        or row['threads'] != 1 or row['warmupIterations'] != 3
+                        or row['measurementIterations'] != iterations
                         or row['primaryMetric']['scoreUnit'] != 'ns/op'
                         or row['secondaryMetrics']['gc.alloc.rate.norm']['scoreUnit'] != 'B/op'):
                     raise ValueError('wrong JMH configuration')
-                cases[key] = dict(ns=row['primaryMetric']['rawData'][0],
-                                  bytes=row['secondaryMetrics']['gc.alloc.rate.norm']['rawData'][0])
+                token = spec['parameter'] + ' = ' + key
+                matches = [log for log in logs if token in log.splitlines()[0].strip('()').split(', ')]
+                if key in cases or len(matches) != 1:
+                    raise ValueError('duplicate or mismatched case')
+                cases[key] = measurements(row['primaryMetric']['rawData'][0],
+                                          row['secondaryMetrics']['gc.alloc.rate.norm']['rawData'][0], matches[0], spec)
             if set(cases) != set(spec['scenarios']):
                 raise ValueError('wrong parameter matrix')
             data['rows'].append(dict(block=block, variant=side, cases=cases))
@@ -105,17 +148,19 @@ def collect(base, name):
     return data
 
 
+def valid_sample(value):
+    return type(value) in (float, int) and math.isfinite(value) and value >= 0
+
+
 def summarize(data):
     spec = WORKLOADS[data['workload']]
-    if data['args'] != ARGS or data['heap'] != HEAP or 'version "17.' not in data['host']['jvm'][0]:
+    if data['args'] != jmh_args(spec) or data['heap'] != HEAP or 'version "17.' not in data['host']['jvm'][0]:
         raise ValueError('unexpected JMH settings')
     hashes = data['hashes']
     values = [hashes['probe'], *hashes['fixture'].values()]
     for side in 'AB':
         artifacts = hashes['variants'][side]
-        sources = {spec['source']}
-        if side == 'B' and 'extra' in spec:
-            sources.add(spec['extra'])
+        sources = set(source_files(spec, side))
         if set(artifacts['sources']) != sources:
             raise ValueError('missing workload source hash')
         values.extend([artifacts['jar'], *artifacts['sources'].values()])
@@ -127,9 +172,14 @@ def summarize(data):
         if (row['block'], row['variant'], set(row['cases'])) != (block, side, set(spec['scenarios'])):
             raise ValueError('incomplete block, order or parameters')
         for sample in row['cases'].values():
+            if spec.get('worker_teardown'):
+                extra = sample.get('teardown', {})
+                if (set(extra) != {'ns', 'bytes'} or not valid_sample(extra['ns']) or extra['ns'] <= 0
+                        or extra['bytes'] is not None and not valid_sample(extra['bytes'])):
+                    raise ValueError('invalid teardown observation')
             for key in ('ns', 'bytes'):
                 measured = sample[key]
-                if len(measured) != 5 or not all(type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in measured):
+                if len(measured) != 5 or not all(map(valid_sample, measured)):
                     raise ValueError('invalid JMH sample')
                 if key == 'ns' and min(measured) <= 0:
                     raise ValueError('invalid timing')

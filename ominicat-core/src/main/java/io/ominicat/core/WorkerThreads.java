@@ -95,6 +95,8 @@ public final class WorkerThreads {
         @Override protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) { return new SubmittedTask<>(task); }
         @Override protected <T> RunnableFuture<T> newTaskFor(Runnable task, T value) { return new SubmittedTask<>(task, value); }
         @Override public void execute(Runnable task) { delegate.execute(task); }
+        // For owned execute() tasks that must relinquish their bounded slots on cancellation.
+        void removeQueued(Runnable task) { delegate.remove(task); }
         @Override public void shutdown() { delegate.shutdown(); }
         @Override public List<Runnable> shutdownNow() {
             List<Runnable> discarded = delegate.shutdownNow();

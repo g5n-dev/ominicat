@@ -32,6 +32,30 @@ class PairedWorkloadTest(unittest.TestCase):
             self.assertEqual({'256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
                               '10000-100', '10000-101', '10000-2048', '256-256', 'commit'}, row['cases'].keys())
 
+    def test_parallel_includes_zero_single_and_many_outputs(self):
+        path = workload.ROOT / 'reports/performance-audit/parallel-recovery-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('parallel', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'1-0', '1-1', '4-1', '8-4', '4-256', '2-4096'}, row['cases'].keys())
+
+    def test_worker_teardown_is_archived_separately_and_cannot_mask_missing_samples(self):
+        spec = workload.WORKLOADS['parallel']
+        rounds = [f'Iteration   {i}: 3 ns/op\n  gc.alloc.rate.norm: 4 B/op\n' for i in range(1, 7)]
+        ns = [3] * 6
+        allocated = [4] * 5
+        full = workload.measurements(ns, allocated + [100], ''.join(rounds), spec)
+        self.assertEqual({'ns': 3, 'bytes': 100}, full['teardown'])
+        self.assertEqual(allocated, full['bytes'])
+        missing = ''.join(rounds[:-1]) + 'Iteration   6: 3 ns/op\n  gc.count: 0\n'
+        self.assertIsNone(workload.measurements(ns, allocated, missing, spec)['teardown']['bytes'])
+        with self.assertRaises(ValueError):
+            workload.measurements(ns, allocated, ''.join(rounds).replace('gc.alloc.rate.norm:', '', 1), spec)
+        with self.assertRaises(ValueError):
+            workload.measurements(ns, allocated, ''.join(rounds), spec)
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),
