@@ -147,6 +147,12 @@ Six failing cases in `TranscriptionRecoveryTest` reproduced stale audio, retaine
 
 Java 17 coverage and SBOM passed 529 tests and 512 stress seeds. Java 21 passed 34 focused tests. Local HTTP fixtures hold a timed-out response open during the next turn, compare exact WAV payloads and timestamps, inject a second-track 503 at each of `TURN_END`, `SPEECH_STOPPED` and `END`, and fail a downstream sink. No external service was called.
 
+## Sample-accurate silence and detector reset
+
+Seven failures in `VadSilenceResetTest` reproduced late stop events at 11025, 24000, 44100 and 48000 Hz, retained state after a direct interrupt and a duplicated stop after downstream failure. The detector now counts per-channel silent samples until the rate changes and clears state before delivering an end-of-input stop. Activity, control interrupts and session resets discard the elapsed silence. Changing the sample rate carries fractional milliseconds using compensated summation. A separate test caught drift in the first revision when the rate alternated every packet.
+
+Java 17 coverage and SBOM passed 537 tests and 512 stress seeds. Java 21 passed 25 focused tests with mono, stereo and four-channel input, exact and one-sample-short boundaries, rate changes and output failure. RMS calculation and the configured defaults remain unchanged in this increment.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "d7b472bfc0c265ae18aad809d7c3cc5c7445f02ca12c6b3054624f3e5b6b6a26"
+      "source_sha256": "8afc6990b31d0ada98c53b126b1017ee7c3b004657d7bd41ecf90e6fcd40319e"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "6a2771e7e736ba77d3dd29152e3ef06171e78179c46c879750a9bdd2f9f6f6ca"
+      "source_sha256": "6225e1bdf37295f40b099ec1aa73b4cbf9979b1603afcc1bbb212abf557e68c0"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",
