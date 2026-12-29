@@ -22,6 +22,26 @@ def synthetic_pairs():
 
 
 class AdmissionEvidenceTest(unittest.TestCase):
+    def test_published_pairs_reproduce_from_all_forks(self):
+        path = probe.ROOT / 'reports/performance-audit/session-admission-2026-12-29/paired.json'
+        data = probe.parse_json(path.name, probe.privacy_check(path.name, path.read_bytes()))
+        output = StringIO()
+        with redirect_stdout(output):
+            probe.summarize(data)
+        self.assertIn('(384, 1): speedup 109.61x [96.24, 124.18]', output.getvalue())
+        self.assertIn('(1, 64): speedup 1.35x [1.20, 1.58]', output.getvalue())
+        controls = path.with_name('controls.json')
+        normal = probe.parse_json(controls.name, probe.privacy_check(controls.name, controls.read_bytes()))
+        for key in ('variants', 'probeSha256', 'settings', 'baseCommit', 'host'):
+            self.assertEqual(data[key], normal[key])
+        self.assertEqual('ABBABAAB', ''.join(row['side'] for row in normal['rows']))
+        for row in normal['rows']:
+            self.assertEqual(25_100_000, row['load']['processedIncludingWarmup'])
+            self.assertEqual(0, row['load']['rejected'])
+            for mode in ('roundTrip', 'dispatch'):
+                self.assertEqual(5, len(row[mode]['samples']))
+                self.assertAlmostEqual(row[mode]['score'], sum(row[mode]['samples']) / 5)
+
     def test_block_ratios_use_all_six_scenarios(self):
         output = StringIO()
         with redirect_stdout(output):

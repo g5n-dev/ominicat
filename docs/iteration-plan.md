@@ -45,6 +45,12 @@ The reference-release regression on `a187dac` reproduced retained processor and 
 
 The local Java 17 check reused the same probe JAR with the two core JARs in 32 fresh JVMs. In that check, raw four-stage session allocation went from 448 to 528 B/op, raw continuation allocation went from 664 to 704 B/op, and envelope continuation allocation went from 1448 to 1488 B/op. The envelope session stayed at 1320 B/op. The patch prioritizes releasing the terminated graph and records the measured per-operation cost. A later allocation optimization must keep both reference-release oracles. This local result is scoped to synthetic single-outstanding work. The Linux archive predates the fix.
 
+## Session admission deadlines and contention
+
+On `fbfa5b0`, lock contention could block zero and timed submissions, a waiting frame could cross a session interruption, and caller interruption after a signal could still result in admission. The [admission regressions](../ominicat-core/src/test/java/io/ominicat/core/SessionAdmissionTest.java) cover all three cases, slot handoff after expiry, and generation checks under drain, close and async failure. Now `submit` has one monotonic budget for lock and capacity waits. Each free slot signals one producer. Lifecycle changes still wake all waiters.
+
+Java 17 coverage and SBOM verification passed 454 tests and 512 stress seeds. In [72 paired JVM forks](performance-audit.md#session-admission-under-contention), 384 writers sharing 1 slot averaged 109.61× with a range of 96.24–124.18×. Single-writer cases averaged 1.12–1.35×. Track the higher multi-writer P50 and allocation costs at greater capacity. Read-idle timeouts and absolute body deadlines belong to the HTTP adapter and need separate verification.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

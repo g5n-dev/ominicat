@@ -242,11 +242,79 @@ class SessionAdmissionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void signalPassesToNextWaiterWhenFirstCannotUseTheSlot(boolean interrupt) throws Exception {
+        var started = new CountDownLatch(1);
+        var advance = new CountDownLatch(1);
+        var signalled = new CountDownLatch(1);
+        var unlock = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        var lock = new AtomicReference<ReentrantLock>();
+        var caller = new AtomicReference<Thread>();
+        var trigger = new Frame.Text("trigger");
+        var queued = new Frame.Text("queued");
+        List<Frame> output = new ArrayList<>();
+        Processor stage = (frame, next) -> {
+            if (frame == trigger) {
+                started.countDown();
+                advance.await();
+                next.accept(frame);
+                // Retain one reentrant hold across the worker's real dequeue and
+                // signal, so the first waiter cannot reacquire before the test acts.
+                lock.get().lock();
+            } else if (frame == queued) {
+                try {
+                    signalled.countDown();
+                    unlock.await(3, SECONDS);
+                } finally { lock.get().unlock(); }
+                finish.await();
+                next.accept(frame);
+            } else next.accept(frame);
+        };
+        try (var executor = WorkerThreads.executor("submit-", 2);
+             var session = Pipeline.builder().add(stage).build().openSession(new SessionOptions(1), output::add)) {
+            lock.set(lockOf(session));
+            assertTrue(session.trySubmit(trigger));
+            assertTrue(started.await(3, SECONDS));
+            assertTrue(session.trySubmit(queued));
+            Duration timeout = interrupt ? Duration.ofHours(1) : Duration.ofMillis(500);
+            var first = parkProducer(session, executor, caller, timeout);
+            var second = parkProducer(session, executor, new AtomicReference<>());
+            try {
+                advance.countDown();
+                assertTrue(signalled.await(3, SECONDS));
+                assertTrue(lock.get().hasQueuedThread(caller.get()));
+                if (interrupt) caller.get().interrupt();
+                else Thread.sleep(timeout.toMillis());
+            } finally { unlock.countDown(); }
+            if (interrupt) {
+                var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> first.get(2, SECONDS));
+                assertInstanceOf(InterruptedException.class, failure.getCause());
+            } else assertFalse(first.get(2, SECONDS));
+            assertTrue(second.get(2, SECONDS), "unused slot was never signalled");
+            finish.countDown();
+            session.finish();
+            session.completion().get(3, SECONDS);
+            assertEquals(List.of(trigger, queued, OLD), output);
+            assertEquals(interrupt ? 0 : 1, session.metrics().rejected());
+        } finally {
+            advance.countDown();
+            unlock.countDown();
+            finish.countDown();
+        }
+    }
+
     private static Future<Boolean> parkProducer(PipelineSession session, WorkerThreads.TaskExecutor executor,
                                                  AtomicReference<Thread> thread) throws Exception {
+        return parkProducer(session, executor, thread, Duration.ofHours(1));
+    }
+
+    private static Future<Boolean> parkProducer(PipelineSession session, WorkerThreads.TaskExecutor executor,
+                                                 AtomicReference<Thread> thread, Duration timeout) throws Exception {
         var result = executor.submit(() -> {
             thread.set(Thread.currentThread());
-            return session.submit(OLD, Duration.ofHours(1));
+            return session.submit(OLD, timeout);
         });
         long started = System.nanoTime();
         while (thread.get() == null || thread.get().getState() != Thread.State.TIMED_WAITING) {
