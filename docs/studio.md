@@ -35,6 +35,8 @@ Studio allows 30 s in total for microphone permission, loading the audio worklet
 
 The graph shows the configured stage order. Its flow animation is driven by this browser's actual send/receive events and illustrates direction; it does not certify that every stage handled a particular frame. The aggregate API declares `nodeTracing: false`: ordinary connections are not traced. Optional activity recording adds stage event observations, but stage queue depths and individual node CPU usage remain unavailable. Client response timing uses one browser clock and an explicitly correlated first output, rather than subtracting client and server timestamps. An output is not necessarily a completed model response or final result.
 
+Studio tracks up to 64 unanswered correlated requests. One timer follows the oldest entry. Each measurement ends at the first matching reply or after 60 s on the browser clock, including when runtime polling is unavailable. A reply at or beyond the deadline still appears in the log and cannot update the timing. Interruption and disconnect clear outstanding measurements. Expiry affects only local measurements and sends no cancellation.
+
 Runtime counters cover all connections, while the local frame stream describes this browser. The runtime snapshot is a collection of concurrent aggregate gauges, not an atomic checkpoint. HTTP observation requests themselves count as TCP connections. Zero pending output is not by itself proof that every session has drained; admission and pipeline-worker gauges remain relevant.
 
 ## Resource meanings

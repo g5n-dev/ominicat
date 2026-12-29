@@ -10,7 +10,7 @@
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const state = { socket: null, handshakeTimer: 0, sessionEpoch: 0, mediaEpoch: 0,
     sessionId: '', connectedAt: 0, finishing: false, runtime: null, runtimeState: 'loading',
-    sent: 0, received: 0, bytes: 0, lastRtt: null, pending: new Map(), samples: [],
+    sent: 0, received: 0, bytes: 0, lastRtt: null, pending: responseTimings(clientMetrics), samples: [],
     selected: 'client-input', nodes: [], edges: [], topologyKey: '', graphWidth: 800,
     graphHeight: 250, zoom: 1, panX: 0, panY: 0, particles: [], motion: !reducedMotion.matches,
     recording: null, pendingCapture: null, imageOperation: null,
@@ -98,9 +98,54 @@
     renderInspector();
     sceneMetrics();
   }
-  function expirePending() {
-    const cutoff = now() - LIMIT.pendingMs;
-    for (const [id, item] of state.pending) if (item.started < cutoff) state.pending.delete(id);
+  // An established WebSocket can outlive successful metadata reads. Keep
+  // expiry independent of polling, with a single alarm for the earliest entry.
+  function responseTimings(onExpire) {
+    const starts = new Map();
+    let alarm = null;
+    function schedule() {
+      const first = starts.values().next();
+      const deadline = first.done ? null : first.value + LIMIT.pendingMs;
+      if (deadline === alarm?.deadline) return;
+      if (alarm) clearTimeout(alarm.timer);
+      alarm = null;
+      if (deadline === null) return;
+      const ticket = {deadline};
+      alarm = ticket;
+      ticket.timer = setTimeout(() => {
+        if (alarm !== ticket) return;
+        alarm = null;
+        expire();
+        onExpire();
+      }, Math.max(0, Math.ceil(deadline - now())));
+    }
+    function prune(at) {
+      for (const [id, start] of starts) {
+        if (at < start + LIMIT.pendingMs) break;
+        starts.delete(id);
+      }
+    }
+    function expire() { prune(now()); schedule(); }
+    return {
+      get size() { return starts.size; },
+      expire,
+      clear() { starts.clear(); schedule(); },
+      track(id, start) {
+        prune(start);
+        starts.delete(id);
+        if (starts.size >= LIMIT.pending) starts.delete(starts.keys().next().value);
+        starts.set(id, start);
+        schedule();
+      },
+      reply(id) {
+        const at = now();
+        prune(at); // A delayed timer cannot admit a late reply.
+        const start = starts.get(id);
+        starts.delete(id);
+        schedule();
+        return start === undefined ? null : at - start;
+      }
+    };
   }
   function requestContext() {
     return { correlationId: unique(), turnId: unique(), envelope: $('use-envelope').checked };
@@ -135,11 +180,7 @@
     try { state.socket.send(json); } catch (_) { toast('发送失败，请检查连接状态', true); return false; }
     if (trackResponse) {
       state.lastRtt = null;
-      if (context.envelope) {
-        expirePending();
-        if (state.pending.size >= LIMIT.pending) state.pending.delete(state.pending.keys().next().value);
-        state.pending.set(context.correlationId, { started, sessionEpoch: state.sessionEpoch });
-      }
+      if (context.envelope) state.pending.track(context.correlationId, started);
     }
     state.sent++; state.bytes += size;
     log('TX ↑', frame.type, preview(frame));
@@ -349,7 +390,7 @@
     const socket = state.socket;
     clearHandshake();
     state.socket = null; state.sessionEpoch++; state.finishing = false; state.connectedAt = 0;
-    state.pending.clear(); cancelMedia(); controls(); text('status', reason);
+    state.pending.clear(); cancelMedia(); controls(); clientMetrics(); text('status', reason);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client closed');
   }
   function connect() {
@@ -368,7 +409,6 @@
     function expireHandshake() {
       if (state.socket !== socket || !state.handshakeTimer) return;
       disconnect('连接超时 · 可重试');
-      clientMetrics();
       log('LOCAL', 'connection', 'WebSocket 握手超时，已断开，可尝试重新连接。', 'err');
     }
     state.handshakeTimer = setTimeout(expireHandshake, Math.max(0, deadline - now()));
@@ -382,7 +422,7 @@
     };
     socket.onclose = event => {
       if (state.socket !== socket) return;
-      disconnect('连接关闭 · ' + event.code); clientMetrics();
+      disconnect('连接关闭 · ' + event.code);
       log('LOCAL', 'closed', 'WebSocket ' + event.code + (event.reason ? ' · ' + short(event.reason, 140) : ''), 'system');
     };
     socket.onerror = () => { if (state.socket === socket) { toast('连接失败，请检查令牌与运行时', true); log('LOCAL', 'connection', 'WebSocket 连接失败；不会显示令牌。', 'err'); } };
@@ -398,10 +438,9 @@
           state.finishing = false; controls(); text('status', 'END 未被接收 · 可等待后重试');
           toast('入口拥塞，END 未被接收；可等待排空后重试或中断', true);
         }
-        expirePending();
-        if (wire.type === 'envelope' && typeof wire.correlationId === 'string') {
-          const item = state.pending.get(wire.correlationId);
-          if (item && item.sessionEpoch === state.sessionEpoch) { state.lastRtt = now() - item.started; state.pending.delete(wire.correlationId); }
+        if (wire.type === 'envelope' && typeof wire.correlationId === 'string' && state.pending.size) {
+          const elapsed = state.pending.reply(wire.correlationId);
+          if (elapsed !== null) state.lastRtt = elapsed;
         }
         log('RX ↓', frame.type, preview(frame), frame.type === 'error' || frame.type === 'failure' ? 'err' : 'out');
         if (frame.type === 'audio') playAudio(frame);
@@ -638,7 +677,6 @@
     }
     state.runtime = data; state.runtimeState = 'online';
     text('runtime-status', '运行时在线'); $('runtime-dot').className = 'live';
-    expirePending();
     text('snapshot-time', 'SNAPSHOT ' + time()); renderRuntime(data);
     if (data.activity?.supported === true) {
       if (!activity.paused) activityPoll.start();
@@ -1629,7 +1667,7 @@
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); cancelMedia(); }
-    else { refreshSoon(); refreshActivity(); expirePending(); clientMetrics(); startScene(); }
+    else { refreshSoon(); refreshActivity(); state.pending.expire(); clientMetrics(); startScene(); }
     document.body.classList.toggle('motion-stopped', document.hidden || !state.motion || reducedMotion.matches);
   });
   window.addEventListener('pagehide', () => { state.disposed = true; runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); disconnect(); clearTimeout(toastTimer); });

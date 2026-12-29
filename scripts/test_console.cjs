@@ -1275,3 +1275,117 @@ test('energy barge-in interrupts local playback, throttles, and stays a client e
   const frames = socket.sent.map(payload);
   assert.ok(frames.some(frame => frame.type === 'audio'), 'recording must still send after barge-in');
 });
+
+async function unobservedClient(t) {
+  const h = await harness({delayFetch: true});
+  t.after(() => h.dispose());
+  const socket = await connect(h);
+  await mode(h, 'text');
+  await respond(runtimeReads(h).at(-1), null, 403);
+  assert.equal(h.element('runtime-status').textContent, '需要访问令牌');
+  return {h, socket, count: () => Number(h.element('pending-count').textContent)};
+}
+
+test('correlations expire at their own deadline without messages or metadata polling', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'older');
+  await h.time.tick(200);
+  await submit(h, 'newer');
+  await h.hide();
+  const prior = h.fetches.length;
+  const sent = socket.sent.length;
+  await h.time.tick(59799);
+  assert.equal(count(), 2);
+  await h.time.tick(1);
+  assert.equal(count(), 1);
+  await h.time.tick(200);
+  assert.equal(count(), 0);
+  assert.equal(h.fetches.length, prior);
+  assert.equal(socket.sent.length, sent);
+  assert.equal(socket.readyState, 1);
+});
+
+test('a reply at expiry cannot report RTT when the callback is delayed', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'delayed');
+  const request = socket.sent.find(wire => payload(wire).type === 'text');
+  h.time.now += 60000;
+  await socket.message({...request, frame: {type: 'text', text: 'arrived at the cutoff'}});
+  assert.equal(count(), 0);
+  assert.ok(h.element('first-response').textContent.includes('—'));
+  assert.ok(h.element('feed').textContent.includes('arrived at the cutoff'));
+});
+
+test('manual disconnect clears displayed correlations even when observation is offline', async t => {
+  const {h, count} = await unobservedClient(t);
+  await submit(h, 'unanswered');
+  assert.equal(count(), 1);
+  await h.element('connect').click();
+  assert.equal(count(), 0);
+  assert.equal(h.element('session-duration').textContent, '—');
+});
+
+test('one pending timer follows the oldest entry across replies, interruption, reconnect and pagehide', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  const longTimers = () => [...h.time.timers.values()].filter(timer => timer.at >= 60000);
+  await submit(h, 'first');
+  const oldest = socket.sent.find(wire => payload(wire).type === 'text');
+  await h.time.tick(25);
+  for (let i = 0; i < 32; i++) await submit(h, 'additional ' + i);
+  assert.equal(count(), 33);
+  assert.deepEqual(longTimers().map(timer => timer.at), [60000]);
+  const stale = longTimers()[0].callback;
+  await socket.message({...oldest, frame: {type: 'text', text: 'first reply'}});
+  assert.equal(count(), 32);
+  assert.deepEqual(longTimers().map(timer => timer.at), [60025]);
+  await h.element('interrupt').click();
+  assert.equal(count(), 0);
+  assert.equal(longTimers().length, 0);
+  await submit(h, 'before reconnect');
+  await h.element('connect').click();
+  assert.equal(longTimers().length, 0);
+  await connect(h);
+  await h.time.tick(20);
+  await submit(h, 'replacement');
+  stale();
+  assert.equal(count(), 1);
+  assert.deepEqual(longTimers().map(timer => timer.at), [60045]);
+  await h.window.emit('pagehide');
+  assert.equal(count(), 0);
+  assert.equal(longTimers().length, 0);
+});
+
+test('expiry follows FIFO eviction and the last reply releases its timer immediately', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'evicted');
+  const oldest = socket.sent.find(wire => payload(wire).type === 'text');
+  await h.time.tick(10);
+  for (let i = 0; i < 64; i++) await submit(h, 'queued ' + i);
+  await socket.message({...oldest, frame: {type: 'text', text: 'late reply'}});
+  assert.equal(count(), 64);
+  assert.ok(h.element('first-response').textContent.includes('—'));
+  assert.deepEqual([...h.time.timers.values()].filter(timer => timer.at >= 60000).map(timer => timer.at), [60010]);
+  await h.time.tick(59990);
+  assert.equal(count(), 64);
+  await h.time.tick(10);
+  assert.equal(count(), 0);
+  await submit(h, 'last');
+  const last = socket.sent.filter(wire => payload(wire).type === 'text').at(-1);
+  await h.time.tick(17);
+  await socket.message({...last, frame: {type: 'text', text: 'reply'}});
+  assert.equal(count(), 0);
+  assert.equal(parseFloat(h.element('first-response').textContent), 17);
+  assert.ok(![...h.time.timers.values()].some(timer => timer.at === 120010));
+});
+
+test('a visible pending count expires even when every metadata retry times out', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'visible');
+  const previous = runtimeReads(h).length;
+  assert.equal(count(), 1);
+  await h.time.tick(62000);
+  assert.ok(runtimeReads(h).length > previous);
+  assert.equal(h.document.hidden, false);
+  assert.equal(socket.readyState, 1);
+  assert.equal(count(), 0);
+});
