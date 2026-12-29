@@ -22,7 +22,14 @@ HEAP = ['-Xms512m', '-Xmx512m']
 ARGS = ['-f', '1', '-wi', '3', '-i', '5', '-w', '500ms', '-r', '500ms', '-t', '1', '-foe', 'true', '-prof', 'gc']
 BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
+CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 WORKLOADS = {
+    'evaluation': dict(fixture='EvaluationProbe', method='evaluate', parameter='scenario',
+                       scenarios=['early', 'late', 'absent', 'missing', 'ratio', 'turn-256', 'turn-10000',
+                                  'dense-10000', 'repeat-10000'],
+                       variants={'A': None, 'B': None}, source=CONVERSATION + 'PolicyRules.java',
+                       shared=[CONVERSATION + file for file in ['ConversationMetrics.java', 'ConversationWindow.java',
+                                                                'ConversationEvaluatorProcessor.java']]),
     'parallel': dict(fixture='ParallelJoinProbe', method='join', parameter='scenario', worker_teardown=True,
                      scenarios=['1-0', '1-1', '4-1', '8-4', '4-256', '2-4096'],
                      variants={'A': None, 'B': None}, source=CORE + 'ParallelProcessor.java',
