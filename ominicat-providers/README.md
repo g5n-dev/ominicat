@@ -102,6 +102,8 @@ Additional options are `systemPrompt` (default `Be concise and helpful.`), `imag
 
 `rms-vad` compares normalized PCM RMS against `threshold` (default `0.02`, range greater than zero through one). It emits `SPEECH_STARTED` before the first active frame, and `SPEECH_STOPPED` after `silenceMillis` of inactive samples (default 300, range 1–60000). Sample duration accounts for sample rate and channel count. `END` emits a pending stop transition and resets state; interruption resets state.
 
+The detector counts silent sample frames per channel at a fixed rate, so a change in packet size cannot move an exact threshold. A rate change carries the preceding duration in fractional milliseconds. Active audio clears accumulated silence. A direct `INTERRUPT` control and the session reset hook both clear speaking and elapsed silence without emitting a stop. `END` clears state before sending a pending stop, even if the consumer then rejects it.
+
 The energy detector has one logical speaking state per stage. Feed one logical stream to it; do not combine independent tracks into that state. It is a deterministic energy threshold, without neural voice classification, automatic utterance semantics or speaker identification.
 
 HTTP response consumption uses public JDK Flow backpressure with one demanded data batch and a terminal slot. Blocked reads cancel their subscription and preserve thread interruption on Java 17+, without polling or an extra per-response reader thread. A batch may contain multiple byte buffers; the configured raw response-byte budget remains a separate limit. See the [cancellation verification](../reports/java17/http-cancellation/README.md).
