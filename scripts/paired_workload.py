@@ -21,6 +21,10 @@ HEAP = ['-Xms512m', '-Xmx512m']
 ARGS = ['-f', '1', '-wi', '3', '-i', '5', '-w', '500ms', '-r', '500ms', '-t', '1', '-foe', 'true', '-prof', 'gc']
 BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
 WORKLOADS = {
+    'reset': dict(fixture='TranscriptResetProbe', method='exercise', parameter='scenario',
+                  scenarios=['256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
+                             '10000-100', '10000-101', '10000-2048', '256-256', 'commit'],
+                  variants={'A': None, 'B': None}, source=BODY + 'TranscriptGateFactory.java'),
     'body': dict(fixture='BodyReadProbe', method='readBatch', scenarios=['64', '4096'], parameter='bytes',
                  variants={'A': 'legacy', 'B': 'default', 'C': 'idle'}, source=BODY + 'CompatibleClient.java',
                  extra=BODY + 'PublisherInputStream.java'),

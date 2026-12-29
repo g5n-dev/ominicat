@@ -57,6 +57,12 @@ Chat, transcription and speech share optional `bodyIdleTimeoutMillis`, disabled 
 
 Java 17 coverage and SBOM verification passed 468 tests and 512 stress seeds. Loopback checks cover byte progress, stall, hard expiry, recovery after idle expiry, same-socket reuse after interruption, heartbeat renewal and admission release after silence. A separate sustained run checked 6000 CR-delimited SSE events in order before EOF. The [paired deployment probes](performance-audit.md#http-body-reads-and-idle-expiry) observed about 56 B less allocation per synthetic single-buffer handoff. Measure asynchronous handoff and SSE decoding separately in future work. External provider latency remains unmeasured.
 
+## Transcript reset and partial revisions
+
+The gate keeps one FIFO and a secondary index of unfinished IDs. The index covers up to 32 IDs at default capacity and up to 100 at the largest capacity. Overflow falls back to a scan for a mixed window. A wholly unfinished overflow window clears directly. Commit, eviction and interruption release the corresponding IDs. No kernel or wire changes.
+
+Java 17 coverage/SBOM verification passed 472 tests and 512 stress seeds. A separate ordered-list model checks 80000 steps and boundary tests cover 31, 32, 33, 99, 100 and 101 unfinished IDs, overflow, reuse and consecutive resets. The [paired probes](performance-audit.md#transcript-reset-and-partial-revisions) isolate the gate from transport. At 10000 slots, one unfinished segment improved 957.02× across blocks. At the default 256 slots it improved 15.79×. Dense and commit results need a quieter host before interpreting small differences.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
