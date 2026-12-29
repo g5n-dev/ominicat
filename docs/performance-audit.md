@@ -541,6 +541,33 @@ python3 scripts/paired_workload.py reports/local/vad.json --base reports/local/v
 python3 scripts/paired_workload.py reports/performance-audit/pcm-energy-2026-12-29/paired.json
 ```
 
+## Buffered provider responses
+
+`ResponseBytesProbe` opens a bounded synthetic response, reads the complete body, checks every byte and EOF and closes the response. The fixed cases provide an exact length to B. Chunked cases provide no length and return at most 4096 bytes per read. The fragmented case returns at most seven. Names give payload size in bytes. One 8 MiB budget applies per response. The test excludes HTTP parsing, scheduling, provider time, JSON decoding and immutable audio construction.
+
+Baseline `264a70d` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/buffered-response-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `fixed-96` | 323.71 [318.08–328.37] | 30.55 [30.08–31.22] | 10.60× [10.53–10.68] | 8592.00 → 224.00 |
+| `fixed-640` | 473.55 [470.63–477.88] | 55.60 [53.75–57.64] | 8.52× [8.33–8.78] | 9680.01 → 768.00 |
+| `fixed-48000` | 9387.19 [9163.55–9677.92] | 2688.35 [2605.86–2795.94] | 3.49× [3.47–3.53] | 179328.11 → 48128.03 |
+| `fixed-1048576` | 175001.60 [172366.18–185788.46] | 100907.88 [100474.84–101550.16] | 1.73× [1.71–1.78] | 3146050.06 → 2031809.19 |
+| `chunked-96` | 324.26 [317.09–337.60] | 65.54 [64.34–66.75] | 4.95× [4.87–4.99] | 8592.00 → 752.00 |
+| `chunked-48000` | 8519.91 [8344.53–8636.54] | 7705.41 [7659.39–7763.57] | 1.11× [1.09–1.12] | 183440.10 → 178816.09 |
+| `chunked-1048576` | 150477.95 [149058.32–156010.27] | 103023.95 [102443.05–103350.27] | 1.46× [1.45–1.48] | 3150161.78 → 2096945.22 |
+| `fragmented-8192` | 10591.40 [10482.66–10893.22] | 7850.23 [7780.13–7943.20] | 1.35× [1.34–1.36] | 33024.12 → 16064.09 |
+
+Only speech and transcription materialize complete responses. An initial reservation is capped at 65536 bytes and grows only after receiving further data. A length hint cannot suppress the EOF check, truncate a response or override the byte limit. Both bulk reads and the extra byte check must still pass the interruption and deadline checks after EOF. Streaming chat keeps its incremental reader. Fixed 96-byte and 48000-byte responses measured 10.60× [10.53–10.68] and 3.49× [3.47–3.53]. Allocation for the latter was 179328 → 48128 B/op. At 1 MiB, fixed and chunked cases measured 1.73× [1.71–1.78] and 1.46× [1.45–1.48]. The 96-byte chunked case measured 4.95× [4.87–4.99] and seven-byte fragments measured 1.35× [1.34–1.36].
+
+```sh
+git worktree add --detach reports/local/response-base 264a70de019a56bfd99a239c0db4dc8c490352d6
+(cd reports/local/response-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/response.json --base reports/local/response-base --collect response
+python3 scripts/paired_workload.py reports/performance-audit/buffered-response-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

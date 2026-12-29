@@ -2,7 +2,6 @@ package io.ominicat.providers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ominicat.core.WorkerThreads;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.FilterInputStream;
@@ -12,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -82,26 +82,53 @@ final class CompatibleClient {
             expired.set(true);
             try { stream.close(); } catch (IOException ignored) { /* best effort deadline */ }
         }, timeout.toMillis(), TimeUnit.MILLISECONDS);
-        return new Response(stream, deadline, maxBytes, expired);
+        return new Response(stream, deadline, maxBytes, expired, lengthHint(response));
     }
 
-    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired) implements AutoCloseable {
+    private int lengthHint(HttpResponse<?> response) {
+        try {
+            long length = response.headers().firstValueAsLong("Content-Length").orElse(-1);
+            return length > 0 && length <= maxBytes ? (int) length : -1;
+        } catch (NumberFormatException invalid) {
+            return -1;
+        }
+    }
+
+    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired,
+                    int lengthHint) implements AutoCloseable {
         Response { stream = new BudgetedInputStream(stream, maxBytes); }
+        Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired) {
+            this(stream, deadline, maxBytes, expired, -1);
+        }
         Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes) {
             this(stream, deadline, maxBytes, new AtomicBoolean());
         }
         boolean timedOut() { return expired.get(); }
+
         byte[] bytes() throws IOException {
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[8192];
-            int length;
-            while ((length = stream.read(chunk)) != -1) {
+            // A length hint limits reallocations, never the required reads. Avoid reserving
+            // a multi-megabyte response on headers alone, and always verify actual EOF.
+            int initial = lengthHint > 0 ? Math.min(65_536, lengthHint) : 512;
+            byte[] body = new byte[Math.min(initial, maxBytes)];
+            int size = 0;
+            while (true) {
                 if (Thread.currentThread().isInterrupted()) throw new IOException("provider response interrupted");
-                if ((long) buffer.size() + length > maxBytes) throw new IOException("provider response exceeded byte budget");
-                buffer.write(chunk, 0, length);
+                if (size == body.length) {
+                    int extra = stream.read();
+                    if (extra < 0) break;
+                    int capacity = size + Math.min(size, maxBytes - size);
+                    if (lengthHint > size) capacity = Math.min(capacity, lengthHint);
+                    body = Arrays.copyOf(body, capacity);
+                    body[size++] = (byte) extra;
+                } else {
+                    int count = stream.read(body, size, body.length - size);
+                    if (count < 0) break;
+                    size += count;
+                }
             }
             if (timedOut()) throw new IOException("provider response deadline exceeded");
-            return buffer.toByteArray();
+            if (Thread.currentThread().isInterrupted()) throw new IOException("provider response interrupted");
+            return size == body.length ? body : Arrays.copyOf(body, size);
         }
         @Override public void close() throws IOException { deadline.cancel(false); stream.close(); }
     }
