@@ -299,6 +299,49 @@ python3 scripts/paired_turns.py reports/local/turns.json --base reports/local/tu
 python3 scripts/paired_turns.py reports/performance-audit/rolling-evaluation-2026-12-29/turns.json
 ```
 
+## Cancelled executor submissions
+
+`TaskCancellationProbe` measures one submit and wait, a FIFO batch, and three cancellation workloads. One worker is held while the queue is filled with a live task followed by the indicated number of tasks to cancel. The last case cancels in reverse order. Both sides attempt one replacement before releasing the worker. A rejects it and retries immediately after the first live task. B accepts it on the first attempt. This difference is asserted on every operation. The caller releases the worker and verifies every future and the exact number of task bodies executed. All batch times and allocations are per complete operation. The sixth measurement includes worker teardown and is archived separately on both sides.
+
+Baseline `0393352` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/worker-cancellation-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `single` | 7447.10 [6939.21–8026.89] | 7862.58 [6689.68–11247.00] | 0.96× [0.78–1.08] | 87.99 → 87.97 |
+| `batch-64` | 26398.94 [21613.89–30390.97] | 25166.62 [21773.75–31214.65] | 1.05× [1.01–1.12] | 2794.39 → 2790.38 |
+| `cancel-1` | 27520.03 [24722.99–33499.04] | 16034.85 [13562.11–18400.53] | 1.72× [1.67–1.77] | 5084.27 → 503.91 |
+| `cancel-64` | 28909.86 [26919.28–31574.77] | 17802.94 [16647.66–19756.29] | 1.62× [1.59–1.67] | 7306.31 → 2767.98 |
+| `reverse-1024` | 63468.71 [56955.63–71334.40] | 49398.58 [43537.77–61825.87] | 1.29× [1.17–1.41] | 41880.12 → 45664.40 |
+
+When a bounded queue is full, a submitter can reclaim cancelled direct submissions in one pass. Queue capacities through 128 use plain futures and a bounded scan. Larger queues use futures with one shared flag. The flag skips scans in the absence of cancellations and keeps no reference to the queue or pool. A batch cancelled in reverse order avoids repeated array shifts. Jobs in progress, caller-supplied wrappers and the processor-owned parallel branch tasks retain their individual lifecycle rules. Single submit and wait was 0.96× [0.78–1.08], with nearly unchanged allocation. Its overall mean rose by 0.42 µs. The ordinary 64-task batch was 1.05× [1.01–1.12]. The cancellation cases all avoided the initial rejection. Cancelling one queued job gave 1.72× [1.67–1.77] and 5084 → 504 B/op. At queue capacity 1025 the cancellation flag still adds a reference to each future. The reverse batch used about 3784 additional bytes per operation despite faster completion. These figures include the retry and synchronization costs.
+
+```sh
+git worktree add --detach reports/local/worker-base 03933525f9db5bcca7ecae67f1b7e01addb0fbc2
+(cd reports/local/worker-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/worker.json --base reports/local/worker-base --collect worker
+python3 scripts/paired_workload.py reports/performance-audit/worker-cancellation-2026-12-29/paired.json
+```
+
+### Fully occupied queues
+
+The [pressure control](../reports/performance-audit/worker-pressure-2026-12-29/paired.json) uses the identical before and after server JARs and the same settings as above. The same harness runs `FullQueueProbe`. Each operation attempts one additional direct submission with the sole worker paused and a full queue of live jobs. Every attempt must reject. Each fork then releases the worker, drains and checks the original task count. Measurements exclude the sixth iteration with worker shutdown.
+
+| Slots | A ns/op | B ns/op | A/B | B/op (A → B) |
+| ---: | ---: | ---: | ---: | ---: |
+| `1` | 1362.55 [1328.53–1410.59] | 1391.86 [1333.74–1456.31] | 0.98× [0.97–1.00] | 4404.41 → 4398.01 |
+| `64` | 1393.08 [1366.15–1426.07] | 1450.23 [1417.96–1480.11] | 0.96× [0.95–0.97] | 4429.99 → 4459.02 |
+| `65536` | 1415.17 [1391.05–1436.59] | 1415.43 [1353.93–1442.55] | 1.00× [0.98–1.03] | 4467.67 → 4463.22 |
+
+With all slots occupied by live jobs, paired ratios in capacity order were 0.98× [0.97–1.00], 0.96× [0.95–0.97], 1.00× [0.98–1.03]. The 64-slot rejection took 57 additional ns on average. At 65536 slots the means were within 1 ns. Every attempted overflow was rejected and every queued task ran.
+
+The [first implementation](../reports/performance-audit/worker-cancellation-2026-12-29/all-flag.json) used a cancellation flag at every capacity. Its cancellation ratios were 2.49×, 2.48×, 2.07× against the same baseline. A single ordinary submission rose from 87.98 to 95.89 B/op and time was 0.89× [0.76–1.00]. Its [saturation control](../reports/performance-audit/worker-pressure-2026-12-29/all-flag.json) used the same runtime with an expanded probe JAR. The final implementation limits per-future signalling to larger queues. The threshold bounds unconditional scans and is a tradeoff, with no claim of a universally optimal cutoff. The two campaigns were collected separately and their ratios cannot be compared directly.
+
+```sh
+python3 scripts/paired_workload.py reports/local/pressure.json --base reports/local/worker-base --collect pressure
+python3 scripts/paired_workload.py reports/performance-audit/worker-pressure-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

@@ -299,6 +299,49 @@ python3 scripts/paired_turns.py reports/local/turns.json --base reports/local/tu
 python3 scripts/paired_turns.py reports/performance-audit/rolling-evaluation-2026-12-29/turns.json
 ```
 
+## 已取消的执行器任务
+
+`TaskCancellationProbe` 测量单次提交与等待、先进先出批量任务，以及三组取消负载。唯一工作线程暂停时，先提交一个有效任务，再提交指定数量的待取消任务，填满队列。最后一组反向取消。两侧均在释放工作线程前尝试提交一个替代任务。A 拒绝，首个有效任务完成后立即重试。B 首次即接纳。每次操作均断言这一差异。调用方释放工作线程并核对每个任务结果和实际执行次数。批量测试的时间与分配按整轮统计。两侧第六次测量包含线程收尾，单独归档。
+
+基线 `0393352`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/worker-cancellation-2026-12-29/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `single` | 7447.10 [6939.21–8026.89] | 7862.58 [6689.68–11247.00] | 0.96× [0.78–1.08] | 87.99 → 87.97 |
+| `batch-64` | 26398.94 [21613.89–30390.97] | 25166.62 [21773.75–31214.65] | 1.05× [1.01–1.12] | 2794.39 → 2790.38 |
+| `cancel-1` | 27520.03 [24722.99–33499.04] | 16034.85 [13562.11–18400.53] | 1.72× [1.67–1.77] | 5084.27 → 503.91 |
+| `cancel-64` | 28909.86 [26919.28–31574.77] | 17802.94 [16647.66–19756.29] | 1.62× [1.59–1.67] | 7306.31 → 2767.98 |
+| `reverse-1024` | 63468.71 [56955.63–71334.40] | 49398.58 [43537.77–61825.87] | 1.29× [1.17–1.41] | 41880.12 → 45664.40 |
+
+队列已满时，提交方可扫描一次，回收直接提交后已取消的任务。容量不超过 128 时使用普通任务和有界扫描。容量更大时，任务持有一个共享标记以便在没有取消时跳过扫描。标记不持有队列或线程池引用。逆序取消一批任务时可避免多次移动数组。执行中的工作、调用方提供的包装任务与并行处理器自主管理的分支任务仍各自遵守原有生命周期。单次提交并等待的结果为 0.96× [0.78–1.08]，分配量基本持平，总均值增加 0.42 微秒。普通 64 任务批次为 1.05× [1.01–1.12]。三个取消场景均避免了最初的拒绝。取消一项排队任务时为 1.72× [1.67–1.77]，分配量为 5084 → 504 B/op。队列容量为 1025 时，每个任务仍增加一个指向取消标记的引用。逆序批次完成更快，但每次多分配约 3784 字节。数据包含重试和同步开销。
+
+```sh
+git worktree add --detach reports/local/worker-base 03933525f9db5bcca7ecae67f1b7e01addb0fbc2
+(cd reports/local/worker-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/worker.json --base reports/local/worker-base --collect worker
+python3 scripts/paired_workload.py reports/performance-audit/worker-cancellation-2026-12-29/paired.json
+```
+
+### 全部为有效任务的满队列
+
+[满载对照](../../reports/performance-audit/worker-pressure-2026-12-29/paired.json)使用与上表完全相同的两份服务端 JAR 及相同测量参数。同一测试工具运行 `FullQueueProbe`。每次操作都在唯一工作线程暂停且队列已被有效任务占满时尝试直接提交一个新任务。所有尝试均须被拒绝。每个 JVM 最后释放工作线程、排空队列并核对原任务数。测量单独排除含线程关闭的第六轮。
+
+| 槽位 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| ---: | ---: | ---: | ---: | ---: |
+| `1` | 1362.55 [1328.53–1410.59] | 1391.86 [1333.74–1456.31] | 0.98× [0.97–1.00] | 4404.41 → 4398.01 |
+| `64` | 1393.08 [1366.15–1426.07] | 1450.23 [1417.96–1480.11] | 0.96× [0.95–0.97] | 4429.99 → 4459.02 |
+| `65536` | 1415.17 [1391.05–1436.59] | 1415.43 [1353.93–1442.55] | 1.00× [0.98–1.03] | 4467.67 → 4463.22 |
+
+全部槽位都被有效任务占用时，按容量顺序测得拒绝操作的区组比值为 0.98× [0.97–1.00], 0.96× [0.95–0.97], 1.00× [0.98–1.03]。容量为 64 时每次拒绝平均多耗时 57 纳秒。容量为 65536 时均值差不到 1 纳秒。所有超容量提交都被拒绝，已接纳的排队任务全部执行。
+
+[第一版实现](../../reports/performance-audit/worker-cancellation-2026-12-29/all-flag.json)在所有容量下都使用取消标记。三个取消场景相对同一基线的区组加速比分别为 2.49×, 2.48×, 2.07×。单次普通提交从 87.98 增至 95.89 B/op，时间比为 0.89× [0.76–1.00]。[首版满载对照](../../reports/performance-audit/worker-pressure-2026-12-29/all-flag.json)使用相同的运行时和扩展后的探针 JAR。最终实现只给较长队列的任务增加取消信号。阈值用于限制无条件扫描量，未证明对所有队列最优。两组实验分开采集，不能把加速比直接用于版本间比较。
+
+```sh
+python3 scripts/paired_workload.py reports/local/pressure.json --base reports/local/worker-base --collect pressure
+python3 scripts/paired_workload.py reports/performance-audit/worker-pressure-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

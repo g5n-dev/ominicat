@@ -99,6 +99,36 @@ class PairedWorkloadTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     paired_turns.summarize(data)
 
+    def test_cancelled_work_includes_normal_and_reverse_order_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/worker-cancellation-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('worker', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'single', 'batch-64', 'cancel-1', 'cancel-64', 'reverse-1024'}, row['cases'].keys())
+
+    def test_executor_pressure_controls_use_the_same_server_artifacts(self):
+        base = workload.ROOT / 'reports/performance-audit'
+        full = base / 'worker-pressure-2026-12-29/paired.json'
+        cancel = base / 'worker-cancellation-2026-12-29/paired.json'
+        data = workload.parse_json(full.name, workload.privacy_check(full.name, full.read_bytes()))
+        main = workload.parse_json(cancel.name, workload.privacy_check(cancel.name, cancel.read_bytes()))
+        self.assertEqual('pressure', data['workload'])
+        self.assertEqual(main['hashes']['variants'], data['hashes']['variants'])
+        for path, current in [(full, data), (cancel, main)]:
+            pilot = path.with_name('all-flag.json')
+            initial = workload.parse_json(pilot.name, workload.privacy_check(pilot.name, pilot.read_bytes()))
+            self.assertEqual(current['workload'], initial['workload'])
+            self.assertEqual(current['hashes']['variants']['A'], initial['hashes']['variants']['A'])
+            self.assertNotEqual(current['hashes']['variants']['B']['jar'], initial['hashes']['variants']['B']['jar'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(initial)
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'1', '64', '65536'}, row['cases'].keys())
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

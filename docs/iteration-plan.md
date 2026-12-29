@@ -93,6 +93,12 @@ A completed async handle could receive a cancellation action when an interrupt, 
 
 On the preceding runtime, three [ordering tests](../ominicat-core/src/test/java/io/ominicat/core/AsyncRegistrationRaceTest.java) and the [activity regression](../ominicat-server/src/test/java/io/ominicat/server/ActivitySessionTest.java) failed. Both event orders now pass for all three transitions, including exact cleanup order. Java 17 coverage and SBOM passed 499 tests and 512 stress seeds. Java 21 passed 50 focused tests. This is a lifecycle correction with no performance claim.
 
+## Cancelled executor submissions
+
+The [bounded executor retry](performance-audit.md#cancelled-executor-submissions) originally rejected a replacement after explicit cancellation of timed-out queued work. Three deterministic regressions now pass. A timeout while waiting on a future alone leaves work live. Cancelling one, 64 and 1024 queued tasks gave block means of 1.72×, 1.62× and 1.29×. Short queues kept the existing single-task allocation, with a 0.42 µs rise in mean time. Large queues still pay for a flag reference per future.
+
+Java 17 coverage and SBOM passed 509 tests and 512 stress seeds. Java 21 passed 47 targeted tests. Controls cover queue capacities 1, 64, 128, 129, 1024 and 65536, external completion wrappers, both cancellation modes, timed batches, FIFO order, queue limits, interruption and shutdown.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
