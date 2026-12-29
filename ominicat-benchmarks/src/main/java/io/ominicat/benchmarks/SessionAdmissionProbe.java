@@ -43,6 +43,10 @@ public final class SessionAdmissionProbe {
         ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         OperatingSystemMXBean os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
         if (!bean.isThreadAllocatedMemoryEnabled()) throw new IllegalStateException("allocation accounting unavailable");
+        // Some Java 17 updates expose this counter at runtime, but later compilers'
+        // --release 17 API signatures omit it. Require the same counter on both sides.
+        var allocated = ThreadMXBean.class.getMethod("getTotalThreadAllocatedBytes");
+        if ((long) allocated.invoke(bean) < 0) throw new IllegalStateException("total allocation counter unavailable");
         long[] latencies = new long[writers * count];
         int[] nextSequence = new int[writers];
         CountDownLatch warmed = new CountDownLatch(writers), start = new CountDownLatch(1), done = new CountDownLatch(writers);
@@ -79,7 +83,7 @@ public final class SessionAdmissionProbe {
                     }));
                 }
                 await(warmed);
-                long before = bean.getTotalThreadAllocatedBytes();
+                long before = (long) allocated.invoke(bean);
                 long cpuBefore = os.getProcessCpuTime();
                 long begin = System.nanoTime();
                 start.countDown();
@@ -87,7 +91,7 @@ public final class SessionAdmissionProbe {
                 await(done);
                 elapsed = System.nanoTime() - begin;
                 cpu = os.getProcessCpuTime() - cpuBefore;
-                bytes = bean.getTotalThreadAllocatedBytes() - before;
+                bytes = (long) allocated.invoke(bean) - before;
                 session.finish();
                 session.completion().get(10, TimeUnit.SECONDS);
                 var metrics = session.metrics();

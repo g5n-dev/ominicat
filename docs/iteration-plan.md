@@ -49,7 +49,7 @@ The local Java 17 check reused the same probe JAR with the two core JARs in 32 f
 
 On `fbfa5b0`, lock contention could block zero and timed submissions, a waiting frame could cross a session interruption, and caller interruption after a signal could still result in admission. The [admission regressions](../ominicat-core/src/test/java/io/ominicat/core/SessionAdmissionTest.java) cover all three cases, slot handoff after expiry, and generation checks under drain, close and async failure. Now `submit` has one monotonic budget for lock and capacity waits. Each free slot signals one producer. Lifecycle changes still wake all waiters.
 
-Java 17 coverage and SBOM verification passed 454 tests and 512 stress seeds. In [72 paired JVM forks](performance-audit.md#session-admission-under-contention), 384 writers sharing 1 slot averaged 109.61× with a range of 96.24–124.18×. Single-writer cases averaged 1.12–1.35×. Track the higher multi-writer P50 and allocation costs at greater capacity. Read-idle timeouts and absolute body deadlines belong to the HTTP adapter and need separate verification.
+Java 17 coverage and SBOM verification passed 454 tests and 512 stress seeds. In [72 paired JVM forks](performance-audit.md#session-admission-under-contention), 384 writers sharing 1 slot averaged 109.61× with a range of 96.24–124.18×. Single-writer cases averaged 1.12–1.35×. Track the higher multi-writer P50 and allocation costs at greater capacity. The Java 25 build exposed a probe dependency on a counter available in specific Java 17 updates. The probe now checks the counter at runtime. The kernel matches the measured revision. Read-idle timeouts and absolute body deadlines belong to the HTTP adapter and need separate verification.
 
 ## Ready queue
 

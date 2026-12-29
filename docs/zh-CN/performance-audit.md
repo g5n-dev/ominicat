@@ -100,7 +100,7 @@
 
 短时 WebSocket 回环分四轮 ABBA 校验了 4335 帧，未发生错误，各轮资源均已排空。长连接 P99 的直方图上界依次为 2.64、11.25、19.39、16.20 ms。两版都存在长尾波动，没有证据表明网络延迟改善。
 
-在候选版本的干净检出目录中使用 Java 17 和 Python 3.10+ 复跑。最后一条命令直接复算已发布的数据，无须重新运行负载。
+使用 Java 17.0.21.1 和 Python 3.10+ 在干净目录中复跑。检出 `b98d2fd` 可获得测量时的代码和完整记录。之后的兼容性修订仅在预检和计量边界通过反射读取同一个 `getTotalThreadAllocatedBytes` 计数器，支持新版编译器的 `--release 17`。它会生成不同的探针 JAR，缺少计数器时拒绝开始测量。最后一条命令直接复算已发布的数据，无须重新运行负载。
 
 ```sh
 git worktree add --detach reports/local/admission-base fbfa5b05087ab76dcefd14d76c42aabc631a9540

@@ -100,7 +100,7 @@ The [interleaved check](../reports/performance-audit/session-admission-2026-12-2
 
 Four short ABBA WebSocket loopback runs validated 4335 frames without failures and drained all tracked resources. Steady-connection P99 histogram upper bounds were 2.64, 11.25, 19.39 and 16.20 ms in order. Both versions showed variable tails. These checks give no evidence of a transport latency improvement.
 
-Reproduce from the candidate revision with Java 17 and Python 3.10+ in a clean checkout. The last command recomputes the published comparison without running the workload.
+Use Java 17.0.21.1 and Python 3.10+ in a clean checkout. Revision `b98d2fd` includes the measured probe and archived observations. A subsequent compiler compatibility fix reads the same `getTotalThreadAllocatedBytes` counter reflectively at preflight and measurement boundaries to support newer compilers targeting `--release 17`. It produces a different probe JAR and fails before measurement if the counter is missing.  The last command recomputes the published comparison without running the workload.
 
 ```sh
 git worktree add --detach reports/local/admission-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
