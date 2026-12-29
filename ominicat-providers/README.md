@@ -39,6 +39,8 @@ For streaming chat with `timeoutSeconds: "30"` and `bodyIdleTimeoutMillis: "5000
 
 Streaming chat also applies conservative character budgets: total line characters may not exceed one quarter of `maxResponseBytes`, and each line/event is limited to 65536 characters. Raw bytes are counted before decoding, including ignored fields and carriage returns. Invalid UTF-8 fails instead of altering text. LF, CRLF and CR line endings and an initial UTF-8 BOM are supported. This bounds decoded UTF-8 memory as well as response data. Deadlines cover stalled response bodies after headers arrive; a timeout is marked before closing the stream, and completed requests remove canceled deadline tasks immediately. A session interruption cancels cooperative HTTP work and fences stale downstream emissions.
 
+The stream reader scans blocks of at most 8192 UTF-16 code units. A CR ends the current line immediately. A subsequent LF is consumed once, even when it arrives in a separate read. Both line and combined event limits apply independently of the transport chunk boundaries.
+
 ## Separate audio streams
 
 ```yaml

@@ -135,6 +135,12 @@ Java 17 coverage and SBOM passed 515 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 519 tests and 512 stress seeds. Java 21 passed 21 focused tests, including two readers with four writers, wraparound, lost counts and cursor resets.
 
+## Bounded SSE line parsing
+
+[SSE line parsing](performance-audit.md#bounded-sse-line-parsing) scans contiguous input and retains split CRLF, BOM and strict UTF-8 behavior. Across 84 JMH forks, one delta measured 1.64×, 128 Unicode CR deltas 2.48× and seven-byte fragments 2.19×. Both revisions also delivered all 6000 Unicode deltas before each following write in the held-open HTTP test.
+
+Java 17 coverage and SBOM passed 523 tests and 512 stress seeds. Java 21 passed 39 focused tests. Edge fixtures cover split code points, delimiter offsets, exactly 65536 UTF-16 units and one over the limit for both lines and events.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

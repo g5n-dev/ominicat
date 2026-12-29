@@ -25,6 +25,10 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'sse': dict(fixture='SseStreamProbe', method='stream', parameter='scenario',
+                scenarios=['one', 'ascii', 'unicode-cr', 'fragmented', 'multiline', 'comment-32k', 'payload-16k'],
+                variants={'A': None, 'B': None}, source=BODY + 'ChatFactory.java',
+                shared=[BODY + 'CompatibleClient.java'], extra=BODY + 'SseLines.java'),
     'journal': dict(fixture='JournalPageProbe', worker_teardown=True, method='page', parameter='scenario',
                     scenarios=['append', 'idle', 'repeat', 'alternating', 'rolling', 'concurrent'],
                     variants={'A': None, 'B': None}, source=TRANSPORT + 'ActivityJournal.java',
