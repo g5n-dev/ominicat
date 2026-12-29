@@ -25,6 +25,12 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'response': dict(fixture='ResponseBytesProbe', method='materialize', parameter='scenario',
+                     scenarios=['fixed-96', 'fixed-640', 'fixed-48000', 'fixed-1048576', 'chunked-96',
+                                'chunked-48000', 'chunked-1048576', 'fragmented-8192'],
+                     variants={'A': 'legacy', 'B': 'sized'}, source=BODY + 'CompatibleClient.java',
+                     shared=[BODY + file for file in ('PublisherInputStream.java', 'TranscriptionFactory.java',
+                                                       'SpeechFactory.java')]),
     'vad': dict(fixture='VadFrameProbe', method='detect', parameter='scenario',
                 scenarios=[f'{k}-{b}' for b in (640, 3840, 32000) for k in ('quiet', 'active', 'tail')]
                           + ['near-32000'],

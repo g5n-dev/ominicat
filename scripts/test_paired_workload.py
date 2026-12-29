@@ -223,6 +223,7 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream', 7),
+            'response': ('buffered-response', 8),
             'vad': ('pcm-energy', 10),
         }
         for key, (label, count) in matrix.items():

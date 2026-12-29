@@ -541,6 +541,33 @@ python3 scripts/paired_workload.py reports/local/vad.json --base reports/local/v
 python3 scripts/paired_workload.py reports/performance-audit/pcm-energy-2026-12-29/paired.json
 ```
 
+## 提供方回包缓冲
+
+`ResponseBytesProbe` 打开有界合成响应，完整读取响应体，逐字节核对并确认 EOF，最后关闭响应。固定长度场景向 B 提供准确长度。分块场景不声明长度，每次读取至多 4096 字节。分片场景每次至多七字节。名称中的数字是负载字节数。每份响应的上限为 8 MiB。基准不含 HTTP 解析、调度、提供方耗时、JSON 解码及不可变音频构造。
+
+基线 `264a70d`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/buffered-response-2026-12-29/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `fixed-96` | 323.71 [318.08–328.37] | 30.55 [30.08–31.22] | 10.60× [10.53–10.68] | 8592.00 → 224.00 |
+| `fixed-640` | 473.55 [470.63–477.88] | 55.60 [53.75–57.64] | 8.52× [8.33–8.78] | 9680.01 → 768.00 |
+| `fixed-48000` | 9387.19 [9163.55–9677.92] | 2688.35 [2605.86–2795.94] | 3.49× [3.47–3.53] | 179328.11 → 48128.03 |
+| `fixed-1048576` | 175001.60 [172366.18–185788.46] | 100907.88 [100474.84–101550.16] | 1.73× [1.71–1.78] | 3146050.06 → 2031809.19 |
+| `chunked-96` | 324.26 [317.09–337.60] | 65.54 [64.34–66.75] | 4.95× [4.87–4.99] | 8592.00 → 752.00 |
+| `chunked-48000` | 8519.91 [8344.53–8636.54] | 7705.41 [7659.39–7763.57] | 1.11× [1.09–1.12] | 183440.10 → 178816.09 |
+| `chunked-1048576` | 150477.95 [149058.32–156010.27] | 103023.95 [102443.05–103350.27] | 1.46× [1.45–1.48] | 3150161.78 → 2096945.22 |
+| `fragmented-8192` | 10591.40 [10482.66–10893.22] | 7850.23 [7780.13–7943.20] | 1.35× [1.34–1.36] | 33024.12 → 16064.09 |
+
+只有语音合成与转写会物化完整回包。首次预留至多 65536 字节，收到更多数据才扩容。声明长度不能跳过 EOF 确认、截断响应或改变字节上限。不论批量读取还是额外单字节检查，到达 EOF 后都要再次检查中断和整段超时。流式聊天仍按增量读取。固定 96 和 48000 字节的响应分别测得 10.60× [10.53–10.68] 和 3.49× [3.47–3.53]，后者的分配量为 179328 → 48128 B/op。1 MiB 的固定长度与分块场景分别为 1.73× [1.71–1.78] 和 1.46× [1.45–1.48]。96 字节分块响应为 4.95× [4.87–4.99]，七字节分片为 1.35× [1.34–1.36]。
+
+```sh
+git worktree add --detach reports/local/response-base 264a70de019a56bfd99a239c0db4dc8c490352d6
+(cd reports/local/response-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/response.json --base reports/local/response-base --collect response
+python3 scripts/paired_workload.py reports/performance-audit/buffered-response-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

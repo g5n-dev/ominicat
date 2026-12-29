@@ -165,6 +165,12 @@ When metadata polling paused or repeatedly failed, a silent WebSocket could leav
 
 Six new cases failed against the previous browser script. All 41 Node tests passed using the shipped script with controlled clocks, sockets and fetches. They cover the exact cutoff, FIFO eviction, stale callbacks, manual disconnect, interruption, reconnect and pagehide. Java 17 coverage and SBOM passed 539 tests and 512 stress seeds.
 
+## Buffered provider responses
+
+[Buffered response reads](performance-audit.md#buffered-provider-responses) now fill the result array directly, with one bounded capacity hint and independent EOF and budget checks. Across 96 JMH forks, a fixed 48000-byte response measured 3.49× with 179328 → 48128 B/op. The 1 MiB response without a length hint measured 1.46×.
+
+Java 17 coverage and SBOM passed 543 tests with 512 stress seeds. Java 21 passed 65 focused tests. Local HTTP checks cover exact and one-byte-over limits, chunked and fixed responses. Two isolated streams reproduced consumption of all 100 bytes after prior interruption and successful delivery on interruption at EOF. Direct tests also vary length hints, binary content and growth. No external providers were contacted.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
