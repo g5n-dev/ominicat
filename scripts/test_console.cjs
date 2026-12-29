@@ -202,10 +202,10 @@ async function harness(options = {}) {
     message(value) { return this.emit('message', {data: typeof value === 'string' ? value : JSON.stringify(value)}); }
   }
   class AudioContext extends Events {
-    constructor() { super(); this.state = 'running'; this.sampleRate = 48000; this.destination = {}; this.nodes = []; contexts.push(this);
+    constructor() { super(); this.state = options.resume ? 'suspended' : 'running'; this.sampleRate = 48000; this.destination = {}; this.nodes = []; contexts.push(this);
       this.audioWorklet = {addModule: () => { const operation = deferred(); modules.push(operation); if (!options.delayModule) operation.resolve(); return operation.promise; }}; }
     get currentTime() { return time.now / 1000; }
-    resume() { return Promise.resolve(); }
+    resume() { return options.resume?.promise ?? Promise.resolve(); }
     close() { this.state = 'closed'; return Promise.resolve(); }
     node(extra = {}) { const node = {connect() {}, disconnect() { this.disconnected = true; }, ...extra}; this.nodes.push(node); return node; }
     createMediaStreamSource(stream) { return this.node({mediaStream: stream}); }
@@ -385,6 +385,184 @@ test('a delayed image read cannot cross disconnect/reconnect or interruption', a
   second.resolve(new Uint8Array([5, 6, 7, 8]).buffer); await interrupted; await settle();
   assert.equal(next.sent.filter(wire => payload(wire).type === 'image').length, 0);
   assert.equal(h.element('file').value, '');
+});
+
+test('microphone permission timeout allows retry and retires late tracks in the same session', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  let settled = false;
+  const first = h.element('record').click().then(() => { settled = true; });
+  await h.time.tick(29999);
+  assert.equal(h.element('record').disabled, true);
+  await h.time.tick(1);
+  assert.ok(settled, 'retire the setup handler even if the browser prompt remains unanswered');
+  assert.equal(h.element('record').disabled, false);
+  assert.match(h.element('toast').textContent, /超时/);
+  const next = h.element('record').click(); await settle();
+  const fresh = h.stream(); h.captures[1].resolve(fresh); await next;
+  const late = h.stream(); h.captures[0].resolve(late); await first; await settle();
+  assert.equal(late.track.stops, 1);
+  assert.equal(fresh.track.readyState, 'live');
+  assert.equal(h.worklets.length, 1);
+  await h.worklets[0].port.emit('message', {data: new Float32Array(480).fill(.2)});
+  await h.time.tick(14999);
+  assert.equal(fresh.track.readyState, 'live');
+  await h.time.tick(1);
+  assert.equal(fresh.track.stops, 1);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'audio', 'turn_end']);
+});
+
+test('worklet startup shares the permission deadline and a late module cannot revive capture', async t => {
+  const h = await harness({delayModule: true}); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const first = h.element('record').click();
+  await h.time.tick(29500);
+  const stream = h.stream(); h.captures[0].resolve(stream); await settle();
+  assert.equal(h.modules.length, 1);
+  await h.time.tick(499);
+  assert.equal(stream.track.readyState, 'live');
+  await h.time.tick(1);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(h.contexts[0].state, 'closed');
+  assert.equal(h.element('record').disabled, false);
+  h.modules[0].resolve(); await first; await settle();
+  assert.equal(h.worklets.length, 0);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(socket.sent.length, 1);
+});
+
+test('an unresolved audio resume releases tracks, context and worklet at the setup deadline', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const pending = h.element('record').click(); await settle();
+  const stream = h.stream(); h.captures[0].resolve(stream); await settle();
+  assert.equal(h.worklets.length, 1);
+  await h.time.tick(30000);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(h.contexts[0].state, 'closed');
+  assert.ok(h.worklets[0].disconnected);
+  assert.equal(h.worklets[0].port.onmessage, null);
+  assert.equal(h.element('record').disabled, false);
+  resume.resolve(); await pending; await settle();
+  assert.equal(socket.sent.length, 1);
+  assert.equal(h.element('record').classList.contains('recording'), false);
+});
+
+test('image read timeout cannot transmit late bytes or release a replacement read', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'image');
+  const read = operation => {
+    h.element('file').files = [{type: 'image/png', size: 3, arrayBuffer: () => operation.promise}];
+    return h.element('file').emit('change');
+  };
+  const a = deferred(), b = deferred();
+  let settled = false;
+  const pending = read(a).then(() => { settled = true; });
+  await h.time.tick(30000);
+  assert.ok(settled);
+  assert.equal(h.element('image').disabled, false);
+  assert.match(h.element('toast').textContent, /超时/);
+  const next = read(b); await settle();
+  a.resolve(new Uint8Array([7,8,9]).buffer); await pending; await settle();
+  assert.equal(h.element('image').disabled, true);
+  assert.equal(socket.sent.length, 1);
+  b.resolve(new Uint8Array([1,2,3]).buffer); await next;
+  assert.equal(h.element('image').disabled, false);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'image', 'turn_end']);
+  assert.equal(payload(socket.sent[1]).data, 'AQID');
+});
+
+test('a delayed setup timer cannot allow expired permission or image reads to publish', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const recording = h.element('record').click(); await settle();
+  h.time.now = 30001;
+  const media = h.stream(); h.captures[0].resolve(media); await recording;
+  assert.equal(media.track.stops, 1);
+  assert.equal(h.worklets.length, 0);
+  await mode(h, 'image');
+  const image = deferred();
+  h.element('file').files = [{type: 'image/png', size: 1, arrayBuffer: () => image.promise}];
+  const pending = h.element('file').emit('change');
+  h.time.now += 30000;
+  image.resolve(new Uint8Array([1]).buffer); await pending;
+  assert.equal(socket.sent.length, 1);
+  assert.equal(h.element('image').disabled, false);
+});
+
+test('interruption retires an unanswered permission handler without a future timeout notification', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  let settled = false;
+  const pending = h.element('record').click().then(() => { settled = true; });
+  await h.element('interrupt').click(); await settle();
+  assert.ok(settled);
+  await h.time.tick(31000);
+  assert.doesNotMatch(h.element('toast').textContent, /超时/);
+  const media = h.stream(); h.captures[0].resolve(media); await pending; await settle();
+  assert.equal(media.track.stops, 1);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'interrupt']);
+});
+
+test('a stalled WebSocket handshake retires exactly once and a late open cannot replace a retry', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await h.element('debug-tab').click(); await h.element('connect').click();
+  const first = h.sockets[0];
+  await h.time.tick(14999);
+  assert.equal(first.readyState, 0);
+  await h.time.tick(1);
+  assert.equal(first.readyState, 3);
+  assert.match(h.element('status').textContent, /超时/);
+  assert.equal(h.element('observe-activity').disabled, false);
+  const retry = await connect(h);
+  await first.open(); await settle();
+  assert.equal(first.sent.length, 0);
+  assert.equal(first.readyState, 3);
+  await h.time.tick(16000);
+  assert.equal(retry.readyState, 1);
+  assert.equal(h.element('send').disabled, false);
+  assert.equal(h.sockets.length, 2, 'timeouts must not retry on their own');
+});
+
+test('a late open cannot send a start frame even if the browser delayed its timer', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await h.element('debug-tab').click(); await h.element('connect').click();
+  h.time.now += 15001;
+  const stale = h.sockets[0];
+  await stale.open(); await settle();
+  assert.equal(stale.sent.length, 0);
+  assert.equal(stale.readyState, 3);
+  assert.match(h.element('status').textContent, /超时/);
+});
+
+test('manual disconnect retires a handshake without shortening the replacement budget', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await h.element('debug-tab').click(); await h.element('connect').click();
+  await h.time.tick(14000);
+  await h.element('connect').click(); await h.element('connect').click();
+  await h.time.tick(14999);
+  const replacement = h.sockets[1];
+  assert.equal(replacement.readyState, 0);
+  await replacement.open(); await settle();
+  assert.equal(payload(replacement.sent[0]).type, 'start');
+  await h.time.tick(16000);
+  assert.equal(replacement.readyState, 1);
+  assert.doesNotMatch(h.element('status').textContent, /超时/);
+});
+
+test('changing input mode retires an unanswered image read before re-entering image mode', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'image');
+  const image = deferred();
+  h.element('file').files = [{type: 'image/png', size: 1, arrayBuffer: () => image.promise}];
+  let done = false;
+  const reading = h.element('file').emit('change').then(() => { done = true; });
+  await mode(h, 'text'); await mode(h, 'image');
+  assert.equal(h.element('image').disabled, false);
+  assert.ok(done);
+  image.resolve(new Uint8Array([1]).buffer); await reading;
+  assert.equal(socket.sent.length, 1);
 });
 
 test('RTT records only the first correlated reply; pending/log/particles stay bounded', async t => {
