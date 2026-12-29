@@ -75,6 +75,12 @@ After accepted `end`, an unfinished asynchronous callback could hold a session i
 
 Java 17 coverage and SBOM verification passed 481 tests with 512 stress seeds. Java 21 passed 32 focused tests. Real socket cases cover a stalled emitter, repeated controls and pings, a rejected command and retry, disabled timeout, failure counts and admission held during noncooperative cleanup. The [loopback control](performance-audit.md#websocket-drain-deadline) covers 4608 successful measured drains. A timeout starts cancellation. A processor that ignores interruption can still delay cleanup and slot release.
 
+## Conversation rules and interval metrics
+
+The [paired evaluation matrix](performance-audit.md#conversation-rules-and-interval-metrics) addresses the phrase-scan candidate in the November review. Early matches averaged 524.54× [289.38–688.39]. The mixed-rule boundary averaged 1.30× at 256 turns and 1.47× at 10000 turns. Repeated full-window work on moving conversations remains a candidate for a separate bounded index.
+
+Java 17 coverage and SBOM verification passed 487 tests with 512 stress seeds. Java 21 passed 43 focused tests. Full-scan and interval oracles cover cross-session rule sharing, supplementary text, regex metacharacters, overlapping and out-of-order intervals, long boundaries, eviction, rejected restores, snapshot invalidation and user-rule failures.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

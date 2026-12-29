@@ -17,34 +17,41 @@ public record ConversationMetrics(long durationMillis, long speechMillis, long s
         if (turns.isEmpty()) {
             return new ConversationMetrics(0, 0, 0, Map.of());
         }
-        long start = turns.stream().mapToLong(Turn::startMillis).min().orElseThrow();
-        long end = turns.stream().mapToLong(Turn::endMillis).max().orElseThrow();
-        long speech = unionDuration(turns);
-        Map<String, List<Turn>> bySpeaker = new LinkedHashMap<>();
-        for (Turn turn : turns) {
-            bySpeaker.computeIfAbsent(turn.speaker(), ignored -> new ArrayList<>()).add(turn);
+        List<Turn> ordered = chronological(turns);
+        var all = new IntervalUnion();
+        Map<String, IntervalUnion> bySpeaker = new LinkedHashMap<>();
+        for (Turn turn : ordered) {
+            all.include(turn);
+            bySpeaker.computeIfAbsent(turn.speaker(), ignored -> new IntervalUnion()).include(turn);
         }
+        long duration = all.end - ordered.get(0).startMillis();
         Map<String, Long> perSpeaker = new LinkedHashMap<>();
-        bySpeaker.forEach((speaker, intervals) -> perSpeaker.put(speaker, unionDuration(intervals)));
-        return new ConversationMetrics(end - start, speech, end - start - speech, perSpeaker);
+        bySpeaker.forEach((speaker, union) -> perSpeaker.put(speaker, union.duration));
+        return new ConversationMetrics(duration, all.duration, duration - all.duration, perSpeaker);
     }
 
-    private static long unionDuration(List<Turn> turns) {
-        List<Turn> sorted = new ArrayList<>(turns);
-        sorted.sort(Comparator.comparingLong(Turn::startMillis).thenComparingLong(Turn::endMillis));
-        long total = 0;
-        long start = sorted.get(0).startMillis();
-        long end = sorted.get(0).endMillis();
-        for (int i = 1; i < sorted.size(); i++) {
-            Turn turn = sorted.get(i);
-            if (turn.startMillis() <= end) {
-                end = Math.max(end, turn.endMillis());
-            } else {
-                total += end - start;
-                start = turn.startMillis();
-                end = turn.endMillis();
+    private static List<Turn> chronological(List<Turn> turns) {
+        long start = 0;
+        for (Turn turn : turns) {
+            if (turn.startMillis() < start) {
+                var copy = new ArrayList<>(turns);
+                copy.sort(Comparator.comparingLong(Turn::startMillis));
+                return copy;
             }
+            start = turn.startMillis();
         }
-        return total + end - start;
+        return turns;
+    }
+
+    /** Start times are nondecreasing, including within any speaker's subsequence. */
+    private static final class IntervalUnion {
+        private long end;
+        private long duration;
+
+        void include(Turn turn) {
+            if (turn.endMillis() <= end) return;
+            duration += turn.endMillis() - Math.max(end, turn.startMillis());
+            end = turn.endMillis();
+        }
     }
 }

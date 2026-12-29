@@ -56,6 +56,19 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workload.measurements(ns, allocated, ''.join(rounds), spec)
 
+    def test_evaluation_includes_direct_rules_and_actual_window_boundaries(self):
+        path = workload.ROOT / 'reports/performance-audit/conversation-evaluation-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('evaluation', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'early', 'late', 'absent', 'missing', 'ratio', 'turn-256', 'turn-10000',
+                              'dense-10000', 'repeat-10000'}, row['cases'].keys())
+        data['hashes']['variants']['A']['sources'].pop(workload.CONVERSATION + 'ConversationMetrics.java')
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

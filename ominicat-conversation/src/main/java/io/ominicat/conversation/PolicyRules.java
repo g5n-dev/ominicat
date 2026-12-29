@@ -26,17 +26,20 @@ public final class PolicyRules {
         }
         Pattern pattern = Pattern.compile(Pattern.quote(phrase), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         return (snapshot, speaker) -> {
-            List<Turn> turns = snapshot.turnsBySpeaker(speaker);
-            if (turns.isEmpty()) {
-                return notApplicable(ruleId);
-            }
+            // Keep the mutable matcher local to this evaluation. Rules can be
+            // shared between sessions and must not retain the last turn's text.
+            Matcher matcher = null;
             List<Evidence> matches = new ArrayList<>();
-            for (Turn turn : turns) {
-                Matcher matcher = pattern.matcher(turn.text());
-                if (matcher.find() && matches.size() < MAX_EVIDENCE) {
+            for (Turn turn : snapshot.turns()) {
+                if (!turn.speaker().equals(speaker)) continue;
+                if (matcher == null) matcher = pattern.matcher(turn.text());
+                else matcher.reset(turn.text());
+                if (matcher.find()) {
                     matches.add(Evidence.around(turn, matcher.start()));
+                    if (matches.size() == MAX_EVIDENCE) break;
                 }
             }
+            if (matcher == null) return notApplicable(ruleId);
             boolean found = !matches.isEmpty();
             boolean passed = required == found;
             String explanation = (required ? "Required" : "Prohibited") + " phrase "
@@ -53,17 +56,21 @@ public final class PolicyRules {
             throw new IllegalArgumentException("minimumRatio must be between 0 and 1");
         }
         return (snapshot, speaker) -> {
-            List<Turn> turns = snapshot.turnsBySpeaker(speaker);
-            if (turns.isEmpty()) {
-                return notApplicable(ruleId);
+            int turns = 0;
+            int questions = 0;
+            List<Evidence> evidence = new ArrayList<>();
+            for (Turn turn : snapshot.turns()) {
+                if (!turn.speaker().equals(speaker)) continue;
+                turns++;
+                int position = Math.max(turn.text().indexOf('?'), turn.text().indexOf('？'));
+                if (position >= 0) {
+                    questions++;
+                    if (evidence.size() < MAX_EVIDENCE) evidence.add(Evidence.around(turn, position));
+                }
             }
-            List<Turn> questions = turns.stream()
-                    .filter(turn -> turn.text().contains("?") || turn.text().contains("？")).toList();
-            double ratio = (double) questions.size() / turns.size();
+            if (turns == 0) return notApplicable(ruleId);
+            double ratio = (double) questions / turns;
             boolean passed = ratio >= minimumRatio;
-            List<Evidence> evidence = questions.stream().limit(MAX_EVIDENCE)
-                    .map(turn -> Evidence.around(turn, Math.max(turn.text().indexOf('?'), turn.text().indexOf('？'))))
-                    .toList();
             return new RuleResult(ruleId, passed ? RuleResult.Status.PASS : RuleResult.Status.FAIL,
                     minimumRatio == 0 ? 1.0 : Math.min(1.0, ratio / minimumRatio),
                     "Question-mark turn ratio " + ratio + "; minimum " + minimumRatio, evidence);

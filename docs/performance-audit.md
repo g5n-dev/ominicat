@@ -214,6 +214,34 @@ python3 validation/drain.py reports/local/drain.json --base reports/local/drain-
 python3 validation/drain.py reports/performance-audit/websocket-drain-2026-12-29/paired.json
 ```
 
+## Conversation rules and interval metrics
+
+`EvaluationProbe` checks literal evidence, target-speaker selection and question ratio over a frozen 10000-turn window. The first five cases cover many early matches, a single late match, an absent prohibited phrase, an absent speaker and a full ratio scan. The other cases run the factory-equivalent evaluation processor. `turn-256` and `turn-10000` each append one final turn, evict the oldest and evaluate three rules at `TURN_END`. `dense-10000` uses eight matching phrase rules. `repeat-10000` runs three rules at a boundary with no new data. Outputs, order, scores, eviction, timing unions and up to eight evidence excerpts per rule are checked inside the measurement.
+
+Baseline `747814f` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/conversation-evaluation-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `early` | 1938621.14 [491044.15–3583201.07] | 3354.73 [1665.50–5898.00] | 524.54× [289.38–688.39] | 695078.19 → 1688.04 |
+| `late` | 1738500.12 [757474.79–2999355.87] | 1676929.89 [842549.02–3107693.25] | 1.01× [0.91–1.10] | 1053995.80 → 643.05 |
+| `absent` | 3024358.80 [770964.80–5399838.20] | 2059326.20 [784448.54–3573980.93] | 1.37× [1.03–1.77] | 693786.16 → 423.50 |
+| `missing` | 112871.40 [16208.54–229909.37] | 60897.26 [24005.17–114589.92] | 1.59× [0.68–2.19] | 361.29 → 32.70 |
+| `ratio` | 275699.48 [103516.59–482810.54] | 182367.74 [75730.43–340428.73] | 1.46× [1.30–1.68] | 82539.41 → 1594.09 |
+| `turn-256` | 157131.93 [56413.57–212321.26] | 118391.13 [49405.70–211005.86] | 1.30× [1.19–1.42] | 54452.71 → 6921.80 |
+| `turn-10000` | 6692818.23 [2419857.50–11284843.24] | 4511796.34 [1963531.13–7623851.12] | 1.47× [1.05–2.12] | 2548021.38 → 85122.98 |
+| `dense-10000` | 23870152.56 [5695478.74–41993160.87] | 589721.68 [123058.56–1135458.68] | 40.36× [35.25–46.44] | 6397275.51 → 95022.71 |
+| `repeat-10000` | 8184741.71 [2096392.89–15046575.16] | 4141590.54 [1309190.96–6689311.07] | 1.77× [0.99–2.82] | 2307823.31 → 4012.66 |
+
+Short-circuiting applies only after eight literal matches. The ratio still visits every selected turn. A chronological pass accumulates the interval unions. Out-of-order input uses one sorted copy without changing evidence order. Each unchanged window can retain one immutable snapshot with up to one reference per retained turn plus per-speaker metrics. Rule results and matcher state are never shared across evaluations. Early literal matches averaged 524.54× [289.38–688.39]. The same search with a single late match averaged 1.01×. At 10000 turns the dense eight-rule boundary averaged 40.36×, while three mixed rules on a changing window averaged 1.47× with 2488 → 83 KiB/op. Full-window scans for absent matches and question counts remain important. The host was busy and several block ranges span parity.
+
+```sh
+git worktree add --detach reports/local/evaluation-base 747814f00357e1ff1eac98c4a0992f0acc0f22dd
+(cd reports/local/evaluation-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/evaluation.json --base reports/local/evaluation-base --collect evaluation
+python3 scripts/paired_workload.py reports/performance-audit/conversation-evaluation-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
