@@ -54,12 +54,12 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "3e5fc4d32bdfb5d6db3bd6709ce33a7e44fa4f944d9e74454c1156f067b36f52"
+      "source_sha256": "f87908140e88e14b2ba0a5a434e94198db5ccc8b2eb9323904c7691428e043dd"
     },
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "32a7cfe2056c11d8c207df1bfa0b93306a3684ea73e878a1853fb03c5c509991"
+      "source_sha256": "8a353a61f42b430812094042bd62bf75c4539d7c600b1898f6f4e39f8f1bf66a"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "e71bb0490b8f25efe8ce9611226a11436d296a51aad74822cb37a5876589a354"
+      "source_sha256": "d97994b75ad50f60bbde191e63b38c5ef0cb1d86abdb4d217e02afbda3bb6d32"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "bad1a7ba54107cc7c59f441d8d405d1115b4bff84a3331186677a5907eaa5ec3"
+      "source_sha256": "7260ddab3b906bb7821db7c28dba0b6b1ed47925c84fdba6b14679ced02bad17"
     },
     {
       "source": "docs/performance.md",
@@ -109,7 +109,7 @@
     {
       "source": "docs/protocol.md",
       "translation": "docs/zh-CN/protocol.md",
-      "source_sha256": "bdc61e220a2fa1b3e86f2a3f11b9d888f689b83c9b53c40b81eb1d70776493a2"
+      "source_sha256": "d632406972f9748b96bc3f7d138debb59f7bfadd7980136db656f8367386c58d"
     },
     {
       "source": "docs/scenario-coverage.md",
@@ -119,7 +119,7 @@
     {
       "source": "docs/studio.md",
       "translation": "docs/zh-CN/studio.md",
-      "source_sha256": "7d016d317c6d70224e1e9d8c16ae9ed68cf969a1a6fdd351094a6ae711a44b94"
+      "source_sha256": "560fb836c71e0be40e1e52e16b9f9c50beeaff12f2bf6a7deb8127e24243f89e"
     },
     {
       "source": "docs/temporal-annotations.md",

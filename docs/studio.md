@@ -58,7 +58,7 @@ Runtime metadata deliberately omits plugin options, model names, prompts, endpoi
 | Field | Contents |
 | --- | --- |
 | `pipeline` | Ordered stage IDs, indexes and plugin types; `editable: false`, `nodeTracing: false` |
-| `config` | An allowlist of capacities and idle/message/output limits |
+| `config` | An allowlist of capacities and idle, drain, message and output limits |
 | `security` | Whether bearer authentication is required, without its value or environment reference |
 | `activity` | Whether connection-opt-in activity recording is supported |
 | `runtime` | Java version, worker backend, processor count and JVM uptime |

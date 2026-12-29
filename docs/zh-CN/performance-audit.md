@@ -192,6 +192,28 @@ python3 scripts/paired_workload.py reports/local/parallel.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/parallel-recovery-2026-12-29/paired.json
 ```
 
+## WebSocket 排空时限
+
+比较基线 `1c3f221`（A）、候选版本默认关闭计时器（B）和同一候选版本启用 `drainTimeoutSeconds: 5`（C）。一个[合成回环客户端](../../validation/drain/GracefulDrain.java)打开真实 WebSocket 并发送 `end`。只有客户端收到心跳回复后，处理器才获准完成。这使得服务端接纳结束命令并返回时仍有待处理工作。每轮检查心跳回复、完整结束回显、`1000` 关闭码，以及连接、会话、占用名额、工作线程、待写字节是否全部归零。
+
+Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定 256 MiB 堆，直接内存上限 128 MiB。18 个独立 JVM 每个预热 96 个会话，测量 256 个会话。[观测数据与 SHA-256 指纹](../../reports/performance-audit/websocket-drain-2026-12-29/paired.json)包含三个交叉区组 ABCCBA、BCAACB 和 CABBAC。每项展示 6 个 JVM 结果的均值与范围。耗时、CPU 及分配量包含同一 JVM 内的客户端、升级、排空与资源核对。分位数覆盖客户端从发送 `end` 到收到关闭帧的时间。测量只涵盖正常排空，不涵盖提供方延迟或卡住的清理耗时。
+
+| 场景 | 微秒/会话 | CPU 微秒/会话 | 字节/会话 | 结束 P50 微秒 | 结束 P99 微秒 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 2506.11 [2203.19–2773.26] | 3077.81 [2828.32–3262.68] | 44362.33 [44321.00–44395.41] | 864.79 [790.79–940.71] | 5148.62 [3761.00–6604.75] |
+| B | 2093.24 [1807.83–2535.11] | 2988.33 [2661.43–3129.32] | 44394.18 [44352.66–44427.62] | 742.24 [652.04–817.83] | 5760.30 [2633.00–16594.04] |
+| C | 2383.84 [1846.54–2946.70] | 3051.88 [2868.48–3437.29] | 44453.18 [44397.69–44503.00] | 829.92 [696.83–1005.50] | 4812.65 [2272.00–9037.12] |
+
+测量的 4608 个会话均完成排空。该开关为协作关闭提供有限的等待时间。判断计时器管理成本时需同时查看波动范围。
+
+```sh
+git worktree add --detach reports/local/drain-base 1c3f2211d82e63f2a940052f650e01285b6ed4c7
+(cd reports/local/drain-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 validation/drain.py reports/local/drain.json --base reports/local/drain-base
+python3 validation/drain.py reports/performance-audit/websocket-drain-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

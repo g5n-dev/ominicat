@@ -37,6 +37,7 @@ stages:
 | `maxConnections` | `max(32, 2 * maxSessions)` | `1..1000000` accepted TCP connections, including incomplete HTTP/WebSocket handshakes |
 | `maxFrameBytes` | `1048576` | `1024..16777216` bytes per complete WebSocket JSON message |
 | `idleTimeoutSeconds` | `60` | `1..86400` seconds without incoming socket activity |
+| `drainTimeoutSeconds` | `0` | `0..86400` seconds after accepted `end` to complete processing and cleanup. Zero disables this deadline. |
 | `tokenEnv` | absent | Name of a required bearer-token environment variable |
 | `stages` | one `echo` stage | Ordered list of `1..64` plugin definitions |
 
@@ -45,6 +46,8 @@ Limits are per session and do not establish a machine-wide memory budget. Media 
 Pong and data output share that finite budget. Output pressure cancels processing immediately, and a socket with an unflushable close frame is forcibly closed after two seconds. A plugin that ignores interruption keeps its admission slot until cleanup completes, so reconnecting cannot create unlimited orphan workers. Transport shutdown cannot forcibly kill arbitrary Java code; retained worker/admission gauges remain visible.
 
 `idleTimeoutSeconds` measures inbound activity. A long-running request with no incoming traffic can exceed this timeout; send WebSocket pings or increase the value when needed.
+
+An optional `drainTimeoutSeconds` deadline starts once the server accepts `end`. A rejected request starts no timer. Pings renew the inbound idle timeout only. Further frames, including `interrupt` during drain, cannot extend the drain deadline. On expiry the server cancels the pipeline and requests a `1011` close. A slow or blocked processor still holds its admission slot through cleanup. The deadline applies to WebSocket sessions. Direct kernel callers still control their own cancellation.
 
 ## Plugin options
 

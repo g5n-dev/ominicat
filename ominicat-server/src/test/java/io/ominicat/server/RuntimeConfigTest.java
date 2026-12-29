@@ -20,6 +20,15 @@ class RuntimeConfigTest {
         assertEquals("echo", config.stages().get(0).type());
     }
 
+    @Test void drainBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
+        assertEquals(0, RuntimeConfig.defaults().drainTimeoutSeconds());
+        assertEquals(0, load("port: 0\n").drainTimeoutSeconds());
+        assertEquals(0, load("drainTimeoutSeconds: 0\n").drainTimeoutSeconds());
+        assertEquals(86400, load("drainTimeoutSeconds: 86400\n").drainTimeoutSeconds());
+        assertThrows(IllegalArgumentException.class, () -> load("drainTimeoutSeconds: -1\n"));
+        assertThrows(IllegalArgumentException.class, () -> load("drainTimeoutSeconds: 86401\n"));
+    }
+
     @Test void yamlAssemblesOrderedPluginStagesAndOptions() throws Exception {
         var config = load("""
                 host: 127.0.0.1

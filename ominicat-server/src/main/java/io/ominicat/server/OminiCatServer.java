@@ -460,6 +460,8 @@ public final class OminiCatServer implements AutoCloseable {
         private volatile PipelineSession pipeline;
         private volatile Channel channel;
         private volatile ScheduledFuture<?> closeDeadline;
+        // Only the channel event loop arms or disarms the graceful-drain deadline.
+        private ScheduledFuture<?> drainDeadline;
         private volatile boolean endAccepted;
         private volatile boolean cancellationRequested;
 
@@ -478,19 +480,15 @@ public final class OminiCatServer implements AutoCloseable {
                             && !(cancellationRequested && cancellationOnly(failure)) ? "failed"
                             : endAccepted && !cancellationRequested ? "drained" : "closed_or_cancelled");
                     releaseAdmission();
-                    if (failure != null && !terminating.get()) {
-                        failures.increment();
-                        terminate(1011, "Processor failed");
-                    } else if (!terminating.get()) {
-                        terminate(1000, "Pipeline complete");
-                    }
+                    if (terminating.get()) return;
+                    if (failure != null) failPipeline("Processor failed");
+                    else terminate(1000, "Pipeline complete");
                 });
             } catch (Throwable failure) {
                 if (activity != null) activity.record("session_settled", "initialization_failed");
                 workerComplete.set(true);
                 releaseAdmission();
-                failures.increment();
-                terminate(1011, "Pipeline initialization failed");
+                failPipeline("Pipeline initialization failed");
             }
         }
 
@@ -510,7 +508,7 @@ public final class OminiCatServer implements AutoCloseable {
                     if (payload instanceof Frame.Control control && control.signal() == Frame.Signal.INTERRUPT) {
                         interrupt(frame);
                     } else if (payload instanceof Frame.Control control && control.signal() == Frame.Signal.END) {
-                        if (submit(frame)) { endAccepted = true; pipeline.finish(); }
+                        if (submit(frame)) finishInput();
                         else {
                             rejected.increment();
                             send(codec.error("overloaded", "Session input queue is full or closed; retry end after draining"));
@@ -525,6 +523,25 @@ public final class OminiCatServer implements AutoCloseable {
                 }
             } else {
                 terminate(1003, "JSON text frames required");
+            }
+        }
+
+        private void finishInput() {
+            endAccepted = true;
+            pipeline.finish();
+            int seconds = config.drainTimeoutSeconds();
+            if (seconds == 0 || workerComplete.get() || terminating.get()) return;
+            try {
+                drainDeadline = channel.eventLoop().schedule(() -> {
+                    if (!workerComplete.get()) failPipeline("Pipeline drain timed out");
+                }, seconds, TimeUnit.SECONDS);
+            } catch (RejectedExecutionException stopping) { channel.close(); }
+        }
+
+        private void cancelDrainDeadline() {
+            if (drainDeadline != null) {
+                drainDeadline.cancel(false);
+                drainDeadline = null;
             }
         }
 
@@ -655,15 +672,20 @@ public final class OminiCatServer implements AutoCloseable {
             terminate(1013, "Output capacity reached");
         }
 
+        private void failPipeline(String reason) {
+            // Completion and drain expiry may race. Only the winning close is counted.
+            if (beginClose(new CloseWebSocketFrame(1011, reason))) failures.increment();
+        }
+
         private void terminate(int status, String reason) {
             beginClose(new CloseWebSocketFrame(status, reason));
         }
 
-        private void beginClose(CloseWebSocketFrame close) {
+        private boolean beginClose(CloseWebSocketFrame close) {
             Channel connection = channel;
             if (connection == null || !terminating.compareAndSet(false, true)) {
                 close.release();
-                return;
+                return false;
             }
             cancellationRequested = true;
             PipelineSession active = pipeline;
@@ -671,11 +693,14 @@ public final class OminiCatServer implements AutoCloseable {
             synchronized (outputLock) {
                 // Close follows writes and acknowledgments already submitted to the loop.
                 try {
-                    connection.eventLoop().execute(() -> connection.writeAndFlush(close).addListener(ChannelFutureListener.CLOSE));
+                    connection.eventLoop().execute(() -> {
+                        cancelDrainDeadline();
+                        connection.writeAndFlush(close).addListener(ChannelFutureListener.CLOSE);
+                    });
                 } catch (RejectedExecutionException stopping) {
                     close.release();
                     connection.close();
-                    return;
+                    return true;
                 }
             }
             try {
@@ -684,6 +709,7 @@ public final class OminiCatServer implements AutoCloseable {
                 closeDeadline = deadline;
                 if (socketInactive.get()) deadline.cancel(false);
             } catch (RejectedExecutionException stopping) { connection.close(); }
+            return true;
         }
 
         private void releaseAdmission() {
@@ -696,6 +722,7 @@ public final class OminiCatServer implements AutoCloseable {
             cancellationRequested = true;
             terminating.set(true);
             socketInactive.set(true);
+            cancelDrainDeadline();
             ScheduledFuture<?> deadline = closeDeadline;
             if (deadline != null) deadline.cancel(false);
             activeSessions.decrementAndGet();
