@@ -111,6 +111,12 @@ Nine regressions failed against the previous page. An aborted JSON read could re
 
 All 21 tests in `node --test scripts/test_console.cjs` passed using synthetic DOM, clock, HTTP and page lifecycle events. Checks include a delayed timer, deferred response JSON, cursor continuity, malformed pagination, transient errors, authorization recovery, visibility and BFCache. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Separately measure how empty activity pages and frame metrics affect task cards in a real browser.
 
+## Studio task board updates
+
+[Studio task board updates](performance-audit.md#studio-task-board-updates) separate metrics, replay, projection, details and geometry. The board retains unchanged stage cards, updates only the ends of the selected timeline and reads card geometry before inserting SVG links. Removing global motion selectors preserves both pause controls. After closing a task, focus returns to its attached card.
+
+Across 36 isolated Chrome processes the 4-stage and 24-stage metadata ratios were 285.55× and 1655.22×. Appending one input measured 38.24× and 122.16×. These are synchronous browser costs with synthetic inputs. Network and paint remain unmeasured. All 25 Node tests passed. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

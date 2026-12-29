@@ -834,6 +834,118 @@ test('activity gaps, bounded task eviction and stream resets remain visible with
   assert.equal(h.fetches.filter(item => item.active).length, 0);
 });
 
+test('idle pages, runtime metrics and replay preserve task card, path, scroll and detail identity', async t => {
+  const stage = {stageId: 'stage-0', stageIndex: 0, stageType: 'echo', invocationId: 'call', phase: 'enter'};
+  const page = activityPage('a', [activityEvent(1), activityEvent(2, stage)]);
+  const pages = [page];
+  const h = await harness({runtime: observedRuntime, activity: () => pages.shift() ||
+    activityPage('a', [], {oldestSeq: 1, latestSeq: 2, nextCursor: 2})}); t.after(() => h.dispose());
+  const cards = () => h.element('scene-nodes').querySelector('.execution-card');
+  const card = cards(), lane = card.closest('.lane-cards'), path = h.element('task-paths').children[0];
+  assert.ok(path);
+  lane.scrollTop = 17;
+  card.focus();
+  await h.time.tick(700);
+  assert.ok(cards() === card, 'an empty cursor page must preserve the card');
+  assert.ok(h.document.activeElement === card);
+  assert.ok(h.element('task-paths').children[0] === path);
+  await h.time.tick(300);
+  assert.ok(cards() === card, 'metadata must not reconstruct the task board');
+  assert.equal(lane.scrollTop, 17);
+  await card.click();
+  const identity = h.element('task-detail').querySelector('.task-identity');
+  identity.open = true;
+  const summary = identity.querySelector('summary');
+  summary.focus();
+  await h.element('replay-latest').click();
+  await paint(h);
+  assert.ok(card.classList.contains('is-replaying'));
+  assert.match(h.element('replay-status').textContent, /seq 2/);
+  await paint(h, 50);
+  assert.ok(!card.classList.contains('is-replaying'));
+  assert.ok(h.element('task-detail').querySelector('.task-identity') === identity);
+  assert.ok(h.document.activeElement === summary);
+  assert.equal(identity.open, true);
+  assert.ok(cards() === card && h.element('task-paths').children[0] === path);
+  pages.push(activityPage('a', [activityEvent(3, {...stage, phase: 'output', frameId: 'result', preview: 'updated'})]));
+  await h.element('activity-refresh').click(); await settle();
+  assert.match(cards().textContent, /updated/);
+  assert.match(h.element('task-detail').textContent, /updated/);
+  assert.equal(h.element('task-detail').querySelector('.task-identity').open, true);
+  assert.ok(h.document.activeElement === h.element('task-detail').querySelector('summary'));
+});
+
+test('client frame metrics cannot invalidate activity and changing views restores links from new activity', async t => {
+  const pages = [activityPage('a', [activityEvent(1)])];
+  let last = 1;
+  const h = await harness({runtime: observedRuntime, activity: () => pages.shift() ||
+    activityPage('a', [], {oldestSeq: 1, latestSeq: last, nextCursor: last})}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  const card = h.element('scene-nodes').querySelector('.task-card');
+  await socket.message({type: 'text', text: 'socket event'}); await settle();
+  assert.ok(h.element('scene-nodes').querySelector('.task-card') === card);
+  assert.equal(h.element('received-total').textContent, '1 frames');
+  await h.element('debug-tab').click(); await settle();
+  last = 2;
+  pages.push(activityPage('a', [activityEvent(2, {stageId: 'stage-0', stageIndex: 0, stageType: 'echo', phase: 'enter'})]));
+  await h.element('activity-refresh').click(); await settle();
+  assert.equal(h.element('task-paths').children.length, 0);
+  await h.element('workspace-tab').click(); await settle();
+  assert.equal(h.element('task-paths').children.length, 1);
+  const newCard = h.element('scene-nodes').querySelector('.execution-card');
+  await h.window.emit('resize');
+  assert.ok(h.element('scene-nodes').querySelector('.execution-card') === newCard);
+  assert.equal(h.element('task-paths').children.length, 1);
+});
+
+test('empty gap pages update visible history and stage changes replace old lanes', async t => {
+  const model = observedRuntime();
+  const pages = [activityPage('a', [activityEvent(1), activityEvent(2, {
+    stageId: 'stage-0', stageIndex: 0, stageType: 'echo', phase: 'enter'})])];
+  const h = await harness({runtime: () => model, activity: () => pages.shift()}); t.after(() => h.dispose());
+  assert.ok(h.element('scene-nodes').querySelector('.execution-card'));
+  pages.push(activityPage('a', [], {oldestSeq: 5, latestSeq: 5, nextCursor: 5, gap: true, incomplete: true, lost: 2}));
+  await h.element('activity-refresh').click(); await settle();
+  assert.match(h.element('activity-gap').textContent, /丢失 2 条/);
+  assert.match(h.element('scene-nodes').querySelector('.task-card').textContent, /记录不完整/);
+  model.pipeline.stages = [{id: 'stage-0', index: 0, type: 'transcript-gate'}];
+  await h.element('refresh-runtime').click(); await settle();
+  assert.equal(h.element('scene-nodes').querySelectorAll('.execution-card').length, 0);
+  assert.equal(h.element('task-paths').children.length, 0);
+});
+
+test('task inspection advances a 64-row window across unrelated activity and releases old details', async t => {
+  const events = Array.from({length: 64}, (_, index) => activityEvent(index + 1, {preview: 'retained-' + (index + 1)}));
+  const pages = [activityPage('x', events)];
+  const h = await harness({runtime: observedRuntime, activity: () => pages.shift()}); t.after(() => h.dispose());
+  const refresh = async events => {
+    pages.push(activityPage('x', events));
+    await h.element('activity-refresh').click(); await settle();
+  };
+  const cards = () => h.element('scene-nodes').querySelectorAll('.task-card');
+  const list = () => h.element('task-detail').querySelector('.task-event-list');
+  const selected = cards()[0];
+  await selected.click();
+  const initial = list(), second = initial.children[1];
+  await refresh([activityEvent(65, {correlationId: 'other', preview: 'other task'})]);
+  assert.ok(list() === initial && cards()[1] === selected);
+  await refresh([activityEvent(66, {preview: 'latest here'})]);
+  assert.equal(list().children.length, 64);
+  assert.ok(list().children[0] === second);
+  assert.equal(list().children[0].dataset.eventSeq, '2');
+  assert.match(list().children[63].textContent, /latest here/);
+  await refresh([activityEvent(67, {phase: 'session_settled', runId: '', outcome: 'drained'})]);
+  assert.match(h.element('task-detail').textContent, /drained/);
+  assert.ok(list().children[0] === second);
+  await cards()[0].click();
+  assert.equal(list().children.length, 1);
+  assert.match(list().textContent, /other task/);
+  assert.doesNotMatch(list().textContent, /latest here/);
+  await h.element('overview-close').click();
+  assert.ok(h.document.activeElement === cards()[0]);
+  assert.equal(h.element('task-detail').children.length, 0);
+});
+
 test('dragging a scaled module preserves task identity and moves both structural and frame handoff links', async t => {
   const events = [activityEvent(1),
     activityEvent(2, {stageId: 'stage-0', stageIndex: 0, stageType: 'echo', invocationId: 'drag-invoke-0', phase: 'enter'}),

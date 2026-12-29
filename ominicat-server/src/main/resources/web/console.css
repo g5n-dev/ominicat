@@ -335,7 +335,8 @@ dialog::backdrop { background: #02080dc9; backdrop-filter: blur(5px); }
 @media (prefers-reduced-motion: no-preference) {
   #scene-paths path { animation: relation-dash 22s linear infinite; }
 }
-body.motion-stopped *, body.motion-paused *, body:has(#motion[aria-pressed="false"]) *, body:has(#overview-motion[aria-pressed="false"]) * { animation-play-state: paused !important; }
+/* setMotion and visibility changes already mirror both controls on the body. */
+body.motion-stopped *, body.motion-paused * { animation-play-state: paused !important; }
 @media (min-width: 1700px) {
   .topbar, .workspace-bar { padding-left: 33px; padding-right: 33px; }
   .workbench { grid-template-columns: 280px minmax(0, 1fr) 310px; }

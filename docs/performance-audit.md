@@ -396,6 +396,35 @@ python3 scripts/paired_turns.py reports/local/literal-turns.json --base reports/
 python3 scripts/paired_turns.py reports/performance-audit/literal-search-2026-12-29/turns.json
 ```
 
+## Studio task board updates
+
+Run the shipped HTML in Google Chrome 159.0.8154.113 on the same Apple M2 Pro, macOS 26.3 arm64. Three variants use isolated profiles. A is `3407f4b`. B changes JavaScript only. C also relies on the existing motion class on the body, removing two document-wide descendant selectors. The [observations and source hashes](../reports/performance-audit/studio-board-2026-12-29/browser.json) cover 36 fresh browser processes. Each stage count uses three balanced blocks (ABCCBA, BCAACB, CABBAC), six processes per variant. The page uses a 1440 × 900 window, six tasks, four with activity at every stage, and an open inspector. The fixture checks motion controls, visible links, a scrolled lane, expanded identity, focus, frame counts, current previews and the retained 64-event timeline.
+
+The browser runs the actual handlers and CSS with synthetic fetch and WebSocket inputs. Each operation forces layout. `idle` reads an empty activity page at the latest cursor, `metadata` updates runtime counters, `frame` receives a text frame and `append` adds one input with a new frame ID to the inspected task. Each process runs these cases in this order, with 16 warmups per case and five timed groups of 200 idle or 12 other operations. Groups reduce the effect of timer quantization. A separate untimed exchange counts element insertions in card lists, task paths and task details using a mutation observer. This is a DOM churn measure, not heap bytes. The results cover script, style and layout. Network waits, animation frame scheduling, paint, compositing and actual user latency are outside the measurement.
+
+Times are the mean and range of six process means in microseconds per update. Ratios show the mean and range of the three paired block ratios. B/C isolates the additional selector change.
+
+| Stages | Update | A µs | B µs | C µs | A/C | B/C | Elements A → C |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | `idle` | 11189.48 [10950.40–11562.80] | 8.05 [7.80–8.30] | 7.98 [7.70–8.30] | 1401.69 [1390.36–1415.65] | 1.01 [0.99–1.02] | 473 → 0 |
+| 4 | `metadata` | 35777.22 [35176.67–37188.33] | 1095.83 [1043.33–1155.00] | 125.28 [120.00–131.67] | 285.55 [282.09–291.08] | 8.75 [8.38–8.93] | 2103 → 0 |
+| 4 | `frame` | 14301.11 [13978.33–15041.67] | 2069.72 [2011.67–2176.67] | 135.28 [121.67–143.33] | 105.77 [100.81–110.15] | 15.31 [14.62–15.92] | 701 → 0 |
+| 4 | `append` | 21129.44 [20756.67–21966.67] | 4064.44 [3970.00–4270.00] | 552.50 [538.33–565.00] | 38.24 [37.52–39.47] | 7.36 [7.17–7.59] | 1445 → 87 |
+| 24 | `idle` | 92711.15 [91852.60–94692.10] | 7.50 [7.40–7.70] | 7.85 [7.60–8.20] | 11811.91 [11675.91–12058.54] | 0.96 [0.94–0.96] | 2208 → 0 |
+| 24 | `metadata` | 277169.72 [273728.33–288046.67] | 3558.06 [3530.00–3573.33] | 167.50 [163.33–173.33] | 1655.22 [1610.83–1705.53] | 21.25 [20.97–21.57] | 9828 → 0 |
+| 24 | `frame` | 99955.56 [98628.33–104200.00] | 7070.56 [7021.67–7168.33] | 122.78 [121.67–125.00] | 814.18 [799.46–829.23] | 57.59 [56.89–58.32] | 3276 → 0 |
+| 24 | `append` | 100545.28 [99190.00–104481.67] | 8221.94 [8080.00–8336.67] | 823.06 [805.00–845.00] | 122.16 [120.85–123.70] | 9.99 [9.97–10.01] | 2460 → 102 |
+
+At four stages the overall ratios in table order were 1401.69×, 285.55×, 105.77×, 38.24×. At 24 stages they were 11811.91×, 1655.22×, 814.18×, 122.16×. Empty cursors skip projection, so their ratios are especially sensitive to tiny candidate times. Changed input still pays for new history, card contents and handoffs. The selected stage card and the identity section remained mounted through all four cases on B and C. Closing the drawer returned keyboard focus to the current card. A attempted to focus a detached card in every case.
+
+Set `CHROME` to a Chrome or Chromium executable with headless support. The last command checks the saved run without starting a browser.
+
+```sh
+git worktree add --detach reports/local/board-base 3407f4b1374114ec38d0a0dfaf5deb6d8f02a701
+python3 scripts/paired_studio.py reports/local/board.json --base reports/local/board-base --browser "$CHROME"
+python3 scripts/paired_studio.py reports/performance-audit/studio-board-2026-12-29/browser.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
