@@ -87,6 +87,12 @@ The [rolling evaluation and WebSocket probes](performance-audit.md#rolling-conve
 
 Java 17 coverage and SBOM passed 492 tests and 512 stress seeds. Java 21 passed 48 targeted tests. Differential tests cover ten capacities from 1 to 10000, repeated wraps, multiple pending additions, interval overlap and recovery, zero durations, large timestamps, failed restores and mixed user rules.
 
+## Cancellation registration after normal completion
+
+A completed async handle could receive a cancellation action when an interrupt, close or sibling failure advanced the session generation before `onCancel` registration returned. The observed path could then log both completion and cancellation. The handle now uses its own cancellation state under the existing lock. The session still fences stale emissions and cancels handles that were live at invalidation.
+
+On the preceding runtime, three [ordering tests](../ominicat-core/src/test/java/io/ominicat/core/AsyncRegistrationRaceTest.java) and the [activity regression](../ominicat-server/src/test/java/io/ominicat/server/ActivitySessionTest.java) failed. Both event orders now pass for all three transitions, including exact cleanup order. Java 17 coverage and SBOM passed 499 tests and 512 stress seeds. Java 21 passed 50 focused tests. This is a lifecycle correction with no performance claim.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

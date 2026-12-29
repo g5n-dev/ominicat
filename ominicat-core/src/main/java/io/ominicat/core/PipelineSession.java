@@ -345,7 +345,9 @@ public final class PipelineSession implements AutoCloseable {
                 }
                 if (cancellationRegistered) throw new IllegalStateException("cancellation already registered");
                 cancellationRegistered = true;
-                if (cancelledHandle || frameGeneration != session.generation) session.cancellations.addLast(action);
+                // Invalidation marks every live handle under this lock. A retired
+                // handle can also have an older generation after normal completion.
+                if (cancelledHandle) session.cancellations.addLast(action);
                 else if (!done) cancellation = action;
             } finally { session.lock.unlock(); }
         }

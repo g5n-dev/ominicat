@@ -170,6 +170,35 @@ class ActivitySessionTest {
         assertFalse(journal.json(0).contains("private-error-after-completion"));
     }
 
+    @Test void completedStreamDoesNotReportCancellationIfResetPrecedesRegistration() throws Exception {
+        var journal = new ActivityJournal();
+        var completed = new ArrayBlockingQueue<AsyncEmitter>(1);
+        var register = new java.util.concurrent.CompletableFuture<Void>();
+        var cancellations = new AtomicInteger();
+        AsyncProcessor provider = (frame, output) -> {
+            output.complete();
+            completed.add(output);
+            register.join();
+            output.onCancel(cancellations::incrementAndGet);
+        };
+        var observed = journal.openSession().wrap(provider, 0, "stream");
+        try (var session = Pipeline.builder().add(observed).build().openSession(SessionOptions.defaults(), frame -> fail())) {
+            AsyncEmitter callback;
+            try {
+                assertTrue(session.trySubmit(new Frame.Text("input")));
+                callback = completed.poll(3, TimeUnit.SECONDS);
+                assertNotNull(callback);
+                session.interrupt();
+                session.finish();
+            } finally { register.complete(null); }
+            session.completion().get(3, TimeUnit.SECONDS);
+            assertAll(() -> assertFalse(callback.isCancelled()),
+                    () -> assertEquals(0, cancellations.get()),
+                    () -> assertTrue(has(events(journal), 0, "async_complete")),
+                    () -> assertFalse(has(events(journal), 0, "cancel")));
+        }
+    }
+
     private static Frame input() { return new FrameEnvelope(new Frame.Text("input"), "event", "caller", "turn", "correlation", "", 0, 0); }
     private static JsonNode events(ActivityJournal journal) throws Exception { return JSON.readTree(journal.json(0)).path("events"); }
     private static boolean has(JsonNode events, int stage, String phase) {
