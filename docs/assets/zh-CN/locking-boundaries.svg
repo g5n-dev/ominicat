@@ -93,7 +93,7 @@
 <text x="532" y="960" font-size="23" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">观测监视器</text>
 <text x="532" y="989" font-size="17" font-weight="400" fill="#9badc2">EnvelopeStream → ObservedEmitter</text>
 <text x="532" y="1014" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">随后获取 Ls 接纳回调输出</text>
-<text x="532" y="1039" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">ActivityJournal.json() 仍在锁内编码。</text>
+<text x="532" y="1039" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">事件日志在锁外编码。</text>
 <rect x="964" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <rect x="964" y="944" width="3" height="149" rx="1.5" fill="#e9b96e" />
 <text x="986" y="960" font-size="23" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">HTTP / 传输</text>
@@ -106,4 +106,4 @@
 <text x="56" y="1265" font-size="14" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">04 / 各锁独立界定范围；回调接纳不等于输出送达</text>
 <text x="1384" y="1265" font-size="14" font-weight="400" fill="#9badc2" text-anchor="end" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">源码：PipelineSession · Pipeline · 适配器</text>
 </g>
-<metadata id="ominicat-locale-source">{"geometrySha256": "02f84e9388b69bb96842b44fffac013cc8bcd7656b3002848dd7b9955de3aeb2", "language": "zh-CN", "recoveredGlyphLabels": 0, "sha256": "26027e98e1df2b8b78d61b103d7feeba12c830b080800c9e428ab41f9fca8d80", "source": "docs/assets/locking-boundaries.svg"}</metadata></svg>
+<metadata id="ominicat-locale-source">{"geometrySha256": "02f84e9388b69bb96842b44fffac013cc8bcd7656b3002848dd7b9955de3aeb2", "language": "zh-CN", "recoveredGlyphLabels": 0, "sha256": "9d14c42ae9247ad6f8d9539ccfcf0bd7fde57cc7dc039c126949b3728b7b76c9", "source": "docs/assets/locking-boundaries.svg"}</metadata></svg>

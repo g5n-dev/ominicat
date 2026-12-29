@@ -23,7 +23,12 @@ ARGS = ['-f', '1', '-wi', '3', '-i', '5', '-w', '500ms', '-r', '500ms', '-t', '1
 BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
+TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'journal': dict(fixture='JournalPageProbe', worker_teardown=True, method='page', parameter='scenario',
+                    scenarios=['append', 'idle', 'repeat', 'alternating', 'rolling', 'concurrent'],
+                    variants={'A': None, 'B': None}, source=TRANSPORT + 'ActivityJournal.java',
+                    shared=[TRANSPORT + 'ActivitySession.java']),
     'prompt': dict(fixture='PromptRenderProbe', method='render', parameter='scenario',
                    scenarios=[f'{n}-{history}' for n in [32, 256, 10000] for history in ['none', 'full', 'trimmed']],
                    variants={'A': None, 'B': None}, source=CONVERSATION + 'PromptTemplateProcessor.java',
@@ -62,6 +67,7 @@ WORKLOADS = {
 }
 
 
+WORKLOADS['journal-write'] = dict(WORKLOADS['journal'], scenarios=['append', 'rolling'])
 WORKLOADS['rolling'] = dict(WORKLOADS['evaluation'], added=[
     CONVERSATION + 'RollingEvaluation.java', CONVERSATION + 'DisjointIntervals.java'])
 

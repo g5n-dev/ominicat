@@ -315,7 +315,7 @@ def locking():
     p.node(56, 926, 420, 185, 'Registry monitor',
            ('create(): factory code inside', 'describe(): callback outside', 'Creation is separate from dispatch.'), AMBER, 23, 17)
     p.node(510, 926, 420, 185, 'Observation monitors',
-           ('EnvelopeStream → ObservedEmitter', 'Then Ls for callback admission', 'ActivityJournal.json() stays locked.'), BLUE, 23, 17)
+           ('EnvelopeStream → ObservedEmitter', 'Then Ls for callback admission', 'Journal encodes outside its lock.'), BLUE, 23, 17)
     p.node(964, 926, 420, 185, 'HTTP / transport',
            ('HTTP body: separate stateLock', 'Netty output: outputLock + atomics', 'Serializes interrupt and write submission.'), AMBER, 23, 17)
     p.box(56, 1145, 1328, 65, INNER, LINE, 12)
