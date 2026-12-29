@@ -69,6 +69,36 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workload.summarize(data)
 
+    def test_rolling_boundaries_and_loopback_require_all_observations(self):
+        import paired_turns
+        folder = workload.ROOT / 'reports/performance-audit/rolling-evaluation-2026-12-29'
+
+        def read(name):
+            return workload.parse_json(name, workload.privacy_check(name, (folder / name).read_bytes()))
+
+        jmh = read('paired.json')
+        loopback = read('turns.json')
+        self.assertEqual('rolling', jmh['workload'])
+        self.assertEqual(jmh['hashes']['variants']['B']['jar'], loopback['hashes']['B'][workload.SERVER])
+        baseline = workload.ROOT / 'reports/performance-audit/conversation-evaluation-2026-12-29/paired.json'
+        previous = workload.parse_json('baseline', workload.privacy_check('baseline', baseline.read_bytes()))
+        self.assertEqual(previous['hashes']['variants']['A']['jar'], loopback['hashes']['A'][workload.SERVER])
+        self.assertEqual(previous['hashes']['variants']['B']['jar'], jmh['hashes']['variants']['A']['jar'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(jmh)
+            paired_turns.summarize(loopback)
+        for mutate in [lambda d: d['rows'].pop(),
+                       lambda d: d['rows'][0].update(side='B'),
+                       lambda d: d['rows'][0]['latencyNs'].pop(),
+                       lambda d: d['rows'][-1].update(firstNs=-1),
+                       lambda d: d['rows'][7].update(secondNs=0),
+                       lambda d: d['hashes']['B'].pop(paired_turns.EXTRA[0])]:
+            with self.subTest(mutate=mutate):
+                data = copy.deepcopy(loopback)
+                mutate(data)
+                with self.assertRaises(ValueError):
+                    paired_turns.summarize(data)
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

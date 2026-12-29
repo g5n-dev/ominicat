@@ -44,6 +44,10 @@ WORKLOADS = {
 }
 
 
+WORKLOADS['rolling'] = dict(WORKLOADS['evaluation'], added=[
+    CONVERSATION + 'RollingEvaluation.java', CONVERSATION + 'DisjointIntervals.java'])
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -59,8 +63,10 @@ def schedule(spec):
 
 def source_files(spec, side):
     paths = [spec['source'], *spec.get('shared', [])]
-    if side == 'B' and 'extra' in spec:
-        paths.append(spec['extra'])
+    if side == 'B':
+        paths.extend(spec.get('added', []))
+        if 'extra' in spec:
+            paths.append(spec['extra'])
     return paths
 
 
@@ -94,17 +100,21 @@ def measurements(ns, allocated, transcript, spec):
                 teardown=dict(ns=ns[5], bytes=allocated[5] if len(allocated) == 6 else None))
 
 
-def collect(base, name):
-    spec = WORKLOADS[name]
-    hashes = fingerprints(base, spec)
-    iterations = 6 if spec.get('worker_teardown') else 5
+def environment():
     jvm = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True).splitlines()
     if len(jvm) != 3 or 'version "17.' not in jvm[0]:
         raise ValueError('expected Java 17')
     cpu = platform.processor() or platform.machine()
     if platform.system() == 'Darwin':
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
-    host = dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
+    return dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
+
+
+def collect(base, name):
+    spec = WORKLOADS[name]
+    hashes = fingerprints(base, spec)
+    iterations = 6 if spec.get('worker_teardown') else 5
+    host = environment()
     data = dict(workload=name, host=host, hashes=hashes, heap=HEAP, args=jmh_args(spec), rows=[])
     entry = 'io.ominicat.benchmarks.' + spec['fixture'] + '.' + spec['method']
     with tempfile.TemporaryDirectory() as scratch:
