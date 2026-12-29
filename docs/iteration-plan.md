@@ -159,6 +159,12 @@ Java 17 coverage and SBOM passed 537 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 539 tests and 512 stress seeds. Java 21 passed 20 focused tests. The oracle covers 3500 seeded input slices, adjacent thresholds, quiet frames, leading and trailing impulses, signed extrema, unchanged views and rounding at and beyond 8388608 samples.
 
+## First response expiry in Studio
+
+When metadata polling paused or repeatedly failed, a silent WebSocket could leave pending response counts on screen indefinitely. A manual disconnect also left an old count visible. [Studio](studio.md) now expires each of up to 64 measurements after 60 seconds using one timer, clears outstanding measurements on interruption or disconnect and checks the deadline on message delivery. Late frames remain visible. Expiry sends no server command.
+
+Six new cases failed against the previous browser script. All 41 Node tests passed using the shipped script with controlled clocks, sockets and fetches. They cover the exact cutoff, FIFO eviction, stale callbacks, manual disconnect, interruption, reconnect and pagehide. Java 17 coverage and SBOM passed 539 tests and 512 stress seeds.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
