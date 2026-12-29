@@ -5,7 +5,6 @@ import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ProcessorFactory;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Map;
 
 /** Deterministic energy detector; intentionally not a neural voice activity detector. */
@@ -37,14 +36,9 @@ public final class RmsVadFactory implements ProcessorFactory {
 
         @Override public void process(Frame frame, FrameSink next) throws Exception {
             if (frame instanceof Frame.Audio audio) {
-                ByteBuffer pcm = audio.data().order(ByteOrder.LITTLE_ENDIAN);
+                ByteBuffer pcm = audio.data();
                 int samples = pcm.remaining() / 2;
-                double energy = 0;
-                while (pcm.hasRemaining()) {
-                    double value = pcm.getShort() / 32768.0;
-                    energy += value * value;
-                }
-                boolean active = Math.sqrt(energy / samples) >= threshold;
+                boolean active = PcmEnergy.active(pcm, threshold);
                 if (active) {
                     clearSilence();
                     if (!speaking) {

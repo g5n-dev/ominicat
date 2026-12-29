@@ -206,21 +206,24 @@ class PairedWorkloadTest(unittest.TestCase):
                 self.assertEqual(data['hashes']['variants']['B']['sources'],
                                  probe['hashes']['variants']['B']['sources'])
 
-    def test_sse_revisions_share_one_baseline_and_one_fixture(self):
-        root = workload.ROOT / 'reports/performance-audit/sse-stream-2026-12-29'
-        initial, revised = [workload.parse_json(p.name, workload.privacy_check(p.name, p.read_bytes()))
-                            for p in [root / 'initial.json', root / 'paired.json']]
-        for sample in [initial, revised]:
-            self.assertEqual('sse', sample['workload'])
-            with redirect_stdout(StringIO()):
-                workload.summarize(sample)
-        self.assertEqual(initial['hashes']['variants']['A'], revised['hashes']['variants']['A'])
-        self.assertEqual(initial['hashes']['fixture'], revised['hashes']['fixture'])
-        self.assertNotEqual(initial['hashes']['variants']['B'], revised['hashes']['variants']['B'])
+    def test_revisions_share_one_baseline_and_one_fixture(self):
+        for key, label in [('sse', 'sse-stream'), ('vad', 'pcm-energy')]:
+            with self.subTest(workload=key):
+                root = workload.ROOT / f'reports/performance-audit/{label}-2026-12-29'
+                initial, revised = [workload.parse_json(p.name, workload.privacy_check(p.name, p.read_bytes()))
+                                    for p in [root / 'initial.json', root / 'paired.json']]
+                for sample in [initial, revised]:
+                    self.assertEqual(key, sample['workload'])
+                    with redirect_stdout(StringIO()):
+                        workload.summarize(sample)
+                self.assertEqual(initial['hashes']['variants']['A'], revised['hashes']['variants']['A'])
+                self.assertEqual(initial['hashes']['fixture'], revised['hashes']['fixture'])
+                self.assertNotEqual(initial['hashes']['variants']['B'], revised['hashes']['variants']['B'])
 
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream', 7),
+            'vad': ('pcm-energy', 10),
         }
         for key, (label, count) in matrix.items():
             with self.subTest(workload=key):

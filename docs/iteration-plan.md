@@ -153,6 +153,12 @@ Seven failures in `VadSilenceResetTest` reproduced late stop events at 11025, 24
 
 Java 17 coverage and SBOM passed 537 tests and 512 stress seeds. Java 21 passed 25 focused tests with mono, stereo and four-channel input, exact and one-sample-short boundaries, rate changes and output failure. RMS calculation and the configured defaults remain unchanged in this increment.
 
+## Whole-frame PCM energy decisions
+
+[Whole-frame PCM energy decisions](performance-audit.md#whole-frame-pcm-energy-decisions) separate the energy scan from silence timing, transitions and reset. In 120 JMH forks, 20 ms active and quiet frames measured 39.19× and 1.73×. A 1000 ms active frame measured 411.16× and a near-threshold frame of the same size 2.25×. Frame duration, capture and model latency remain separate costs.
+
+Java 17 coverage and SBOM passed 539 tests and 512 stress seeds. Java 21 passed 20 focused tests. The oracle covers 3500 seeded input slices, adjacent thresholds, quiet frames, leading and trailing impulses, signed extrema, unchanged views and rounding at and beyond 8388608 samples.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
