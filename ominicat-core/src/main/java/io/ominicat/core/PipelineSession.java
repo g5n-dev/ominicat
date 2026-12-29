@@ -9,6 +9,8 @@ import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -27,7 +29,8 @@ public final class PipelineSession implements AutoCloseable {
     private final int capacity;
     private final FrameSink output;
     private final ReentrantLock lock = new ReentrantLock();
-    private final Condition changed = lock.newCondition();
+    private final Condition workAvailable = lock.newCondition();
+    private final Condition capacityAvailable = lock.newCondition();
     private final ArrayDeque<Pending> queue = new ArrayDeque<>();
     private final Set<Handle> asyncHandles = new LinkedHashSet<>();
     private final ArrayDeque<AutoCloseable> cancellations = new ArrayDeque<>();
@@ -36,11 +39,14 @@ public final class PipelineSession implements AutoCloseable {
     // Only the worker reads and writes this dispatch scope.
     private Pending activeDispatch;
     private State state = State.OPEN;
-    private long generation;
+    // Writers hold the session lock. Submitters capture the generation before
+    // contention, and the dispatch worker can check it without taking that lock.
+    private volatile long generation;
     private boolean interruptPending;
     private long accepted;
     private long processed;
-    private long rejected;
+    // A lock timeout must return and count the rejection without reacquiring the lock.
+    private final AtomicLong rejected = new AtomicLong();
     private long failed;
     private long cancelled;
     private long totalProcessingNanos;
@@ -54,44 +60,81 @@ public final class PipelineSession implements AutoCloseable {
         worker.start();
     }
 
-    /** Enqueue immediately, or return false when capacity is exhausted or intake has closed. */
+    /** Skip capacity waiting. Reject full, closed or interrupted intake. */
     public boolean trySubmit(Frame frame) {
         Objects.requireNonNull(frame, "frame");
+        long expectedGeneration = generation;
         lock.lock();
         try {
-            if (state != State.OPEN || queue.size() == capacity) { rejected++; return false; }
-            enqueue(frame);
+            if (state != State.OPEN || generation != expectedGeneration || queue.size() == capacity) return reject();
+            enqueue(frame, 0);
             return true;
         } finally { lock.unlock(); }
     }
 
     /**
-     * Wait up to {@code timeout} for capacity. Returns false on timeout or closed
-     * intake. A caller interrupted while waiting has not submitted its frame.
+     * Wait up to {@code timeout} for admission, including lock contention. A zero
+     * timeout makes one immediate attempt. Closed intake, expiry or a session
+     * interruption while waiting returns false. A waiting caller interrupted by
+     * its own thread cancellation throws without submitting the frame.
      */
     public boolean submit(Frame frame, Duration timeout) throws InterruptedException {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(timeout, "timeout");
         if (timeout.isNegative()) throw new IllegalArgumentException("timeout must not be negative");
-        long remaining;
-        try { remaining = timeout.toNanos(); }
-        catch (ArithmeticException overflow) { remaining = Long.MAX_VALUE; }
-        lock.lockInterruptibly();
+        long budget;
+        try { budget = timeout.toNanos(); }
+        catch (ArithmeticException overflow) { budget = Long.MAX_VALUE; }
+
+        long expectedGeneration = generation;
+        // Keep an interruptible, clock-free attempt for the uncontended path.
+        boolean immediate = lock.tryLock(0, TimeUnit.NANOSECONDS);
+        long started = immediate ? 0 : System.nanoTime();
+        if (!immediate && (budget == 0 || !lock.tryLock(budget, TimeUnit.NANOSECONDS))) return reject();
         try {
-            while (state == State.OPEN && queue.size() == capacity) {
-                if (remaining <= 0) { rejected++; return false; }
-                remaining = changed.awaitNanos(remaining);
+            if (immediate && queue.size() < capacity) {
+                if (state != State.OPEN || generation != expectedGeneration) return reject();
+            } else if (!awaitCapacity(expectedGeneration, immediate ? System.nanoTime() : started, budget)) {
+                return reject();
             }
-            if (state != State.OPEN) { rejected++; return false; }
-            enqueue(frame);
+            enqueue(frame, 0);
             return true;
         } finally { lock.unlock(); }
     }
 
-    private void enqueue(Frame frame) {
-        queue.addLast(new Pending(frame, generation, 0));
+    private boolean awaitCapacity(long expectedGeneration, long started, long budget) throws InterruptedException {
+        while (true) {
+            // A signal can win the condition race, leaving the caller interrupted
+            // while reacquiring the lock. Pass an unused slot on to another waiter.
+            if (Thread.interrupted()) {
+                if (queue.size() < capacity) capacityAvailable.signal();
+                throw new InterruptedException();
+            }
+            if (state != State.OPEN || generation != expectedGeneration) return false;
+            long remaining = budget - (System.nanoTime() - started);
+            if (remaining <= 0) {
+                if (queue.size() < capacity) capacityAvailable.signal();
+                return false;
+            }
+            if (queue.size() < capacity) return true;
+            capacityAvailable.awaitNanos(remaining);
+        }
+    }
+
+    private boolean reject() {
+        rejected.incrementAndGet();
+        return false;
+    }
+
+    private void enqueue(Frame frame, int nextStage) {
+        queue.addLast(new Pending(frame, generation, nextStage));
         accepted++;
-        changed.signalAll();
+        if (queue.size() == 1) workAvailable.signal();
+    }
+
+    private void wakeAll() {
+        workAvailable.signal();
+        capacityAvailable.signalAll();
     }
 
     /**
@@ -108,7 +151,7 @@ public final class PipelineSession implements AutoCloseable {
             cancelled += queue.size();
             queue.clear();
             worker.interrupt();
-            changed.signalAll();
+            wakeAll();
         } finally { lock.unlock(); }
     }
 
@@ -119,7 +162,7 @@ public final class PipelineSession implements AutoCloseable {
     public void finish() {
         lock.lock();
         try {
-            if (state == State.OPEN) { state = State.DRAINING; changed.signalAll(); }
+            if (state == State.OPEN) { state = State.DRAINING; wakeAll(); }
         } finally { lock.unlock(); }
     }
 
@@ -130,7 +173,7 @@ public final class PipelineSession implements AutoCloseable {
     public SessionMetrics metrics() {
         lock.lock();
         try {
-            return new SessionMetrics(accepted, processed, rejected, failed, cancelled,
+            return new SessionMetrics(accepted, processed, rejected.get(), failed, cancelled,
                     queue.size(), totalProcessingNanos);
         } finally { lock.unlock(); }
     }
@@ -150,7 +193,7 @@ public final class PipelineSession implements AutoCloseable {
             cancelled += queue.size();
             queue.clear();
             worker.interrupt();
-            changed.signalAll();
+            wakeAll();
         } finally { lock.unlock(); }
     }
 
@@ -166,11 +209,11 @@ public final class PipelineSession implements AutoCloseable {
         return dispatch != null && valid(dispatch.generation());
     }
 
+    // Called only during a worker dispatch. Interrupt, cancellation and failure
+    // each publish a new generation under the lock. Draining keeps the current
+    // generation valid, and termination follows the worker's last dispatch.
     private boolean valid(long frameGeneration) {
-        lock.lock();
-        try {
-            return generation == frameGeneration && (state == State.OPEN || state == State.DRAINING);
-        } finally { lock.unlock(); }
+        return generation == frameGeneration;
     }
 
     private void startAsync(AsyncProcessor processor, Frame frame, int nextStage,
@@ -212,7 +255,7 @@ public final class PipelineSession implements AutoCloseable {
         cancelHandlesLocked();
         cancelled += queue.size();
         queue.clear();
-        changed.signalAll();
+        wakeAll();
         worker.interrupt();
     }
 
@@ -264,10 +307,8 @@ public final class PipelineSession implements AutoCloseable {
             session.lock.lock();
             try {
                 if (done || frameGeneration != session.generation || (session.state != State.OPEN && session.state != State.DRAINING)
-                        || session.queue.size() == session.capacity) { session.rejected++; return false; }
-                session.queue.addLast(new Pending(frame, frameGeneration, nextStage));
-                session.accepted++;
-                session.changed.signalAll();
+                        || session.queue.size() == session.capacity) return session.reject();
+                session.enqueue(frame, nextStage);
                 return true;
             } finally { session.lock.unlock(); }
         }
@@ -280,7 +321,7 @@ public final class PipelineSession implements AutoCloseable {
                 done = true;
                 cancellation = null;
                 session.asyncHandles.remove(this);
-                session.changed.signalAll();
+                if (session.state == State.DRAINING && session.asyncHandles.isEmpty()) session.workAvailable.signal();
             } finally { session.lock.unlock(); }
         }
         @Override public void fail(Throwable failure) {
@@ -324,7 +365,7 @@ public final class PipelineSession implements AutoCloseable {
         lock.lockInterruptibly();
         try {
             while (queue.isEmpty() && !interruptPending
-                    && (state == State.OPEN || (state == State.DRAINING && !asyncHandles.isEmpty()))) changed.await();
+                    && (state == State.OPEN || (state == State.DRAINING && !asyncHandles.isEmpty()))) workAvailable.await();
             if (state == State.CANCELLED || state == State.FAILED) return null;
             if (interruptPending) {
                 interruptPending = false;
@@ -332,7 +373,7 @@ public final class PipelineSession implements AutoCloseable {
             }
             if (queue.isEmpty()) return null;
             Pending next = queue.removeFirst();
-            changed.signalAll();
+            capacityAvailable.signal();
             return next;
         } finally { lock.unlock(); }
     }
@@ -394,7 +435,7 @@ public final class PipelineSession implements AutoCloseable {
             }
             Throwable result;
             lock.lock();
-            try { state = State.TERMINATED; result = terminalFailure; changed.signalAll(); }
+            try { state = State.TERMINATED; result = terminalFailure; wakeAll(); }
             finally { lock.unlock(); }
             if (result == null) completion.complete(null);
             else completion.completeExceptionally(result);

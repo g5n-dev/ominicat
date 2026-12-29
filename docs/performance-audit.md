@@ -67,12 +67,54 @@ All six direct cases meet the unchanged rules in every block: primary allocation
 
 There is a setup tradeoff. Separate eight-JVM diagnostics observe approximately **136 B/op more** for constructing a four-stage pipeline and **32 B/op more** for construction plus its first direct call. Both use warmed JVMs, not OS/JVM cold starts; synchronous session-only pipelines also pay for the prebound plan. Their two-fork ranges remain available and do not alter main acceptance. Do not subtract construction and steady-state probes to infer an exact amortization point or capacity. Main media cases use prebuilt immutable frames and do not measure snapshot construction or codecs. The verified slice is direct synchronous dispatch; broader session/async allocation and media construction remain separate work.
 
+## Session admission under contention
+
+The shared condition on `fbfa5b0` woke every waiting submitter when the worker freed a single slot. Enqueues and async completions could wake the same waiters again. In the updated [session](../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java), the worker waits for work separately from producers waiting for capacity. Generation changes wake all waiters, and the worker checks the published generation without contending for the queue lock. [Regression tests](../ominicat-core/src/test/java/io/ominicat/core/SessionAdmissionTest.java) exercise lock timeouts, interrupted callers, stale submissions, failure, close and drain.
+
+The [fixed-work probe](../ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/SessionAdmissionProbe.java) uses one session, four arithmetic stages and a closed set of concurrent producers calling `submit`. Each producer must deliver its entire sequence in order with the expected value. Each fork checks accepted and processed counts, empty queue, zero rejection, cancellation and failure, and successful cleanup. The timer spans release of the warmed writers through the last checked output and producer return. Latency includes time waiting for admission. Process CPU and total JVM thread allocation include the harness. These results apply to embedded producers sharing a session. The WebSocket event loop uses `trySubmit` and does not wait for capacity.
+
+The [paired observations](../reports/performance-audit/session-admission-2026-12-29/paired.json) record the exact warmup and frame counts, environment, source and JAR hashes. A and B use the same probe JAR and different kernel JARs. Each case runs in three ABBA blocks with a reversed case order in the middle block, for six fresh JVMs per side. Speedup is the mean of baseline time divided by candidate time within each block. Ranges show all three block ratios. The other columns average the six fork measurements per side, including the per-fork percentiles. These are observations on a shared host without confidence bounds.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.12× [1.06–1.19] | 12.11 → 10.92 | 11.46 → 10.67 | 419.32 → 418.66 | 12.38 → 11.62 | 77.51 → 62.40 |
+| 1 / 64 | 1.35× [1.20–1.58] | 0.68 → 0.50 | 1.15 → 0.77 | 323.36 → 326.32 | 26.51 → 17.68 | 127.23 → 92.01 |
+| 16 / 64 | 1.35× [1.18–1.64] | 2.99 → 2.24 | 3.23 → 2.47 | 330.97 → 356.78 | 150.76 → 121.38 | 1049.85 → 572.26 |
+| 16 / 1 | 6.25× [5.89–6.65] | 95.66 → 15.55 | 85.75 → 13.67 | 810.40 → 419.77 | 142.88 → 194.60 | 35226.82 → 1027.56 |
+| 128 / 1 | 26.54× [17.36–36.63] | 641.00 → 29.26 | 584.45 → 18.76 | 2940.38 → 398.87 | 1238.47 → 2660.30 | 1400156.22 → 18224.10 |
+| 384 / 1 | 109.61× [96.24–124.18] | 2363.01 → 22.26 | 2576.10 → 26.83 | 7353.66 → 412.59 | 5442.53 → 7984.69 | 17639548.56 → 17103.91 |
+
+The host was an Apple M2 Pro running macOS 26.3 and Homebrew Java 17.0.21.1. From `fbfa5b0` to `227f64c`, only 384 producers competing for 1 slot averaged over 100×, with one block below that target. At capacity 1 with multiple writers, P99 dropped sharply while P50 increased. At capacity 64, allocation per frame rose slightly. These runs establish neither fairness guarantees nor network or model latency.
+
+**Normal-load controls.** In the [sequential profiles and loopback checks](../reports/performance-audit/session-admission-2026-12-29/diagnostics.json), `scripts/profile.sh quick` showed the four-stage single-outstanding round trip rising from 7.46 to 21.70 µs. The unchanged direct path fell from 54.14 to 26.92 million operations/s, indicating substantial interference in this comparison. The JFR load went from 2.25 to 2.05 million frames/s, with total GC pauses rising from 36.80 to 152.65 ms. In both recordings `LockSupport.unpark` led CPU leaf samples and `Pipeline$SessionInvocation` led sampled allocation weight. Each side had one recording including warmup and harness costs.
+
+The [interleaved check](../reports/performance-audit/session-admission-2026-12-29/controls.json) kept the probe JAR fixed with each kernel JAR first on the classpath. Each step in `ABBABAAB` ran four-stage JMH (1 fork per case, 3 × 1 s warmup, 5 × 1 s measurement with GC profiling), then `CoreLoad` in a fresh JVM (16 sessions, at most 32 frames in flight per session, 100000 warmup and 25000000 measured frames, JFR off). The table shows means and ranges across four observations per side. The record includes arguments and individual errors.
+
+| Metric | Baseline | Candidate |
+| --- | ---: | ---: |
+| Direct, million ops/s | 15.78 [13.19–17.89] | 19.20 [9.84–29.57] |
+| Round trip, µs | 21.05 [17.64–23.87] | 25.34 [20.68–33.49] |
+| Round trip, B/op | 422.08 [420.93–422.60] | 420.92 [418.88–422.35] |
+| Bounded load, million frames/s | 2.11 [1.93–2.30] | 2.23 [1.87–2.48] |
+| Bounded load P99, µs | 2154.06 [1740.21–2816.33] | 2033.66 [1745.58–2635.29] |
+
+Four short ABBA WebSocket loopback runs validated 4335 frames without failures and drained all tracked resources. Steady-connection P99 histogram upper bounds were 2.64, 11.25, 19.39 and 16.20 ms in order. Both versions showed variable tails. These checks give no evidence of a transport latency improvement.
+
+Use Java 17.0.21.1 and Python 3.10+ in a clean checkout. Revision `b98d2fd` includes the measured probe and archived observations. A subsequent compiler compatibility fix reads the same `getTotalThreadAllocatedBytes` counter reflectively at preflight and measurement boundaries to support newer compilers targeting `--release 17`. It produces a different probe JAR and fails before measurement if the counter is missing.  The last command recomputes the published comparison without running the workload.
+
+```sh
+git worktree add --detach reports/local/admission-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/admission-base && ./mvnw -B -ntp -pl ominicat-core -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-benchmarks -am -DskipTests clean package
+python3 scripts/session_admission.py reports/local/admission.json --collect reports/local/admission-base
+python3 scripts/session_admission.py reports/performance-audit/session-admission-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
 | --- | --- | --- |
 | Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
-| Generation validity reads | [Session validity](../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) takes the session lock at each stage boundary and final output. | Contended multi-submitter and bounded-inflight tests, paired CPU/latency/allocation evidence. A published per-generation ticket is an experiment; ordinary unsynchronized field reads cannot replace cancellation fencing. |
 | Outbound wire representations | [Frame encoding](../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java) creates a JSON tree, Base64 data and a string before the [transport](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) measures UTF-8 bytes and creates the network frame. | Isolate text/audio/image encoding before trying an internal byte-oriented path. Preserve public encoding, Unicode, exact byte limits, ordering and buffer release. Keep immutable input snapshots. |
 | Activity journal lock scope | [Journal reads](../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java) serialize a whole event page while holding the same monitor used by traced writers. | Multi-session append plus concurrent pagination, exact cursor/gap checks and bounded immutable event snapshots. Measure observation-enabled workloads separately from default sessions. |
 | Transcription request copies | [Transcription buffering](../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java) copies PCM through temporary chunks, accumulation, WAV and multipart materialization. Source inspection identifies at least six payload-length copies before upload, excluding growth, immutable input construction and HTTP internals. This is a copy count, not measured allocation or RSS. | Separate append, WAV and complete request construction with exact byte oracles, stream isolation, interruption and near-limit inputs. Preserve defensive ownership. |

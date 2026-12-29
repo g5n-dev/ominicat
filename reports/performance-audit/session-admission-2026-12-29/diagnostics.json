@@ -1,0 +1,327 @@
+{
+  "order": "A then B, each scripts/profile.sh quick with 2 JMH forks, 3 x 1s warmup and 5 x 1s measurement, then 1 JFR run including 100000 warmup and 25000000 measured frames",
+  "A": {
+    "source": "fb1c6d0f00a3098ccc220fdcbc88ea8c290391555b95a015bcd6705d3b6da0ae",
+    "artifact": "cdaaddf22d01befddfe47ee994a9d4157de8aa51596c580f4a56768cca650e57",
+    "jmh": [
+      {
+        "benchmark": "io.ominicat.benchmarks.PipelineBenchmark.dispatch",
+        "stages": "1",
+        "mean": 186439472.01394996,
+        "error": 8370507.177804671,
+        "unit": "ops/s",
+        "bytesPerOp": 64.0000317475652
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.PipelineBenchmark.dispatch",
+        "stages": "4",
+        "mean": 54138054.85972907,
+        "error": 347320.535356575,
+        "unit": "ops/s",
+        "bytesPerOp": 208.00010890297344
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.PipelineBenchmark.dispatch",
+        "stages": "16",
+        "mean": 13680734.574484657,
+        "error": 925754.4305064162,
+        "unit": "ops/s",
+        "bytesPerOp": 784.0004307987782
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.SessionBenchmark.roundTrip",
+        "stages": "1",
+        "mean": 7.962779919225092,
+        "error": 1.8800369079591772,
+        "unit": "us/op",
+        "bytesPerOp": 231.8935802271224
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.SessionBenchmark.roundTrip",
+        "stages": "4",
+        "mean": 7.46292934653691,
+        "error": 0.15706114217811992,
+        "unit": "us/op",
+        "bytesPerOp": 424.00608569851073
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.SessionBenchmark.roundTrip",
+        "stages": "16",
+        "mean": 13.821521898005292,
+        "error": 6.595289316852686,
+        "unit": "us/op",
+        "bytesPerOp": 1191.4879017155502
+      }
+    ],
+    "load": {
+      "schemaVersion": 1,
+      "recordedAt": "2026-12-29T04:59:28.845523Z",
+      "workload": "local bounded-inflight closed-loop kernel load; no model or network",
+      "latencyScope": "before submit to output sink; includes ingress queue waiting; excludes permit waiting",
+      "sessions": 16,
+      "stages": 4,
+      "inflightPerSession": 32,
+      "warmupFrames": 100000,
+      "measuredFrames": 25000000,
+      "processedIncludingWarmup": 25100000,
+      "rejected": 0,
+      "elapsedSeconds": 11.087747375,
+      "throughputFramesPerSecond": 2254741.126,
+      "latencyMicros": {
+        "p50": 60.625,
+        "p95": 326.125,
+        "p99": 1494.375,
+        "max": 153600.0
+      },
+      "environment": {
+        "javaVersion": "17.0.21.1",
+        "javaVendor": "Homebrew",
+        "workerBackend": "platform",
+        "os": "Mac OS X",
+        "arch": "aarch64",
+        "processors": 10,
+        "maxHeapBytes": 536870912
+      }
+    },
+    "events": {
+      "jdk.ObjectAllocationSample": 3343,
+      "jdk.ExecutionSample": 461,
+      "jdk.GarbageCollection": 27
+    },
+    "leadingCpuLeaf": [
+      "java.util.concurrent.locks.LockSupport.unpark",
+      235
+    ],
+    "leadingAllocation": [
+      "io.ominicat.core.Pipeline$SessionInvocation",
+      3774986696
+    ],
+    "gcPauseSumMs": 36.803,
+    "maxGcPauseSumMs": 2.662
+  },
+  "B": {
+    "source": "f0ed7871e5035961245591980323a6b2df64a293387c759e5d159051e6468d91",
+    "artifact": "3dc0e9a0dc0a85ffef30ac0512d31d030702580209f06e33f4019b22a5533e9f",
+    "jmh": [
+      {
+        "benchmark": "io.ominicat.benchmarks.PipelineBenchmark.dispatch",
+        "stages": "1",
+        "mean": 80663041.55565627,
+        "error": 23481020.99727078,
+        "unit": "ops/s",
+        "bytesPerOp": 64.00007479130974
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.PipelineBenchmark.dispatch",
+        "stages": "4",
+        "mean": 26923558.199004214,
+        "error": 10333662.982498612,
+        "unit": "ops/s",
+        "bytesPerOp": 208.0002322834473
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.PipelineBenchmark.dispatch",
+        "stages": "16",
+        "mean": 7344655.801971458,
+        "error": 939063.5993402251,
+        "unit": "ops/s",
+        "bytesPerOp": 784.0008103491522
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.SessionBenchmark.roundTrip",
+        "stages": "1",
+        "mean": 17.932118115970088,
+        "error": 4.9802669013868,
+        "unit": "us/op",
+        "bytesPerOp": 229.9607282536806
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.SessionBenchmark.roundTrip",
+        "stages": "4",
+        "mean": 21.699878320459753,
+        "error": 13.539340059034982,
+        "unit": "us/op",
+        "bytesPerOp": 421.7821203553825
+      },
+      {
+        "benchmark": "io.ominicat.benchmarks.SessionBenchmark.roundTrip",
+        "stages": "16",
+        "mean": 20.534866695753827,
+        "error": 5.25804304676942,
+        "unit": "us/op",
+        "bytesPerOp": 1187.804426544954
+      }
+    ],
+    "load": {
+      "schemaVersion": 1,
+      "recordedAt": "2026-12-29T05:01:52.869260Z",
+      "workload": "local bounded-inflight closed-loop kernel load; no model or network",
+      "latencyScope": "before submit to output sink; includes ingress queue waiting; excludes permit waiting",
+      "sessions": 16,
+      "stages": 4,
+      "inflightPerSession": 32,
+      "warmupFrames": 100000,
+      "measuredFrames": 25000000,
+      "processedIncludingWarmup": 25100000,
+      "rejected": 0,
+      "elapsedSeconds": 12.219075333,
+      "throughputFramesPerSecond": 2045981.33,
+      "latencyMicros": {
+        "p50": 43.5,
+        "p95": 387.334,
+        "p99": 1944.125,
+        "max": 130544.208
+      },
+      "environment": {
+        "javaVersion": "17.0.21.1",
+        "javaVendor": "Homebrew",
+        "workerBackend": "platform",
+        "os": "Mac OS X",
+        "arch": "aarch64",
+        "processors": 10,
+        "maxHeapBytes": 536870912
+      }
+    },
+    "events": {
+      "jdk.ObjectAllocationSample": 3663,
+      "jdk.GarbageCollection": 27,
+      "jdk.ExecutionSample": 519
+    },
+    "leadingCpuLeaf": [
+      "java.util.concurrent.locks.LockSupport.unpark",
+      151
+    ],
+    "leadingAllocation": [
+      "io.ominicat.core.Pipeline$SessionInvocation",
+      3897123456
+    ],
+    "gcPauseSumMs": 152.646,
+    "maxGcPauseSumMs": 93.03
+  },
+  "loopback": {
+    "workload": "Soak, 4 persistent and 4 churn clients, 2s warmup, 10s measured, server -Xmx256m -XX:MaxDirectMemorySize=128m, client -Xmx256m with B jar, ephemeral loopback ports",
+    "validation": {
+      "ValidationServer.java": "6329781a216781dac82491abea2ac0974409d20e01296f2f6362b179fc67e3de",
+      "Soak.java": "279b84916302f981e8bd6d6efc70fabf58b1607ea3c4c151dc3953707991f916",
+      "soak.yaml": "bc2880322b15e16c6385172e4f5385cf2e6da5b9e5a1fc495d290c98df116a48"
+    },
+    "runs": [
+      {
+        "side": "A",
+        "sha256": "057ac7a264db1c10232ef5b7cd1db406283f6a7697e10fd2cb72140a1217adcc",
+        "measuredSeconds": 10.136062625,
+        "measuredFrames": 1090,
+        "newMeasuredConnections": 373,
+        "failures": 0,
+        "steadyLatency": {
+          "count": 717,
+          "p50MicrosUpperBound": 529,
+          "p95MicrosUpperBound": 1509,
+          "p99MicrosUpperBound": 2642,
+          "maximumMicros": 9180.292
+        },
+        "churnLatency": {
+          "count": 373,
+          "p50MicrosUpperBound": 458,
+          "p95MicrosUpperBound": 1330,
+          "p99MicrosUpperBound": 2997,
+          "maximumMicros": 8997.458
+        },
+        "validatedFramesByType": {
+          "text": 754,
+          "audio": 180,
+          "transcript": 120,
+          "image": 24,
+          "envelope": 12
+        }
+      },
+      {
+        "side": "B",
+        "sha256": "bb3d6ed4da831ae1634d57d5853fe6827c60777cf93dc12f9c074f020072a3a0",
+        "measuredSeconds": 10.164418083,
+        "measuredFrames": 1082,
+        "newMeasuredConnections": 364,
+        "failures": 0,
+        "steadyLatency": {
+          "count": 718,
+          "p50MicrosUpperBound": 1022,
+          "p95MicrosUpperBound": 5635,
+          "p99MicrosUpperBound": 11247,
+          "maximumMicros": 23038.125
+        },
+        "churnLatency": {
+          "count": 364,
+          "p50MicrosUpperBound": 848,
+          "p95MicrosUpperBound": 4541,
+          "p99MicrosUpperBound": 10173,
+          "maximumMicros": 22135.75
+        },
+        "validatedFramesByType": {
+          "text": 746,
+          "audio": 180,
+          "transcript": 120,
+          "image": 24,
+          "envelope": 12
+        }
+      },
+      {
+        "side": "B",
+        "sha256": "bb3d6ed4da831ae1634d57d5853fe6827c60777cf93dc12f9c074f020072a3a0",
+        "measuredSeconds": 10.192850375,
+        "measuredFrames": 1080,
+        "newMeasuredConnections": 361,
+        "failures": 0,
+        "steadyLatency": {
+          "count": 719,
+          "p50MicrosUpperBound": 1208,
+          "p95MicrosUpperBound": 5412,
+          "p99MicrosUpperBound": 19387,
+          "maximumMicros": 48593.625
+        },
+        "churnLatency": {
+          "count": 361,
+          "p50MicrosUpperBound": 903,
+          "p95MicrosUpperBound": 5178,
+          "p99MicrosUpperBound": 25314,
+          "maximumMicros": 40733.625
+        },
+        "validatedFramesByType": {
+          "text": 744,
+          "audio": 180,
+          "transcript": 120,
+          "image": 24,
+          "envelope": 12
+        }
+      },
+      {
+        "side": "A",
+        "sha256": "057ac7a264db1c10232ef5b7cd1db406283f6a7697e10fd2cb72140a1217adcc",
+        "measuredSeconds": 10.124526292,
+        "measuredFrames": 1083,
+        "newMeasuredConnections": 367,
+        "failures": 0,
+        "steadyLatency": {
+          "count": 716,
+          "p50MicrosUpperBound": 981,
+          "p95MicrosUpperBound": 3285,
+          "p99MicrosUpperBound": 16199,
+          "maximumMicros": 42884.583
+        },
+        "churnLatency": {
+          "count": 367,
+          "p50MicrosUpperBound": 803,
+          "p95MicrosUpperBound": 2399,
+          "p99MicrosUpperBound": 13006,
+          "maximumMicros": 15861.709
+        },
+        "validatedFramesByType": {
+          "text": 747,
+          "audio": 180,
+          "transcript": 120,
+          "image": 24,
+          "envelope": 12
+        }
+      }
+    ]
+  }
+}
