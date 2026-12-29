@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Compare two built kernel JARs with one session admission probe, or summarize saved pairs."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import statistics
+import subprocess
+
+from package_profiles import privacy_check, parse_json
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = 'ominicat-core/target/ominicat-core-0.1.0-SNAPSHOT.jar'
+SESSION = 'ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java'
+PROBE = ROOT / 'ominicat-benchmarks/target/ominicat-benchmarks.jar'
+SOURCE = ROOT / 'ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/SessionAdmissionProbe.java'
+ENTRY = 'io.ominicat.benchmarks.SessionAdmissionProbe'
+SETTINGS = ['-Xms512m', '-Xmx512m']
+SCENARIOS = [[1, 1, 20000, 60000], [1, 64, 100000, 500000], [16, 64, 16000, 32000],
+             [16, 1, 1024, 2048], [128, 1, 64, 128], [384, 1, 32, 64]]
+COLUMNS = ['writers', 'capacity', 'warmupPerWriter', 'measuredPerWriter']
+ORDER = 'ABBA per scenario, reverse scenario order in block 2'
+
+
+def schedule():
+    for block in range(1, 4):
+        for scenario in (SCENARIOS[::-1] if block == 2 else SCENARIOS):
+            for fork, side in enumerate('ABBA', 1):
+                yield block, fork, side, scenario
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fingerprints(roots):
+    commit = subprocess.check_output(['git', '-C', roots['A'], 'rev-parse', 'HEAD'], text=True).strip()
+    return dict(baseCommit=commit, probeSha256=sha(PROBE), fixtureSourceSha256=sha(SOURCE),
+                variants={side: {'PipelineSession.java': sha(root / SESSION), 'coreJarSha256': sha(root / CORE)}
+                          for side, root in roots.items()})
+
+
+def collect(base):
+    roots = {'A': base, 'B': ROOT}
+    hashes = fingerprints(roots)
+    jvm = subprocess.check_output(['java', '-version'], text=True, stderr=subprocess.STDOUT).strip().splitlines()
+    if len(jvm) != 3 or not re.match(r'(?:openjdk|java) version "17[."]', jvm[0]):
+        raise ValueError('expected a clean Java 17 version banner')
+    cpu = platform.processor() or platform.machine()
+    if platform.system() == 'Darwin':
+        cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
+    host = dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
+    report = dict(**hashes, host=host, settings=SETTINGS, entry=ENTRY, columns=COLUMNS,
+                  scenarios=SCENARIOS, blocks=3, forkOrder=ORDER, rows=[])
+    for block, fork, side, scenario in schedule():
+        core = hashes['variants'][side]['coreJarSha256']
+        probe = hashes['probeSha256']
+        command = ['java', *SETTINGS, '-Dominicat.directState.coreSha256=' + core,
+                   '-Dominicat.directState.probeSha256=' + probe, '-cp',
+                   os.pathsep.join((str(roots[side] / CORE), str(PROBE))), ENTRY, *map(str, scenario)]
+        print('Block', block, 'fork', fork, side, scenario, flush=True)
+        lines = subprocess.check_output(command, text=True, timeout=270).splitlines()
+        if len(lines) != 3 or lines[:2] != ['DIRECT_STATE_CORE_SHA256=' + core, 'DIRECT_STATE_PROBE_SHA256=' + probe]:
+            raise ValueError('missing or mismatched probe origins')
+        report['rows'].append(dict(block=block, fork=fork, variant=side, **parse_json('sample', lines[2])))
+    if fingerprints(roots) != hashes:
+        raise ValueError('sources or JARs changed during collection')
+    return report
+
+
+def summarize(data):
+    if (data['entry'], data['settings'], data['scenarios'], data['columns'], data['blocks'], data['forkOrder']) != (
+            ENTRY, SETTINGS, SCENARIOS, COLUMNS, 3, ORDER):
+        raise ValueError('unexpected workload')
+    if (not re.fullmatch('[0-9a-f]{40}', data['baseCommit']) or not data['host']['jvm']
+            or not re.match(r'(?:openjdk|java) version "17[."]', data['host']['jvm'][0])):
+        raise ValueError('missing baseline or runtime')
+    hashes = [data['probeSha256'], data['fixtureSourceSha256']]
+    for side in 'AB':
+        for key in ('PipelineSession.java', 'coreJarSha256'):
+            hashes.append(data['variants'][side][key])
+    if any(not re.fullmatch('[0-9a-f]{64}', value) for value in hashes):
+        raise ValueError('invalid source or JAR fingerprint')
+    if any(data['variants']['A'][k] == data['variants']['B'][k] for k in ('PipelineSession.java', 'coreJarSha256')):
+        raise ValueError('expected distinct kernel revisions')
+    groups = {}
+    if len(data['rows']) != len(SCENARIOS) * 3 * 4:
+        raise ValueError('expected all 72 forks')
+    for row, (block, fork, side, scenario) in zip(data['rows'], schedule(), strict=True):
+        writers, capacity, warmup, count = scenario
+        if (row['block'], row['fork'], row['variant'], row['writers'], row['capacity'], row['warmup'], row['frames']) != (
+                block, fork, side, writers, capacity, writers * warmup, writers * count):
+            raise ValueError('incomplete or reordered block')
+        if (any(type(row[k]) is not int or row[k] <= 0 for k in ('elapsedNs', 'processCpuNs', 'allocatedBytes',
+                                                                  'p50Ns', 'p99Ns')) or row['p50Ns'] > row['p99Ns']):
+            raise ValueError('invalid measurement')
+        groups.setdefault((writers, capacity), []).append(row)
+    for case, rows in groups.items():
+        mean = statistics.mean
+        def values(key, side):
+            return [row[key] / (1 if key in ('p50Ns', 'p99Ns') else row['frames'])
+                    for row in rows if row['variant'] == side]
+        a, b = (values('elapsedNs', side) for side in 'AB')
+        ratios = [sum(a[i:i+2]) / sum(b[i:i+2]) for i in range(0, len(a), 2)]
+        print(f'{case}: speedup {mean(ratios):.2f}x [{min(ratios):.2f}, {max(ratios):.2f}]')
+        for key in ('elapsedNs', 'processCpuNs', 'allocatedBytes', 'p50Ns', 'p99Ns'):
+            print(f'  {key} per frame  {mean(values(key, "A")):.2f} -> {mean(values(key, "B")):.2f}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('file', type=Path)
+    parser.add_argument('--collect', type=Path, metavar='BASELINE', help='run fresh forks with a built baseline checkout')
+    args = parser.parse_args()
+    if args.collect and args.file.exists():
+        parser.error('refusing to overwrite existing results')
+    content = ((json.dumps(collect(args.collect.resolve()), indent=2) + '\n').encode()
+               if args.collect else args.file.read_bytes())
+    summarize(parse_json('admission', privacy_check('admission', content)))
+    if args.collect:
+        with args.file.open('xb') as destination:
+            destination.write(content)
