@@ -8,6 +8,8 @@ This audit examines local framework work, excluding model and network latency. I
 
 ## Verified prompt rendering increment
 
+These Linux results describe a historical change. See [compiled prompt templates](#compiled-prompt-templates) for the subsequent measurement on a separate host.
+
 The original prompt path called `ConversationWindow.snapshot()` only to obtain turns. That also recomputed interval unions and per-speaker statistics. It assembled every retained history line before discarding old lines, even when a template omitted history. These costs are unnecessary for producing the same prompt.
 
 The optimized path reads an immutable turn-only snapshot, caches the number of history placeholders, and constructs only the complete history suffix that fits the configured character budget. A template without history returns after its base-prompt limit check. Transcript retention, deduplication, error messages, interruption, UTF-16 budgets and single-pass substitution retain their existing behavior. Public evaluation snapshots still calculate their full metrics.
@@ -423,6 +425,34 @@ Set `CHROME` to a Chrome or Chromium executable with headless support. The last 
 git worktree add --detach reports/local/board-base 3407f4b1374114ec38d0a0dfaf5deb6d8f02a701
 python3 scripts/paired_studio.py reports/local/board.json --base reports/local/board-base --browser "$CHROME"
 python3 scripts/paired_studio.py reports/performance-audit/studio-board-2026-12-29/browser.json
+```
+
+## Compiled prompt templates
+
+The earlier Linux report above describes a previous revision. This comparison uses the same `PromptCostProbe` through `PromptRenderProbe`. Each operation admits one new final transcript, evicts the oldest, renders the prompt and checks the entire expected string. The input has 32 characters and a unique segment ID. The three configurations omit history, render all retained turns or fit a 256-character prompt. The teardown checks the final window, eviction count and reset. Construction and initial seeding are outside the timed operation.
+
+Baseline `04b1ea4` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/prompt-template-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `32-none` | 975.48 [969.07–989.15] | 115.96 [113.73–119.26] | 8.41× [8.23–8.54] | 2248.04 → 600.01 |
+| `32-full` | 5569.79 [5479.06–5757.77] | 852.72 [841.43–871.86] | 6.53× [6.49–6.61] | 14700.26 → 3565.37 |
+| `32-trimmed` | 2516.71 [2462.56–2587.81] | 178.62 [173.71–189.61] | 14.09× [13.81–14.32] | 5408.12 → 864.01 |
+| `256-none` | 989.88 [975.33–1023.70] | 124.08 [120.58–130.19] | 7.98× [7.88–8.10] | 2248.05 → 600.01 |
+| `256-full` | 29281.23 [28664.66–30304.85] | 5508.79 [5403.70–5785.79] | 5.32× [5.27–5.41] | 83785.38 → 25152.26 |
+| `256-trimmed` | 2715.54 [2692.71–2741.77] | 186.09 [181.81–198.03] | 14.60× [14.29–14.77] | 7200.13 → 864.01 |
+| `10000-none` | 1146.66 [1127.67–1168.42] | 126.99 [124.18–130.93] | 9.03× [8.89–9.20] | 2248.09 → 600.01 |
+| `10000-full` | 928841.63 [920064.63–962549.22] | 189613.21 [184850.03–202000.41] | 4.90× [4.84–4.97] | 2824746.06 → 949646.50 |
+| `10000-trimmed` | 15208.74 [15065.48–15427.85] | 188.61 [184.65–195.57] | 80.63× [80.04–81.08] | 85153.18 → 904.01 |
+
+The processor owns transcript admission and interruption. Its immutable template parses placeholders once, checks the expanded fixed and transcript lengths using 64-bit arithmetic and fills one output builder. Only complete lines in the newest suffix that fits all history occurrences are collected. A full history still costs work proportional to the output. The 256-character case improved by 14.60× at 256 turns and 80.63× [80.04–81.08] at 10000 turns. In the latter case allocation fell from 85153 to 904 B/op. With all 10000 turns present in the output the ratio was 4.90× and allocation changed by 2759 → 927 KiB/op. These measurements include exact output comparison and exclude model inference.
+
+```sh
+git worktree add --detach reports/local/prompt-base 04b1ea4109c6a2c238fa4c575cf0c529adbd705d
+(cd reports/local/prompt-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/prompt.json --base reports/local/prompt-base --collect prompt
+python3 scripts/paired_workload.py reports/performance-audit/prompt-template-2026-12-29/paired.json
 ```
 
 ## Remaining optimization candidates

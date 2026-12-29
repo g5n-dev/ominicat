@@ -165,6 +165,18 @@ class PairedWorkloadTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 paired_turns.summarize(dict(socket, profile=profile))
 
+    def test_prompt_includes_all_historical_controls_and_both_probe_hashes(self):
+        path = workload.ROOT / 'reports/performance-audit/prompt-template-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('prompt', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual(9, len(row['cases']))
+        data['hashes']['fixture'].pop('PromptCostProbe.java')
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

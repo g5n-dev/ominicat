@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /** Session-confined, bounded final-transcript state. Deduplication covers the retained window. */
 public final class ConversationWindow {
@@ -83,6 +84,14 @@ public final class ConversationWindow {
     /** Immutable retained data for consumers that do not need interval metrics. */
     List<Turn> retainedTurns() {
         return List.copyOf(turns);
+    }
+
+    /** Visit a suffix without exposing a mutable iterator or copying the whole window. */
+    void visitNewestFirst(Predicate<Turn> visitor) {
+        var iterator = turns.descendingIterator();
+        while (iterator.hasNext()) {
+            if (!visitor.test(iterator.next())) break;
+        }
     }
 
     /** Drops retained state and resets the eviction count for a new conversation segment. */

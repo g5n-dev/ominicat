@@ -123,6 +123,12 @@ Nine new tests reproduced pending controls, late handshakes or delayed media on 
 
 All 35 tests in `node --test scripts/test_console.cjs` passed with synthetic permissions, tracks, worklets, file bytes and clocks. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Real permission UI and device-specific audio behavior remain outside this deterministic suite.
 
+## Compiled prompt templates
+
+[Compiled prompt templates](performance-audit.md#compiled-prompt-templates) preserve literal substitutions, UTF-16 limits and committed segment IDs on failed rendering. Across 108 JMH forks, trimming to 256 characters at 10000 turns measured 80.63× and reduced allocation by 98.9%. Rendering all retained turns measured 4.90× at the same size.
+
+Java 17 coverage and SBOM passed 515 tests and 512 stress seeds. Java 21 passed 36 focused tests. Tests include wraparound, malformed placeholders, reset and a nominal 4 Gi-character expansion rejected before materialization.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
