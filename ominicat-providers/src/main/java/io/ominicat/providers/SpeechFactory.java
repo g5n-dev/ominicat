@@ -11,7 +11,7 @@ import java.util.Map;
 public final class SpeechFactory implements ProcessorFactory {
     @Override public String type() { return "openai-speech"; }
     @Override public Processor create(Map<String, String> options) {
-        Options.allowed(options, "baseUrl", "model", "apiKeyEnv", "timeoutSeconds", "maxResponseBytes", "voice", "maxTextChars");
+        Options.allowedHttp(options, "voice", "maxTextChars");
         CompatibleClient client = new CompatibleClient(options);
         int maxChars = Options.integer(options, "maxTextChars", 4096, 1, 4096);
         String voice = options.getOrDefault("voice", "alloy");

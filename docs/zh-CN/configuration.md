@@ -56,11 +56,14 @@ stages:
       apiKeyEnv: OPENAI_API_KEY
       baseUrl: https://api.openai.com/v1
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "5000"
       maxOutputTokens: "1024"
       systemPrompt: "Respond concisely."
 ```
 
 `type` 是已安装的 `ProcessorFactory.type()`。插件选项均使用字符串，包括数字和布尔设置。`apiKeyEnv` 是环境变量的**名称**，不是密钥值。模型名称由调用方选择；可用性和模态支持取决于所选提供方。兼容 HTTP 客户端要求 HTTPS，本地开发和测试使用的回环端点除外。不跟随 HTTP 重定向。
+
+示例为聊天阶段启用了 5000 毫秒的响应体读取空闲限制。省略 `bodyIdleTimeoutMillis` 时，默认值为 `0`，关闭此限制。设置范围为 `0..300000`。每次读取到字节后，下次读取重新计时。`timeoutSeconds` 仍分别限制请求和响应体总时长。WebSocket ping 可以刷新连接的 `idleTimeoutSeconds`，不会刷新提供方时限。详见 [HTTP 设置](ominicat-providers/README.md#http-设置)。
 
 内置工厂包括 `echo`、`rms-vad`、`audio-channel-split`、`transcript-gate`、`openai-transcribe`、`openai-chat`、`openai-speech`、`conversation-evaluator`、`prompt-template` 和 `step-flow`。各自的选项与帧行为见[插件文档](plugins.md)和[会话基础组件](ominicat-conversation/README.md)。不同提供方阶段可以使用不同端点、模型和凭据环境变量。
 

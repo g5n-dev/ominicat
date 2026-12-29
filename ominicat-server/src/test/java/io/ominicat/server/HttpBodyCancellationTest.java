@@ -19,7 +19,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Timeout;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -28,15 +29,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class HttpBodyCancellationTest {
     private static final Duration WATCHDOG = Duration.ofSeconds(3);
 
-    @Test void disconnectReleasesBlockedBodyWorkerAndAdmissionWhilePeerBodyRemainsHeldOpen() throws Exception {
-        try (var peer = new HeldBodyPeer(); var server = peer.runtime().start()) {
+    @ParameterizedTest
+    @ValueSource(ints = {0, 30_000})
+    void disconnectReleasesBlockedBodyWorkerAndAdmissionWhilePeerBodyRemainsHeldOpen(int idleMillis) throws Exception {
+        try (var peer = new HeldBodyPeer(); var server = peer.runtime(idleMillis).start()) {
             Thread blockedWorker;
             long cancelledAt;
             try (var client = new RawWebSocketClient(server.port())) {
                 assertEquals(101, client.status);
                 client.text("{\"type\":\"text\",\"text\":\"first request\"}");
                 assertEquals("{\"type\":\"text\",\"text\":\"first chunk\"}", client.read().text());
-                blockedWorker = peer.awaitActualBodyTake();
+                blockedWorker = peer.awaitBodyWait(idleMillis);
                 peer.assertFirstBodyStillHeldOpen();
                 cancelledAt = System.nanoTime();
             }
@@ -56,12 +59,14 @@ class HttpBodyCancellationTest {
         }
     }
 
-    @Test void interruptCancelsBlockedBodyAndProcessesNextGenerationOnTheSameSocketWithoutPeerEof() throws Exception {
-        try (var peer = new HeldBodyPeer(); var server = peer.runtime().start(); var client = new RawWebSocketClient(server.port())) {
+    @ParameterizedTest
+    @ValueSource(ints = {0, 30_000})
+    void interruptCancelsBlockedBodyAndProcessesNextGenerationOnTheSameSocketWithoutPeerEof(int idleMillis) throws Exception {
+        try (var peer = new HeldBodyPeer(); var server = peer.runtime(idleMillis).start(); var client = new RawWebSocketClient(server.port())) {
             assertEquals(101, client.status);
             client.text("{\"type\":\"text\",\"text\":\"old generation\"}");
             assertEquals("{\"type\":\"text\",\"text\":\"first chunk\"}", client.read().text());
-            Thread blockedWorker = peer.awaitActualBodyTake();
+            Thread blockedWorker = peer.awaitBodyWait(idleMillis);
             peer.assertFirstBodyStillHeldOpen();
             long interruptedAt = System.nanoTime();
             client.text("{\"type\":\"interrupt\"}");
@@ -128,7 +133,7 @@ class HttpBodyCancellationTest {
             } finally { if (first) firstHandlerFinished.countDown(); }
         }
 
-        private OminiCatServer runtime() {
+        private OminiCatServer runtime(int idleMillis) {
             var registry = new PluginRegistry();
             registry.register(new ProcessorFactory() {
                 @Override public String type() { return "capture-body-reader-worker"; }
@@ -144,13 +149,14 @@ class HttpBodyCancellationTest {
             });
             var stages = List.of(new RuntimeConfig.Stage("openai-chat", Map.of("baseUrl",
                     "http://127.0.0.1:" + http.getAddress().getPort() + "/v1", "model", "local-fixture",
-                    "apiKeyEnv", "", "timeoutSeconds", "30")), new RuntimeConfig.Stage("capture-body-reader-worker", Map.of()));
+                    "apiKeyEnv", "", "timeoutSeconds", "30", "bodyIdleTimeoutMillis", Integer.toString(idleMillis))),
+                    new RuntimeConfig.Stage("capture-body-reader-worker", Map.of()));
             return new OminiCatServer(new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 60, null, stages), registry);
         }
 
-        private Thread awaitActualBodyTake() throws InterruptedException {
-            await(() -> bodyTake(firstWorker.get()), WATCHDOG,
-                    "Processor did not reach the actual HTTP body queue.take; stack=" + stack(firstWorker.get()));
+        private Thread awaitBodyWait(int idleMillis) throws InterruptedException {
+            await(() -> bodyWait(firstWorker.get(), idleMillis), WATCHDOG,
+                    "Processor did not reach the HTTP body wait, stack=" + stack(firstWorker.get()));
             return firstWorker.get();
         }
 
@@ -159,14 +165,14 @@ class HttpBodyCancellationTest {
             assertEquals(1, firstHandlerFinished.getCount(), "Provider fixture sent EOF before cancellation completed");
         }
 
-        private static boolean bodyTake(Thread worker) {
+        private static boolean bodyWait(Thread worker, int idleMillis) {
             if (worker == null) return false;
             StackTraceElement[] trace = worker.getStackTrace();
-            boolean take = Arrays.stream(trace).anyMatch(frame -> frame.getClassName().equals("java.util.concurrent.ArrayBlockingQueue")
-                    && frame.getMethodName().equals("take"));
-            boolean body = Arrays.stream(trace).anyMatch(frame -> frame.getClassName().contains("HttpResponseInputStream")
-                    || frame.getClassName().equals("io.ominicat.providers.CompatibleClient$PublisherInputStream"));
-            return take && body;
+            boolean waiting = Arrays.stream(trace).anyMatch(frame -> frame.getClassName().endsWith("$ConditionObject")
+                    && frame.getMethodName().equals(idleMillis == 0 ? "await" : "awaitNanos"));
+            boolean body = Arrays.stream(trace).anyMatch(frame ->
+                    frame.getClassName().equals("io.ominicat.providers.PublisherInputStream"));
+            return waiting && body;
         }
 
         private static String stack(Thread worker) { return worker == null ? "unobserved" : Arrays.toString(worker.getStackTrace()); }

@@ -11,13 +11,17 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.Timeout;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(15)
 class StalledProviderRecoveryTest {
-    @Test void deadlineClosesStalledSseBodyAndNewSessionRecoversWithoutLeakingAdmission() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"1,0", "30,500"})
+    void deadlineClosesStalledSseBodyAndNewSessionRecoversWithoutLeakingAdmission(
+            String timeoutSeconds, String idleMillis) throws Exception {
         var fixture = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var release = new CountDownLatch(1); var requests = new AtomicInteger();
         try (var fixtureWorkers = WorkerThreads.executor("stalled-http-fixture-", 2)) {
@@ -37,7 +41,8 @@ class StalledProviderRecoveryTest {
             });
             fixture.start();
             var config = new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 60, null, List.of(new RuntimeConfig.Stage("openai-chat",
-                    Map.of("baseUrl", "http://127.0.0.1:" + fixture.getAddress().getPort() + "/v1", "model", "fixture", "apiKeyEnv", "", "timeoutSeconds", "1"))));
+                    Map.of("baseUrl", "http://127.0.0.1:" + fixture.getAddress().getPort() + "/v1", "model", "fixture",
+                            "apiKeyEnv", "", "timeoutSeconds", timeoutSeconds, "bodyIdleTimeoutMillis", idleMillis))));
             try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
                 long begin = System.nanoTime();
                 try (var stalled = new RawWebSocketClient(server.port())) {

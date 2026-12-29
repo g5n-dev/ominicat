@@ -30,9 +30,12 @@ All three HTTP factories accept the following options. A model name is always ex
 | `baseUrl` | `https://api.openai.com/v1` | HTTPS; loopback HTTP allowed for local services |
 | `apiKeyEnv` | `OPENAI_API_KEY` | Environment variable name; empty allowed only with loopback URL |
 | `timeoutSeconds` | `30` | 1–300; request timeout and a finite response-body deadline |
+| `bodyIdleTimeoutMillis` | `0` | 0–300000 ms. Zero disables the idle limit. A positive value bounds the wait for bytes during one body read. |
 | `maxResponseBytes` | `8388608` | 1024–67108864; raw response byte budget, including SSE |
 
 URLs containing credentials, query strings or fragments are rejected. Redirects are disabled. Non-success HTTP responses expose the status code without including response bodies or credentials. `ProviderException.retryable()` identifies 429 and 5xx statuses; adapters do not retry automatically.
+
+For streaming chat with `timeoutSeconds: "30"` and `bodyIdleTimeoutMillis: "5000"`, each read that delivers bytes gives the next read a fresh 5 s budget. Even SSE comments count as byte progress. Empty batches and spurious wakeups consume the current budget. Parsing and downstream work do not consume the next read's idle budget. The independent 30 s body deadline after headers continues to run throughout. Idle expiry cancels the subscription and raises `HttpTimeoutException`. Already emitted text remains visible. A failed request emits no successful `TURN_END`. The same option applies to transcription and speech.
 
 Streaming chat also applies conservative character budgets: total line characters may not exceed one quarter of `maxResponseBytes`, and each line/event is limited to 65536 characters. Raw bytes are counted before decoding, including ignored fields and carriage returns. Invalid UTF-8 fails instead of altering text. LF, CRLF and CR line endings and an initial UTF-8 BOM are supported. This bounds decoded UTF-8 memory as well as response data. Deadlines cover stalled response bodies after headers arrive; a timeout is marked before closing the stream, and completed requests remove canceled deadline tasks immediately. A session interruption cancels cooperative HTTP work and fences stale downstream emissions.
 
