@@ -78,6 +78,8 @@ Each stream has its own cumulative sample cursor. A known first `startSample` an
 
 Each emitted transcript has a deterministic session-local segment ID `<streamId>:<utterance sequence>`, revision zero, a distinct speaker/role attribution, and confidence `-1` to indicate that confidence is unavailable. Sequence numbers are allocated before the request; failed or interrupted requests can leave sequence gaps. Interruption discards buffered PCM while preserving accepted sample cursors, stream formats and sequence counters. Discarded accepted media therefore still advances the timeline. Buffered arrays are released at flush/interruption, and no track's audio is mixed into another track.
 
+One boundary covers every track. A timeout, provider error or downstream failure during the flush discards pending audio on all tracks and releases the pending byte budget. A direct caller can start a new utterance without an extra interrupt. Accepted sample cursors and formats survive. Only attempted uploads consume sequence numbers. Earlier transcripts remain delivered, and the failed boundary is not forwarded. Sessions still fail on an unhandled processor error.
+
 ## Transcript revisions
 
 Place `transcript-gate` before processors that trigger external work from transcripts. It defaults to `maxSegments: "256"`, `maxTextChars: "65536"`, and `passPartials: "false"`.

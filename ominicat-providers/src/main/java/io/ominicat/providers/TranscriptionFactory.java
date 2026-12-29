@@ -57,9 +57,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
                     if (control.signal() == Frame.Signal.INTERRUPT) onInterrupt();
                     if (control.signal() == Frame.Signal.TURN_END || control.signal() == Frame.Signal.SPEECH_STOPPED
                             || control.signal() == Frame.Signal.END) {
-                        for (Map.Entry<String, Track> entry : tracks.entrySet()) {
-                            flush(entry.getKey(), entry.getValue(), next);
-                        }
+                        flushTracks(next);
                     }
                 }
                 next.accept(frame);
@@ -105,6 +103,19 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
                 bufferedBytes += length;
             }
 
+            private void flushTracks(FrameSink next) throws Exception {
+                try {
+                    for (Map.Entry<String, Track> entry : tracks.entrySet()) {
+                        flush(entry.getKey(), entry.getValue(), next);
+                    }
+                } catch (Exception | Error failure) {
+                    // A boundary covers all tracks. If one fails, direct callers can still reuse
+                    // the processor. No unsent audio should cross into a later utterance.
+                    discardPendingAudio();
+                    throw failure;
+                }
+            }
+
             private void flush(String streamId, Track track, FrameSink next) throws Exception {
                 if (track.audio.size() == 0) return;
                 byte[] pcm = track.audio.toByteArray();
@@ -132,7 +143,9 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
                 }
             }
 
-            @Override public void onInterrupt() {
+            @Override public void onInterrupt() { discardPendingAudio(); }
+
+            private void discardPendingAudio() {
                 tracks.values().forEach(track -> track.audio = new ByteArrayOutputStream());
                 bufferedBytes = 0;
             }
