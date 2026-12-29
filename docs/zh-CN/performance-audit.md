@@ -455,13 +455,39 @@ python3 scripts/paired_workload.py reports/local/prompt.json --base reports/loca
 python3 scripts/paired_workload.py reports/performance-audit/prompt-template-2026-12-29/paired.json
 ```
 
+## 活动日志分页
+
+`JournalPageProbe` 预填 1024 条合成事件，依次测量单次追加、末尾空轮询、重复读取第一页、交替读取两个游标、追加一条后读取最近 128 条，以及读取与四个会话各追加 16 条的竞争。并发场景每次操作包含两次同步及全部 64 条追加。计时期间检查页面结构。每轮核对序列、字符串时间戳、游标、缺口标记及最终尾页。单独归档包含收尾的第六轮。测量范围为进程内日志调用，不包含 HTTP 或浏览器。
+
+基线 `0169a35`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/activity-journal-2026-12-29/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `append` | 37.63 [34.95–40.92] | 35.81 [33.81–38.52] | 1.05× [1.00–1.08] | 128.05 → 104.04 |
+| `idle` | 487.92 [471.94–499.54] | 16.53 [15.84–18.44] | 29.54× [28.46–30.97] | 1600.68 → 0.02 |
+| `repeat` | 119038.38 [116093.87–122713.74] | 15.56 [15.04–16.44] | 7655.63× [7332.32–7891.30] | 698232.69 → 0.04 |
+| `alternating` | 119692.09 [110700.04–132689.12] | 87791.96 [79665.20–99274.10] | 1.37× [1.23–1.46] | 698553.47 → 556015.97 |
+| `rolling` | 126848.28 [115209.42–160822.26] | 86631.52 [82280.14–93397.08] | 1.47× [1.34–1.59] | 700580.37 → 559459.23 |
+| `concurrent` | 186885.15 [165730.37–205778.02] | 140548.07 [124686.53–151844.94] | 1.33× [1.24–1.45] | 710173.16 → 567211.48 |
+
+读取方在日志锁内快照分页元数据和至多 128 个不可变事件引用，释放锁后再编码 JSON。环形记录复用不可变的帧描述，事件仍为原有 16 个字段的扁平 JSON 对象，属性顺序有所调整。日志仅保留一份编码页面，追加即失效，发布时会丢弃已被新写入取代的编码结果。空轮询与重复读取测量复用效果。交替游标与活跃写入场景仍需编码。游标交替与页面变化时分别为 1.37× 和 1.47×，变化页面的分配量为 684 → 546 KiB/op。同步起跑的读写批次为 1.33× [1.24–1.45]。单独追加耗时为 37.63 → 35.81 ns/op（1.05× [1.00–1.08]）。同一游标重复读取仅返回已编码字符串，其 7655.63× 加速比不包含将字符串写入套接字。72 个进程中有 0 个在第六轮缺少归一化分配数值，两侧收尾前五轮的数据均完整。
+
+初版在事件中逐一复制六项帧属性，[首次完整对照](../../reports/performance-audit/activity-journal-2026-12-29/flat.json)中追加为 0.94×。随后用该初版作基线，按上面的设置用 `journal-write` 子集分别运行 24 个进程。[仅在缓存非空时清空](../../reports/performance-audit/activity-journal-2026-12-29/invalidate.json)在追加和变化页面上分别为 0.94× 与 0.93×，因此保留无条件清空。[共享帧描述](../../reports/performance-audit/activity-journal-2026-12-29/description.json)分别为 1.07× 与 0.96×，追加分配减少 24 B/op，事件被淘汰前会持有相应的小型描述对象。主表直接对照最终布局和基线 A。
+
+```sh
+git worktree add --detach reports/local/journal-base 0169a354c0ce36c3d4e1d6da9b70a5432c58f68c
+(cd reports/local/journal-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/journal.json --base reports/local/journal-base --collect journal
+python3 scripts/paired_workload.py reports/performance-audit/activity-journal-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
 | --- | --- | --- |
 | 会话／异步调用分配 | [会话派发](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)仍使用捕获的续接对象和作用域接收器。上方仅针对直接调用的表示变更没有改变该路径；单凭采样不能得到每操作分配量。 | 匹配的普通帧／信封外部回调探针，保留有界工作、取消、代次栅栏和引用释放，并采集配对耗时／分配证据。不能将直接调用结果扩展到这些路径；媒体构造也需要独立探针。 |
 | 出站线协议中间表示 | [帧编码](../../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java)创建 JSON 树、Base64 与字符串，随后[传输层](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)计算 UTF-8 字节并创建网络帧。 | 先隔离文本／音频／图像编码，再试内部字节输出路径。保留公开编码、Unicode、精确字节上限、顺序和缓冲释放；保留不可变输入快照。 |
-| 活动记录锁范围 | [日志读取](../../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java)持有与被追踪写入者相同的监视器，完成整页事件序列化。 | 多会话追加与并发分页，精确游标／缺口检查，以及有界不可变事件快照。开启观测的负载应与默认会话分开测量。 |
 | 转写请求复制 | [转写缓冲](../../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java)使 PCM 经过临时块、累积缓冲、WAV 与 multipart 实体化。源码至少可确认上传前六次载荷长度的复制，不含扩容、不可变输入构造和 HTTP 内部。这是复制次数，不是实测分配或 RSS。 | 分开测追加、WAV 及完整请求构造，逐字节验证输出，并检查流隔离、中断及接近上限的输入。保留防御性所有权。 |
 | SSE 解析 | [聊天解析](../../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java)对流式文本逐字符扫描、组装行／事件，并解析 JSON 树。 | 用内存 UTF-8 事件及碎片化读取测每事件分配和首事件交付。保留严格解码、限制、取消、CR 处理和显式完成标记。 |
 | 传输刷出合并 | [传输写入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)仍逐条刷出输出。 | 分别测量单条及突发流量。保持输出顺序和字节预留，检查单帧尾延迟。 |

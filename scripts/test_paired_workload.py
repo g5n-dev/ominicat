@@ -177,6 +177,35 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workload.summarize(data)
 
+    def test_journal_includes_stable_rolling_and_contended_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/activity-journal-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('journal', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'append', 'idle', 'repeat', 'alternating', 'rolling', 'concurrent'}, row['cases'].keys())
+
+        pilot = path.with_name('flat.json')
+        earlier = workload.parse_json(pilot.name, workload.privacy_check(pilot.name, pilot.read_bytes()))
+        with redirect_stdout(StringIO()):
+            workload.summarize(earlier)
+        self.assertEqual(earlier['hashes']['variants']['A'], data['hashes']['variants']['A'])
+        self.assertEqual(earlier['hashes']['fixture'], data['hashes']['fixture'])
+        self.assertNotEqual(earlier['hashes']['variants']['B'], data['hashes']['variants']['B'])
+
+        for name in ('invalidate', 'description'):
+            extra = path.with_name(name + '.json')
+            probe = workload.parse_json(name, workload.privacy_check(name, extra.read_bytes()))
+            self.assertEqual('journal-write', probe['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(probe)
+            self.assertEqual(earlier['hashes']['variants']['B'], probe['hashes']['variants']['A'])
+            self.assertEqual(earlier['hashes']['probe'], probe['hashes']['probe'])
+            if name == 'description':
+                self.assertEqual(data['hashes']['variants']['B']['sources'],
+                                 probe['hashes']['variants']['B']['sources'])
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

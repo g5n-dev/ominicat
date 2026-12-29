@@ -455,13 +455,39 @@ python3 scripts/paired_workload.py reports/local/prompt.json --base reports/loca
 python3 scripts/paired_workload.py reports/performance-audit/prompt-template-2026-12-29/paired.json
 ```
 
+## Activity journal pages
+
+`JournalPageProbe` starts with 1024 synthetic events. It measures one append, empty polling at the latest cursor, repeated first-page reads, alternating two cursors, a moving 128-event page after one append and a reader competing with four sessions that each append 16 events. The concurrent case includes two barriers and all 64 appends per operation. Page shape is checked during measurement. Each iteration verifies sequence, string timestamps, cursor, gap status and the final tail. A sixth iteration that includes teardown is archived separately. These are in-process journal calls without HTTP or browser work.
+
+Baseline `0169a35` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/activity-journal-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `append` | 37.63 [34.95–40.92] | 35.81 [33.81–38.52] | 1.05× [1.00–1.08] | 128.05 → 104.04 |
+| `idle` | 487.92 [471.94–499.54] | 16.53 [15.84–18.44] | 29.54× [28.46–30.97] | 1600.68 → 0.02 |
+| `repeat` | 119038.38 [116093.87–122713.74] | 15.56 [15.04–16.44] | 7655.63× [7332.32–7891.30] | 698232.69 → 0.04 |
+| `alternating` | 119692.09 [110700.04–132689.12] | 87791.96 [79665.20–99274.10] | 1.37× [1.23–1.46] | 698553.47 → 556015.97 |
+| `rolling` | 126848.28 [115209.42–160822.26] | 86631.52 [82280.14–93397.08] | 1.47× [1.34–1.59] | 700580.37 → 559459.23 |
+| `concurrent` | 186885.15 [165730.37–205778.02] | 140548.07 [124686.53–151844.94] | 1.33× [1.24–1.45] | 710173.16 → 567211.48 |
+
+A reader snapshots page metadata and at most 128 immutable event references under the journal monitor. The JSON encoder runs after unlocking. Ring entries retain the existing immutable frame description. The same 16 fields are serialized into each flat JSON event, with different property ordering. The journal retains at most one encoded page, invalidates it on every append and drops a superseded encoding on publication. The idle and repeat cases measure reuse. Alternating cursors and active writers pay encoding costs. Alternating cursors and a changing page measured 1.37× and 1.47×. A moving page used 684 → 546 KiB/op. The synchronized writer/reader batch measured 1.33× [1.24–1.45]. Append alone took 37.63 → 35.81 ns/op (1.05× [1.00–1.08]). Repeated requests at the same cursor return a cached string. Their 7655.63× ratio excludes copying the string to a socket. The sixth interval lacked normalized allocation in 0 of 72 forks. All five pre-teardown values were present on both sides.
+
+The first [flat-copy version](../reports/performance-audit/activity-journal-2026-12-29/flat.json) copied six frame attributes into each event and measured 0.94× for append. Two independent 24-fork comparisons used that version as their baseline and the same `journal-write` subset with the settings above. [Checking for a non-null cache](../reports/performance-audit/activity-journal-2026-12-29/invalidate.json) before clearing it measured 0.94× for append and 0.93× for the moving page. We kept the unconditional clear. [Sharing the description](../reports/performance-audit/activity-journal-2026-12-29/description.json) measured 1.07× and 0.96× respectively. It reduces append allocation by 24 B/op while keeping one small description reachable per distinct event until eviction. The main table measures the final layout directly against A.
+
+```sh
+git worktree add --detach reports/local/journal-base 0169a354c0ce36c3d4e1d6da9b70a5432c58f68c
+(cd reports/local/journal-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/journal.json --base reports/local/journal-base --collect journal
+python3 scripts/paired_workload.py reports/performance-audit/activity-journal-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
 | --- | --- | --- |
 | Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
 | Outbound wire representations | [Frame encoding](../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java) creates a JSON tree, Base64 data and a string before the [transport](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) measures UTF-8 bytes and creates the network frame. | Isolate text/audio/image encoding before trying an internal byte-oriented path. Preserve public encoding, Unicode, exact byte limits, ordering and buffer release. Keep immutable input snapshots. |
-| Activity journal lock scope | [Journal reads](../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java) serialize a whole event page while holding the same monitor used by traced writers. | Multi-session append plus concurrent pagination, exact cursor/gap checks and bounded immutable event snapshots. Measure observation-enabled workloads separately from default sessions. |
 | Transcription request copies | [Transcription buffering](../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java) copies PCM through temporary chunks, accumulation, WAV and multipart materialization. Source inspection identifies at least six payload-length copies before upload, excluding growth, immutable input construction and HTTP internals. This is a copy count, not measured allocation or RSS. | Separate append, WAV and complete request construction with exact byte oracles, stream isolation, interruption and near-limit inputs. Preserve defensive ownership. |
 | SSE parsing | [Chat parsing](../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java) performs character scanning, line/event assembly and JSON-tree parsing for streamed text. | In-memory UTF-8 event fixtures with fragmented reads, per-event allocation and first-event delivery. Retain strict decoding, limits, cancellation, CR handling and the explicit completion marker. |
 | Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |

@@ -92,7 +92,7 @@
 <text x="532" y="960" font-size="23" font-weight="700" fill="#e4edf8">Observation monitors</text>
 <text x="532" y="989" font-size="17" font-weight="400" fill="#9badc2">EnvelopeStream → ObservedEmitter</text>
 <text x="532" y="1014" font-size="17" font-weight="400" fill="#9badc2">Then Ls for callback admission</text>
-<text x="532" y="1039" font-size="17" font-weight="400" fill="#9badc2">ActivityJournal.json() stays locked.</text>
+<text x="532" y="1039" font-size="17" font-weight="400" fill="#9badc2">Journal encodes outside its lock.</text>
 <rect x="964" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <rect x="964" y="944" width="3" height="149" rx="1.5" fill="#e9b96e"/>
 <text x="986" y="960" font-size="23" font-weight="700" fill="#e4edf8">HTTP / transport</text>

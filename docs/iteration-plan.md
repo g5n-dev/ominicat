@@ -129,6 +129,12 @@ All 35 tests in `node --test scripts/test_console.cjs` passed with synthetic per
 
 Java 17 coverage and SBOM passed 515 tests and 512 stress seeds. Java 21 passed 36 focused tests. Tests include wraparound, malformed placeholders, reset and a nominal 4 Gi-character expansion rejected before materialization.
 
+## Activity journal pages
+
+[Activity journal pages](performance-audit.md#activity-journal-pages) separate bounded snapshots from encoding. A paused encoder allows the entire ring to be overwritten without corrupting its original page or publishing stale cached data. The final layout also reuses frame descriptions. Across 72 final JMH forks, changing pages measured 1.47× and concurrent batches 1.33×. Isolated append took 37.63 → 35.81 ns/op with 128 → 104 B/op. An unchanged page reuses the last encoded string. These are internal journal timings.
+
+Java 17 coverage and SBOM passed 519 tests and 512 stress seeds. Java 21 passed 21 focused tests, including two readers with four writers, wraparound, lost counts and cursor resets.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

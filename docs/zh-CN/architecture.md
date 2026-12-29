@@ -77,7 +77,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | HTTP 响应体 `stateLock` | 订阅和需求量、当前字节缓冲区与终态 | 条件等待期间释放锁。`Subscription.request(1)` 和 `Subscription.cancel()` 在锁外调用。 |
 | 服务器 `outputLock` | WebSocket 中断、输出代际检查、可写性、字节预留与写入提交 | 服务端在持有此锁时使代际失效或提交输出。工作线程核对派发代次与已发布的代次。写入完成后归还预留量。 |
 | `PluginRegistry` monitor | 工厂注册、查找与处理器创建 | `register` 在同步保护内调用 `factory.type`，`create` 在同步保护内调用 `factory.create`。`describe` 获取配置快照后，在 monitor 外调用描述方法。发现流程不属于逐帧分发路径。 |
-| 可选 `ActivityJournal` monitor | 环形记录写入、会话编号与事件分页序列化 | 当前 `json` 在写入方共用的 monitor 内构建并编码页面，并未对脱离锁的快照进行序列化。 |
+| 可选 `ActivityJournal` monitor | 环形记录写入、会话编号、游标信息、事件引用与一份编码页面 | `json` 在锁内复制至多 128 个不可变事件引用，随后在锁外编码。只有游标与日志版本均相符时才能复用结果。 |
 
 对于带信封且开启观测的异步输出，包装器嵌套顺序为信封 monitor → 观测 monitor → 会话锁。观测包装器追加 journal 事件前，核心已释放自己的锁，但包装器 monitor 可能仍被持有。这是当前实现的嵌套关系，不表示任意插件调用都无锁，或总在所有锁外执行。Studio 观测需要显式启用；序号表示 journal 插入顺序，不是全局因果顺序。
 
