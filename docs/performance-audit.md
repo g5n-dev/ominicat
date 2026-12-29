@@ -242,6 +242,63 @@ python3 scripts/paired_workload.py reports/local/evaluation.json --base reports/
 python3 scripts/paired_workload.py reports/performance-audit/conversation-evaluation-2026-12-29/paired.json
 ```
 
+## Rolling conversation evaluation
+
+The same `EvaluationProbe` runs the nine workloads above against the scan-only revision. The first five measure standalone rules. The remaining four include report generation and verification for a moving or unchanged window. Only built-in rules participate in this test. Initialization is warmed up. The socket experiment below records the first two boundaries separately.
+
+Baseline `67d07c1` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/rolling-evaluation-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `early` | 1997.40 [1194.24–2907.47] | 1451.30 [947.23–2368.65] | 1.45× [1.08–2.01] | 1692.02 → 1696.02 |
+| `late` | 1119656.66 [492391.29–2153311.78] | 713291.04 [469054.89–1402246.78] | 1.78× [1.00–3.16] | 636.88 → 648.25 |
+| `absent` | 1868226.01 [708486.08–4108482.91] | 980158.82 [649954.91–1377324.02] | 1.95× [1.31–2.81] | 421.30 → 427.25 |
+| `missing` | 52066.42 [26177.98–115020.96] | 38115.10 [22470.72–59074.41] | 1.34× [1.03–1.75] | 32.60 → 54.68 |
+| `ratio` | 91052.39 [56561.08–126311.51] | 93441.40 [62570.60–178198.81] | 1.01× [0.84–1.32] | 1593.06 → 1545.09 |
+| `turn-256` | 63825.02 [38030.37–83437.88] | 4989.93 [3047.87–6682.67] | 13.40× [8.14–16.98] | 6945.30 → 4651.09 |
+| `turn-10000` | 3098998.80 [1522207.96–5517833.19] | 5320.14 [3000.84–7752.51] | 622.64× [351.92–896.10] | 85107.69 → 4606.21 |
+| `dense-10000` | 194250.72 [144403.72–257691.50] | 20258.43 [12364.45–31162.77] | 9.70× [8.21–10.73] | 95082.60 → 14720.03 |
+| `repeat-10000` | 2162821.90 [1194745.08–3077200.17] | 3448.68 [2220.09–5895.55] | 641.33× [540.55–787.47] | 3989.82 → 4394.71 |
+
+The per-session index applies to repeated evaluations with `evaluateOnTurnEnd` and 1–129 built-in rules. It holds one extra turn reference per configured slot and up to one logical membership bit per rule and slot. Bit set storage grows in machine words and may reserve extra space when it doubles. An append overwrites any expired slot. At the next evaluation each rule refreshes its surviving new slots, counts membership and rechecks at most eight matching turns for exact excerpt positions. Disjoint durations use rolling speaker totals. Out-of-order or overlapping input falls back to full interval unions until offending pairs leave the window. Restoring a snapshot discards the index. User code continues to receive complete immutable snapshots at every boundary. The mixed moving window gave 13.40× at 256 turns and 622.64× [351.92–896.10] at 10000 turns, with 83 → 4 KiB/op in the latter case. Eight early-matching phrases gave 9.70×. An unchanged window cost about 405 additional B/op despite shorter evaluation time. Standalone rules bypass the index. Their timing spread and the wide ranges on this shared host preclude attributing their differences to incremental updates.
+
+```sh
+git worktree add --detach reports/local/rolling-base 67d07c13ac00cf7e1865ec33dc7b89aec9754c0e
+(cd reports/local/rolling-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/rolling.json --base reports/local/rolling-base --collect rolling
+python3 scripts/paired_workload.py reports/performance-audit/rolling-evaluation-2026-12-29/paired.json
+```
+
+### Evaluation over a real WebSocket
+
+This comparison uses the server **before both evaluation changes** at `747814f` (A) and the current indexed implementation (B). It directly measures the combined change. The [loopback probe](../validation/turns/TurnRoundTrip.java) uses a real TCP upgrade, the configured conversation evaluator and an alternating synthetic caller and agent. Each round encodes a new final transcript, then times sending it and `turn_end` through receiving all three replies. It checks the exact echo, complete evaluation and boundary in order after timing. A unique segment slides into the window on every round. There is one required phrase, one question-ratio rule and the indicated number of absent prohibited phrases for the agent. The caller deliberately uses a prohibited word. The 64-phrase case exercises the configured limit. No provider, model or external network participates.
+
+The [observations, class and source hashes](../reports/performance-audit/rolling-evaluation-2026-12-29/turns.json) cover 60 fresh JVMs with the same host, Java 17 and 512 MiB heap as above. Each case uses ABBA, BAAB and ABBA, with one client and one server in each process. Each fork first fills the window, then runs 48 warmup and 160 measured exchanges. This gives 9600 measured reports. The client requests a 64 KiB receive buffer. Every session checks the final report, `end` echo, `1000` close and zero outstanding resources. Time is the mean and range of six fork means. P50 and P99 average nearest-rank percentiles per fork. Allocation includes both peers, input construction, parsing and assertions. The first and second warmup exchanges include first-use costs, including index construction on the second candidate evaluation. All speedups use the three block ratios.
+
+| Turns | Prohibited | Side | Mean µs | P50 µs | P99 µs | KiB/op | First ms | Second ms | A/B |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 1 | A | 3390.66 [2637.84–3887.03] | 2028.22 | 29412.83 | 193.18 | 125.74 | 14.41 | — |
+| 256 | 1 | B | 2291.87 [1724.52–2663.93] | 1433.40 | 19479.94 | 126.40 | 115.92 | 26.26 | 1.48 [1.32–1.71] |
+| 256 | 8 | A | 6727.81 [4938.35–10132.25] | 3558.94 | 51937.95 | 405.33 | 135.01 | 28.18 | — |
+| 256 | 8 | B | 2662.51 [1696.10–4937.40] | 1507.72 | 19876.33 | 155.18 | 100.53 | 22.73 | 2.68 [2.05–3.16] |
+| 10000 | 1 | A | 8998.97 [4490.03–17451.74] | 6939.74 | 41436.27 | 2492.06 | 139.75 | 32.84 | — |
+| 10000 | 1 | B | 1345.00 [356.36–2865.56] | 701.69 | 12305.56 | 126.02 | 93.93 | 48.66 | 6.97 [5.79–8.60] |
+| 10000 | 8 | A | 18249.56 [14919.21–23326.82] | 17268.15 | 30639.50 | 9838.47 | 98.33 | 36.50 | — |
+| 10000 | 8 | B | 507.44 [246.27–1067.51] | 364.35 | 3403.62 | 154.06 | 98.90 | 61.99 | 44.87 [23.61–64.59] |
+| 10000 | 64 | A | 189786.09 [136752.09–282731.93] | 168802.65 | 451886.92 | 67738.95 | 360.38 | 250.31 | — |
+| 10000 | 64 | B | 1063.33 [532.52–2051.89] | 723.54 | 5858.19 | 451.68 | 363.34 | 372.89 | 192.05 [116.57–261.25] |
+
+Short windows leave more time in framing, transport and scheduling. With eight prohibited phrases the block speedup was 2.68× at 256 turns and 44.87× at 10000. At the 64-phrase limit it was 192.05× [116.57–261.25]. The ratio of overall means is 178.48×. Only the last workload exceeded 100× over the socket. At that limit the second boundary regressed from 250.31 to 372.89 ms while constructing the index. The first two exchanges, window fill and cold starts are outside the steady-state ratio. The session must process enough subsequent boundaries to amortize initialization. These are single-client synthetic exchanges on a shared host. Ranges cover the observed runs and are not confidence intervals.
+
+```sh
+git worktree add --detach reports/local/turns-base 747814f00357e1ff1eac98c4a0992f0acc0f22dd
+(cd reports/local/turns-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_turns.py reports/local/turns.json --base reports/local/turns-base
+python3 scripts/paired_turns.py reports/performance-audit/rolling-evaluation-2026-12-29/turns.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

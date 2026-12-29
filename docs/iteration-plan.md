@@ -81,6 +81,12 @@ The [paired evaluation matrix](performance-audit.md#conversation-rules-and-inter
 
 Java 17 coverage and SBOM verification passed 487 tests with 512 stress seeds. Java 21 passed 43 focused tests. Full-scan and interval oracles cover cross-session rule sharing, supplementary text, regex metacharacters, overlapping and out-of-order intervals, long boundaries, eviction, rejected restores, snapshot invalidation and user-rule failures.
 
+## Rolling conversation evaluation
+
+The [rolling evaluation and WebSocket probes](performance-audit.md#rolling-conversation-evaluation) compare both the preceding scan optimization and the initial server before either evaluation change. The moving three-rule workload at 10000 turns gave 622.64× [351.92–896.10] relative to the preceding optimization. Loopback against the original server gave 1.48× and 2.68× at 256 turns with one and eight prohibited phrases. At 10000 turns and 64 prohibited phrases, mean round trip changed from 189.79 to 1.06 ms. The mean block ratio was 192.05× [116.57–261.25]. Revisit the second boundary, which took 372.89 ms during index construction against 250.31 ms previously. These results cover steady evaluation after seeding and warmup. They exclude external providers and cannot predict model latency.
+
+Java 17 coverage and SBOM passed 492 tests and 512 stress seeds. Java 21 passed 48 targeted tests. Differential tests cover ten capacities from 1 to 10000, repeated wraps, multiple pending additions, interval overlap and recovery, zero durations, large timestamps, failed restores and mixed user rules.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -69,6 +69,9 @@ public final class ConversationWindow {
         return true;
     }
 
+    Turn newest() { return turns.getLast(); }
+    long evictedTurns() { return evictedTurns; }
+
     public ConversationSnapshot snapshot() {
         if (cachedSnapshot == null) {
             List<Turn> retained = retainedTurns();
