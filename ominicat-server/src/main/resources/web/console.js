@@ -5,15 +5,15 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
-    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15,
+    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const state = { socket: null, sessionEpoch: 0, mediaEpoch: 0, captureEpoch: 0,
+  const state = { socket: null, handshakeTimer: 0, sessionEpoch: 0, mediaEpoch: 0,
     sessionId: '', connectedAt: 0, finishing: false, runtime: null, runtimeState: 'loading',
     sent: 0, received: 0, bytes: 0, lastRtt: null, pending: new Map(), samples: [],
     selected: 'client-input', nodes: [], edges: [], topologyKey: '', graphWidth: 800,
     graphHeight: 250, zoom: 1, panX: 0, panY: 0, particles: [], motion: !reducedMotion.matches,
-    recording: null, pendingCapture: null, recordPending: false, imageOperation: null,
+    recording: null, pendingCapture: null, imageOperation: null,
     playback: null, playhead: 0, playbackSources: new Set(), sound: true, sequence: 0, disposed: false,
     bargeInLoud: 0, bargeInAt: null, bargeInDisabled: false,
     view: null, recent: [] };
@@ -67,7 +67,7 @@
   function controls() {
     const open = isOpen();
     $('send').disabled = !open;
-    $('record').disabled = !open || state.recordPending;
+    $('record').disabled = !open || !!state.pendingCapture;
     $('image').disabled = !open || !!state.imageOperation;
     $('interrupt').disabled = !open;
     $('finish').disabled = !open;
@@ -190,9 +190,32 @@
     return owner.socket === state.socket && owner.sessionEpoch === state.sessionEpoch
       && owner.mediaEpoch === state.mediaEpoch && isOpen() && !document.hidden && state.view === 'debug';
   }
+  // Native permission prompts and Blob reads cannot always be aborted. Retire
+  // the handler on cancellation and give all awaits in one setup a single budget.
+  function mediaSetup() {
+    const expires = now() + LIMIT.mediaSetupMs;
+    let retire, timedOut = false;
+    const stopped = new Promise(resolve => { retire = resolve; });
+    const timer = setTimeout(() => { timedOut = true; retire(); }, LIMIT.mediaSetupMs);
+    return {
+      async wait(work) {
+        const result = await Promise.race([work, stopped]);
+        if (timedOut || now() >= expires) throw new DOMException('media setup expired', 'TimeoutError');
+        return result;
+      },
+      finish() { clearTimeout(timer); retire(); }
+    };
+  }
+  function acquireMicrophone(capture) {
+    return navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true}}).then(stream => {
+      if (capture.disposed) stream.getTracks().forEach(track => track.stop());
+      else capture.stream = stream;
+    });
+  }
   function disposeCapture(capture) {
     if (!capture || capture.disposed) return;
     capture.disposed = true;
+    capture.setup?.finish();
     clearTimeout(capture.timer);
     if (capture.moduleUrl) { URL.revokeObjectURL(capture.moduleUrl); capture.moduleUrl = null; }
     if (capture.worklet) capture.worklet.port.onmessage = null;
@@ -202,9 +225,7 @@
   }
   function stopRecording(transmit) {
     const capture = state.recording; state.recording = null;
-    state.captureEpoch++;
     const pending = state.pendingCapture; state.pendingCapture = null; disposeCapture(pending);
-    state.recordPending = false;
     $('record').classList.remove('recording'); text('record', '开始录音');
     text('capture-time', '00:00'); $('capture-level').style.width = '0%';
     if (!capture) { controls(); return; }
@@ -228,8 +249,15 @@
     }
     capture.chunks.length = 0; controls();
   }
+  function cancelImage() {
+    state.imageOperation?.finish();
+    state.imageOperation = null;
+  }
   function cancelMedia() {
-    state.mediaEpoch++; stopRecording(false); state.imageOperation = null; stopPlayback(); controls();
+    state.mediaEpoch++;
+    stopRecording(false);
+    cancelImage();
+    stopPlayback(); controls();
     state.bargeInLoud = 0; state.bargeInAt = null;
   }
   /**
@@ -255,27 +283,27 @@
   }
   async function startRecording() {
     if (state.recording) { stopRecording(true); return; }
-    if (!isOpen() || state.recordPending || state.view !== 'debug') return;
+    if (!isOpen() || state.pendingCapture || state.view !== 'debug') return;
     if (!navigator.mediaDevices?.getUserMedia) { toast('录音需要 localhost / HTTPS 与麦克风权限', true); return; }
-    const owner = operation(), epoch = ++state.captureEpoch;
-    state.recordPending = true; controls(); text('record', '等待麦克风权限…');
-    let capture = null;
+    const owner = operation(), setup = mediaSetup();
+    const capture = {setup, chunks: [], length: 0};
+    const pending = () => state.pendingCapture === capture && current(owner);
+    state.pendingCapture = capture;
+    controls(); text('record', '等待麦克风权限…');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true } });
-      capture = { owner, stream, chunks: [], length: 0, context: null };
-      if (!current(owner) || epoch !== state.captureEpoch) { disposeCapture(capture); return; }
+      await setup.wait(acquireMicrophone(capture));
+      if (!pending()) { disposeCapture(capture); return; }
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) throw new Error('浏览器不支持 Web Audio');
       const context = new Audio(); capture.context = context; capture.rate = context.sampleRate;
-      state.pendingCapture = capture;
       if (!context.audioWorklet || typeof AudioWorkletNode !== 'function') throw new Error('浏览器不支持 AudioWorklet');
       const module = URL.createObjectURL(new Blob(["class OminiCapture extends AudioWorkletProcessor{process(inputs){const data=inputs[0]&&inputs[0][0];if(data)this.port.postMessage(data.slice());return true;}}registerProcessor('ominicat-capture',OminiCapture);"], { type: 'text/javascript' }));
       capture.moduleUrl = module;
-      try { await context.audioWorklet.addModule(module); } finally {
+      try { await setup.wait(context.audioWorklet.addModule(module)); } finally {
         if (capture.moduleUrl) { URL.revokeObjectURL(capture.moduleUrl); capture.moduleUrl = null; }
       }
-      if (!current(owner) || epoch !== state.captureEpoch) { disposeCapture(capture); return; }
-      capture.source = context.createMediaStreamSource(stream);
+      if (!pending()) { disposeCapture(capture); return; }
+      capture.source = context.createMediaStreamSource(capture.stream);
       capture.worklet = new AudioWorkletNode(context, 'ominicat-capture');
       capture.mute = context.createGain(); capture.mute.gain.value = 0;
       capture.worklet.port.onmessage = event => {
@@ -295,21 +323,31 @@
         if (capture.length >= capture.rate * LIMIT.captureSeconds) stopRecording(true);
       };
       capture.source.connect(capture.worklet); capture.worklet.connect(capture.mute); capture.mute.connect(context.destination);
-      if (context.state === 'suspended') await context.resume();
-      if (!current(owner) || epoch !== state.captureEpoch) { disposeCapture(capture); return; }
-      state.pendingCapture = null; state.recording = capture;
+      if (context.state === 'suspended') await setup.wait(context.resume());
+      if (!pending()) { disposeCapture(capture); return; }
+      capture.owner = owner; state.recording = capture;
       capture.timer = setTimeout(() => { if (state.recording === capture) stopRecording(true); }, LIMIT.captureSeconds * 1000);
       text('record', '停止录音并发送 ■'); $('record').classList.add('recording');
       log('LOCAL', 'microphone', '正在采集单声道音频，停止后转换为 16 kHz PCM16。', 'system');
-    } catch (_) {
+    } catch (error) {
       disposeCapture(capture);
-      if (current(owner) && epoch === state.captureEpoch) { toast('无法录音，请检查权限与浏览器支持', true); text('record', '开始录音'); }
+      if (pending()) {
+        toast(error?.name === 'TimeoutError' ? '录音准备超时，可重新尝试' : '无法录音，请检查权限与浏览器支持', true);
+        text('record', '开始录音');
+      }
     } finally {
-      if (epoch === state.captureEpoch) { state.recordPending = false; if (state.pendingCapture === capture) state.pendingCapture = null; controls(); }
+      setup.finish();
+      capture.setup = null;
+      if (state.pendingCapture === capture) { state.pendingCapture = null; controls(); }
     }
+  }
+  function clearHandshake() {
+    clearTimeout(state.handshakeTimer);
+    state.handshakeTimer = 0;
   }
   function disconnect(reason = '会话已断开') {
     const socket = state.socket;
+    clearHandshake();
     state.socket = null; state.sessionEpoch++; state.finishing = false; state.connectedAt = 0;
     state.pending.clear(); cancelMedia(); controls(); text('status', reason);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client closed');
@@ -321,13 +359,23 @@
     text('session-id', state.sessionId.slice(0, 8)); $('session-id').title = state.sessionId;
     const protocols = ['ominicat'];
     if ($('token').value) protocols.push('bearer.' + base64(new TextEncoder().encode($('token').value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    const deadline = now() + LIMIT.handshakeMs;
     let socket;
     activity.observeSocket = $('observe-activity').checked;
     try { socket = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws' + (activity.observeSocket ? '?observe=1' : ''), protocols); }
     catch (_) { toast('无法创建 WebSocket 连接，请检查当前地址', true); return; }
     state.socket = socket; controls(); clientMetrics(); text('status', '正在建立同源连接…');
+    function expireHandshake() {
+      if (state.socket !== socket || !state.handshakeTimer) return;
+      disconnect('连接超时 · 可重试');
+      clientMetrics();
+      log('LOCAL', 'connection', 'WebSocket 握手超时，已断开，可尝试重新连接。', 'err');
+    }
+    state.handshakeTimer = setTimeout(expireHandshake, Math.max(0, deadline - now()));
     socket.onopen = () => {
       if (state.socket !== socket) { socket.close(); return; }
+      if (now() >= deadline) { expireHandshake(); return; }
+      clearHandshake();
       state.connectedAt = now(); text('status', '已连接 · /ws'); controls();
       log('LOCAL', 'connected', '会话已建立。配置处理器与节点示意见中央画布。', 'system');
       send({ type: 'start' }); refreshSoon(); refreshActivity();
@@ -612,7 +660,8 @@
   });
   function refreshSoon() { runtimePoll.stop(); runtimePoll.start(); }
   function selectMode(mode) {
-    if (mode !== 'audio' && (state.recording || state.recordPending)) stopRecording(false);
+    if (mode !== 'image' && state.imageOperation) { cancelImage(); controls(); }
+    if (mode !== 'audio' && (state.recording || state.pendingCapture)) stopRecording(false);
     $('mode').value = mode;
     for (const tab of document.querySelectorAll('[data-mode]')) { const selected = tab.dataset.mode === mode; tab.classList.toggle('active', selected); tab.setAttribute('aria-selected', selected); }
     $('text-input').hidden = mode === 'audio' || mode === 'image';
@@ -1374,17 +1423,24 @@
   $('image').onclick = () => { if (isOpen()) $('file').click(); };
   $('file').onchange = async () => {
     const file = $('file').files?.[0]; $('file').value = '';
-    if (!file || !isOpen() || state.view !== 'debug') return;
+    if (!file || !isOpen() || state.imageOperation || state.view !== 'debug') return;
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > LIMIT.imageBytes) { toast('请选择不超过 600 KB 的 PNG / JPEG / WebP 图片', true); return; }
-    const owner = operation(); state.imageOperation = owner; controls();
+    const owner = operation(), setup = mediaSetup();
+    state.imageOperation = setup; controls();
     try {
-      const buffer = await file.arrayBuffer();
-      if (!current(owner) || state.imageOperation !== owner) return;
+      const buffer = await setup.wait(file.arrayBuffer());
+      if (!current(owner) || state.imageOperation !== setup) return;
       if (buffer.byteLength > LIMIT.imageBytes) throw new Error('oversize');
       const context = requestContext();
       if (send({ type: 'image', mimeType: file.type, data: base64(new Uint8Array(buffer)) }, context, true)) send({ type: 'turn_end' }, context);
-    } catch (_) { if (current(owner)) toast('无法读取图片', true); }
-    finally { if (state.imageOperation === owner) { state.imageOperation = null; controls(); } }
+    } catch (error) {
+      if (current(owner) && state.imageOperation === setup) {
+        toast(error?.name === 'TimeoutError' ? '图片读取超时，可重新选择' : '无法读取图片', true);
+      }
+    } finally {
+      setup.finish();
+      if (state.imageOperation === setup) { state.imageOperation = null; controls(); }
+    }
   };
   $('interrupt').onclick = () => {
     send({ type: 'interrupt' }); state.pending.clear(); state.lastRtt = null; cancelMedia(); clientMetrics();

@@ -117,6 +117,12 @@ All 21 tests in `node --test scripts/test_console.cjs` passed using synthetic DO
 
 Across 36 isolated Chrome processes the 4-stage and 24-stage metadata ratios were 285.55× and 1655.22×. Appending one input measured 38.24× and 122.16×. These are synchronous browser costs with synthetic inputs. Network and paint remain unmeasured. All 25 Node tests passed. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds.
 
+## Studio connection and media setup deadlines
+
+Nine new tests reproduced pending controls, late handshakes or delayed media on the preceding page. The WebSocket handshake has a 15 s deadline and checks the clock again at open. [Microphone and image setup](studio.md#operate-a-session) now retire their own handlers after 30 s. One pending capture owns permission, worklet and resume. The 15 s recording limit starts only after setup. A replacement in the same session has distinct ownership. Timeout, interrupt and navigation release resources even when a native promise is still pending. Browser permission prompts cannot be dismissed by the page.
+
+All 35 tests in `node --test scripts/test_console.cjs` passed with synthetic permissions, tracks, worklets, file bytes and clocks. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Real permission UI and device-specific audio behavior remain outside this deterministic suite.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

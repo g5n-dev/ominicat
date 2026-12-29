@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "8e0f666c21182dbf7becdd377588b295d378269648e9a3bedafae9692973413c"
+      "source_sha256": "0bc70e17b2bd370c5b075c5723fac41e62b3e0a8401e6cef148a0d02a7449e91"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -119,7 +119,7 @@
     {
       "source": "docs/studio.md",
       "translation": "docs/zh-CN/studio.md",
-      "source_sha256": "579b83682f07a7790b87d7f85747d7caf534844c6c4233a2c0254d2d923e569c"
+      "source_sha256": "8497c6cf5a683cecb9e5b78dc6b4cfec32e0162cd36f9c6fa85391693bd87f16"
     },
     {
       "source": "docs/temporal-annotations.md",
