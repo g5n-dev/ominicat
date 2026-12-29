@@ -342,6 +342,60 @@ python3 scripts/paired_workload.py reports/local/pressure.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/worker-pressure-2026-12-29/paired.json
 ```
 
+## Literal search and index construction
+
+`LiteralEvaluationProbe` measures standalone searches on 10000 turns and four two-report cycles. The first three standalone phrases miss for the target speaker. The next two cover early and late matches. A cycle restores an existing snapshot, runs a full evaluation with one required and eight prohibited phrases, appends one turn, builds the rolling index and evaluates again. Both reports including per-speaker totals, evidence, score, ordering and eviction counts must match independent expected values. Each timed cycle includes restoration, index construction and result checks. Rule construction and initial test data generation happen once per fork.
+
+Baseline `6baffb5` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/literal-search-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `ascii` | 581903.02 [564327.90–594747.14] | 168916.54 [165100.00–175149.23] | 3.45× [3.34–3.50] | 422.87 → 225.96 |
+| `han` | 1185351.86 [1166129.25–1201943.78] | 96734.99 [94491.42–98414.03] | 12.25× [12.19–12.34] | 477.79 → 265.13 |
+| `mixed` | 1360276.70 [1349349.42–1388151.51] | 1232243.34 [1208717.41–1255885.86] | 1.10× [1.09–1.12] | 431.82 → 438.32 |
+| `early` | 750.52 [727.42–766.26] | 419.33 [409.69–444.74] | 1.79× [1.75–1.82] | 1760.01 → 1568.00 |
+| `late` | 253558.98 [250615.17–256774.04] | 85055.02 [83754.56–86321.96] | 2.98× [2.97–2.99] | 660.74 → 465.00 |
+| `restore-256` | 383421.77 [275071.31–415435.66] | 109239.72 [106068.00–117583.06] | 3.51× [3.19–3.75] | 76574.12 → 73031.95 |
+| `restore-10000` | 11822986.83 [11459028.79–12148260.26] | 5061818.08 [4930306.51–5253896.81] | 2.34× [2.27–2.40] | 2441549.75 → 2437963.31 |
+| `han-10000` | 24044942.65 [23423330.69–24772207.39] | 3307156.64 [3191418.64–3366002.47] | 7.27× [7.21–7.32] | 2442614.17 → 2438656.17 |
+| `mixed-10000` | 24936898.90 [24564915.48–25237733.87] | 23506645.41 [22600242.77–25485449.87] | 1.06× [1.02–1.08] | 2442864.24 → 2442993.16 |
+
+ASCII literals compare the two possible cases of each character. If the scan encounters a non-ASCII candidate it restarts the Unicode matcher on the full text, preserving earlier Unicode equivalents. A phrase consisting exclusively of unified ideographs U+4E00 through U+9FFF uses exact substring search. Other phrases use the Unicode matcher directly. No normalized transcript or cross-session matcher state is retained. The isolated misses measured 3.45× in English and 12.25× for the Chinese phrase. Across both reports, the 256-turn English case gave 3.51×. At 10000 turns English, Chinese and the mixed prefix yielded 2.34×, 7.27× and 1.06×. Mixed text starts with Chinese characters and an emoji and takes the generic path. The mixed scan allocated 6.50 B/op more and the mixed cycle about 129 B/op more. Separate JFR runs of `restore-10000` (2 × 1 s warmup and 3 × 1 s measurement in one JVM per side, including startup in the recordings) found 352 of 394 baseline CPU samples in two regex methods and 309 of 393 candidate samples in the ASCII scanner. Turn records and map entries remained leading allocation samples. GC counts were 4 and 9, with 7.37 and 19.16 ms of pauses over the recordings. The faster side completed more cycles, so use the table for per-operation allocation.
+
+```sh
+git worktree add --detach reports/local/literal-base 6baffb54e604798e615f94f6b3c0c8ba878b5ea0
+(cd reports/local/literal-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/literal.json --base reports/local/literal-base --collect literal
+python3 scripts/paired_workload.py reports/performance-audit/literal-search-2026-12-29/paired.json
+```
+
+### First two WebSocket evaluations
+
+This repeats the same [real WebSocket workload](#evaluation-over-a-real-websocket) in 60 fresh JVMs using the two server JARs from the preceding table. The [complete observations](../reports/performance-audit/literal-search-2026-12-29/turns.json) use source profile `literal`. Both sides start with no index. Each first timed exchange follows the prefill. The second adds a different turn and constructs the index. These two exchanges include first-use and compilation costs, with one sample per fork. Their combined A/B ratio uses three crossover blocks. The steady measurements follow 48 warmup exchanges. P99 and KiB/op describe the 160 measured exchanges in each fork. All columns use six forks per side. Brackets show observed ranges.
+
+| Turns | Prohibited | Side | First ms | Second ms | Combined A/B | Steady µs | P99 µs | KiB/op |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 1 | A | 31.33 [30.71–32.04] | 4.32 [3.83–5.60] | — | 452.41 [411.61–605.53] | 1724.69 | 126.46 |
+| 256 | 1 | B | 32.45 [30.41–35.50] | 4.11 [3.51–5.04] | 0.98 [0.94–0.99] | 463.31 [430.96–513.88] | 1412.92 | 126.08 |
+| 256 | 8 | A | 33.71 [32.55–34.70] | 7.00 [6.60–7.43] | — | 483.45 [374.97–638.06] | 1551.64 | 155.10 |
+| 256 | 8 | B | 32.48 [31.45–34.33] | 5.64 [4.84–8.54] | 1.07 [1.02–1.12] | 444.70 [404.79–512.23] | 1028.51 | 153.56 |
+| 10000 | 1 | A | 55.07 [48.04–68.68] | 23.29 [19.29–33.08] | — | 296.46 [219.08–466.57] | 779.15 | 125.98 |
+| 10000 | 1 | B | 47.52 [47.03–48.52] | 20.74 [17.42–24.31] | 1.15 [1.03–1.23] | 282.74 [221.60–396.84] | 998.36 | 125.37 |
+| 10000 | 8 | A | 77.07 [73.54–85.20] | 50.91 [45.42–69.09] | — | 352.86 [240.28–710.46] | 2399.62 | 154.19 |
+| 10000 | 8 | B | 62.88 [60.08–66.27] | 29.46 [23.92–34.66] | 1.39 [1.29–1.52] | 282.09 [198.23–399.63] | 829.41 | 152.34 |
+| 10000 | 64 | A | 239.77 [189.95–314.82] | 233.43 [225.87–240.24] | — | 462.19 [371.71–629.34] | 1422.06 | 451.81 |
+| 10000 | 64 | B | 101.36 [98.13–106.96] | 87.72 [78.59–94.30] | 2.50 [2.27–2.63] | 421.57 [355.51–488.21] | 1105.37 | 439.61 |
+
+At 10000 turns and 64 prohibited phrases the first and second exchanges together gave 2.50× [2.27–2.63]. Index construction still scans every retained turn. The shortest 256-turn case with one prohibited phrase was slower at 0.98× [0.94–0.99] for the first pair. The steady-state ratio for each row pair in table order was 0.97× [0.93–1.02], 1.09× [0.98–1.27], 1.07× [0.84–1.22], 1.25× [0.94–1.48], 1.10× [1.04–1.20]. The steady means were 462.19 → 421.57 µs for the 64-phrase case. Steady results include scheduling and loopback variance. Each change has its own baseline. Do not multiply this ratio by the preceding rolling-window comparison.
+
+Use the two builds above to collect a fresh comparison.
+
+```sh
+python3 scripts/paired_turns.py reports/local/literal-turns.json --base reports/local/literal-base --profile literal
+python3 scripts/paired_turns.py reports/performance-audit/literal-search-2026-12-29/turns.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
