@@ -21,12 +21,11 @@
     zoom: 1, panX: 0, panY: 0, width: 1280, height: 650, raf: 0, renderedAt: 0 };
   const activity = { streamId: null, cursor: 0, latest: 0, tasks: new Map(), origins: new Map(),
     events: [], selectedTask: null, focusTargets: new Map(), returnFocus: null, incomplete: false,
-    lost: 0, unlinked: 0, evicted: 0, controller: null, timer: 0, timeout: 0, epoch: 0,
-    supported: true, status: '等待任务活动', replay: [], replaySkipped: 0, replayFocus: null, replayAt: 0,
+    lost: 0, unlinked: 0, evicted: 0,
+    paused: false, status: '等待任务活动', replay: [], replaySkipped: 0, replayFocus: null, replayAt: 0,
     observeSocket: false, taskEdges: new Map() };
   const TASK_LIMIT = { tasks: 48, events: 512, perTask: 64, stages: 64, invocations: 128, origins: 512, replay: 48 };
   const CONTROL_TYPES = new Set(['start','end','turn_end','interrupt','speech_started','speech_stopped']);
-  let pollTimer = 0, pollController = null, pollTimeout = 0, pollEpoch = 0;
   let animationId = 0, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
   const short = (value, max = LIMIT.preview) => String(value ?? '').slice(0, max);
@@ -522,7 +521,6 @@
     }
     drawChart(); clientMetrics();
     buildScene();
-    if(runtime?.activity?.supported && activity.supported && !activity.controller && !activity.timer)pollActivity();
   }
   function drawChart() {
     text('sample-count', state.samples.length + ' snapshots');
@@ -534,44 +532,85 @@
     $('heap-chart-path').setAttribute('d', path);
     text('chart-scope', (state.runtime ? '真实快照 · ' : '历史快照 / 当前不可用 · ') + bytes(minimum) + ' — ' + bytes(maximum) + '，纵轴按采样范围缩放');
   }
-  function stopPoll() {
-    pollEpoch++; clearTimeout(pollTimer); clearTimeout(pollTimeout); pollTimer = 0; pollTimeout = 0;
-    if (pollController) pollController.abort();
-  }
-  async function pollRuntime() {
-    if (document.hidden || state.disposed || pollController) return;
-    const epoch = pollEpoch, controller = new AbortController(); pollController = controller;
-    pollTimeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const headers = $('token').value ? { Authorization: 'Bearer ' + $('token').value } : {};
-      const response = await fetch('/api/runtime', { headers, signal: controller.signal, cache: 'no-store', credentials: 'same-origin' });
-      if (epoch !== pollEpoch || document.hidden) return;
-      if (!response.ok) {
-        state.runtime = null; state.runtimeState = response.status === 401 ? 'auth' : 'offline';
-        text('runtime-status', response.status === 401 ? '需要访问令牌' : '状态接口不可用 · ' + response.status);
-        $('runtime-dot').className = 'error'; renderRuntime(null); return;
-      }
-      const data = await response.json();
-      if (epoch !== pollEpoch || document.hidden) return;
-      if (data.schemaVersion !== 1 || !Array.isArray(data.pipeline?.stages) || data.pipeline.stages.length > 64
-          || typeof data.runtime?.javaVersion !== 'string' || typeof data.runtime?.workerBackend !== 'string') throw new Error('unsupported runtime response');
-      state.runtime = data; state.runtimeState = 'online';
-      text('runtime-status', '运行时在线'); $('runtime-dot').className = 'live';
-      text('snapshot-time', 'SNAPSHOT ' + time()); renderRuntime(data);
-      expirePending(); clientMetrics();
-    } catch (_) {
-      if (epoch === pollEpoch && !document.hidden) {
-        state.runtime = null; state.runtimeState = 'offline';
-        text('runtime-status', '运行时离线 / 读取失败'); $('runtime-dot').className = 'error'; renderRuntime(null);
-      }
-    } finally {
-      if (pollController === controller) {
-        clearTimeout(pollTimeout); pollTimeout = 0; pollController = null;
-        if (!document.hidden && !state.disposed) pollTimer = setTimeout(pollRuntime, epoch === pollEpoch ? 1000 : 0);
-      }
+  // Own one fetch and one wakeup per endpoint. A retired read can still finish
+  // parsing JSON after abort. Only its original owner may publish or reschedule.
+  function jsonPoll(url, receive, failed) {
+    const timeoutMs = 5000;
+    let owner = null, timer = 0;
+    function stop() {
+      clearTimeout(timer); timer = 0;
+      const previous = owner;
+      owner = null;
+      previous?.abort();
     }
+    function schedule(delay) {
+      if (delay === null || document.hidden || state.disposed) return;
+      timer = setTimeout(() => { timer = 0; start(); }, delay);
+    }
+    function start() {
+      if (owner || timer || document.hidden || state.disposed) return;
+      const request = new AbortController();
+      owner = request;
+      const deadline = now() + timeoutMs;
+      function fail(status) {
+        if (owner !== request) return;
+        stop();
+        if (!document.hidden && !state.disposed) schedule(failed(status));
+      }
+      function current() {
+        if (owner !== request) return false;
+        if (document.hidden || state.disposed) stop();
+        else if (now() >= deadline) fail(0); // A timer task can run after a late promise.
+        return owner === request;
+      }
+      timer = setTimeout(() => fail(0), timeoutMs);
+      async function read() {
+        try {
+          const headers = $('token').value ? { Authorization: 'Bearer ' + $('token').value } : {};
+          const response = await fetch(url(), {headers, signal: request.signal, cache: 'no-store', credentials: 'same-origin'});
+          if (!current()) return;
+          if (!response.ok) { fail(response.status); return; }
+          const data = await response.json();
+          if (!current()) return;
+          const delay = receive(data);
+          if (owner !== request) return;
+          clearTimeout(timer); timer = 0; owner = null;
+          schedule(delay);
+        } catch (_) { fail(0); }
+      }
+      read();
+    }
+    return {start, stop};
   }
-  function refreshSoon() { stopPoll(); if (!document.hidden && !state.disposed) pollRuntime(); }
+
+  const runtimePoll = jsonPoll(() => '/api/runtime', data => {
+    if (data?.schemaVersion !== 1 || !Array.isArray(data.pipeline?.stages) || data.pipeline.stages.length > 64
+        || typeof data.runtime?.javaVersion !== 'string' || typeof data.runtime?.workerBackend !== 'string') {
+      throw new Error('unsupported runtime response');
+    }
+    state.runtime = data; state.runtimeState = 'online';
+    text('runtime-status', '运行时在线'); $('runtime-dot').className = 'live';
+    text('snapshot-time', 'SNAPSHOT ' + time()); renderRuntime(data);
+    expirePending(); clientMetrics();
+    if (data.activity?.supported === true) {
+      if (!activity.paused) activityPoll.start();
+    } else {
+      activityPoll.stop();
+    }
+    return 1000;
+  }, status => {
+    const denied = status === 401 || status === 403;
+    state.runtime = null; state.runtimeState = denied ? 'auth' : 'offline';
+    if (denied) {
+      activityPoll.stop();
+      resetActivity('活动接口需要访问令牌');
+      renderTasks();
+    }
+    text('runtime-status', denied ? '需要访问令牌' : status ? '状态接口不可用 · ' + status : '运行时离线 / 读取失败');
+    $('runtime-dot').className = 'error'; renderRuntime(null);
+    return 1000;
+  });
+  function refreshSoon() { runtimePoll.stop(); runtimePoll.start(); }
   function selectMode(mode) {
     if (mode !== 'audio' && (state.recording || state.recordPending)) stopRecording(false);
     $('mode').value = mode;
@@ -627,17 +666,26 @@
   function activityPreview(event) {
     return event.preview || (CONTROL_TYPES.has(event.frameType)?'CONTROL · '+event.frameType:'（空 '+event.frameType+'）');
   }
+  function clearTaskSelection() {
+    if (!activity.selectedTask) return;
+    activity.selectedTask = null;
+    activity.returnFocus = null;
+    $('task-detail').replaceChildren();
+    $('task-detail').hidden = true;
+    $('overview-fields').replaceChildren();
+    text('overview-title', '');
+  }
   function forgetSelectedTask(message) {
     if(!activity.selectedTask)return;
     const wasOpen=!$('overview-details').hidden;
-    activity.selectedTask=null;activity.returnFocus=null;scene.returnFocusId=null;
-    $('task-detail').replaceChildren();$('task-detail').hidden=true;$('overview-fields').replaceChildren();
+    clearTaskSelection();scene.returnFocusId=null;
     text('overview-title',message);text('overview-description','该任务已不在当前本地活动窗口。');
     $('overview-details').hidden=true;document.body.classList.remove('inspector-open');
     if(wasOpen&&state.view==='overview')$('scene-viewport').focus({preventScroll:true});
   }
   function resetActivity(message) {
     forgetSelectedTask(message);stopScene();
+    activity.streamId=null;activity.replayAt=0;
     activity.tasks.clear();activity.origins.clear();activity.events.length=0;activity.selectedTask=null;
     activity.replay.length=0;activity.replayFocus=null;activity.incomplete=false;activity.lost=0;activity.unlinked=0;
     activity.evicted=0;activity.replaySkipped=0;activity.returnFocus=null;activity.taskEdges.clear();
@@ -897,37 +945,39 @@
     }
     body.append(list);
   }
-  function stopActivity(){
-    activity.epoch++;clearTimeout(activity.timer);clearTimeout(activity.timeout);activity.timer=0;activity.timeout=0;
-    activity.controller?.abort();
-  }
-  async function pollActivity(){
-    if(document.hidden||state.disposed||activity.controller||!activity.supported)return;
-    const epoch=activity.epoch,after=activity.cursor,controller=new AbortController();activity.controller=controller;
-    activity.timeout=setTimeout(()=>controller.abort(),5000);
-    let delay=700;
-    try{
-      const headers=$('token').value?{Authorization:'Bearer '+$('token').value}:{};
-      const response=await fetch('/api/activity?after='+after,{headers,signal:controller.signal,cache:'no-store',credentials:'same-origin'});
-      if(epoch!==activity.epoch||document.hidden)return;
-      if(!response.ok){activity.status=response.status===401?'活动接口需要访问令牌':'活动接口暂不可用 · '+response.status;activity.supported=false;renderTasks();return;}
-      const data=normalizeActivity(await response.json());
-      if(epoch!==activity.epoch||document.hidden)return;
-      if(activity.streamId&&activity.streamId!==data.streamId||data.reset){
-        resetActivity('活动流重置，重新读取');activity.streamId=data.streamId;delay=0;renderTasks();return;
-      }
-      activity.streamId=data.streamId;ingestActivity(data);
-      if(data.nextCursor<data.latestSeq)delay=0;
-    }catch(_){if(epoch===activity.epoch&&!document.hidden){activity.status='无法读取任务活动；不生成模拟执行';renderTasks();delay=2000;}}
-    finally{
-      if(activity.controller===controller){clearTimeout(activity.timeout);activity.controller=null;activity.timeout=0;
-        if(!document.hidden&&!state.disposed&&activity.supported)activity.timer=setTimeout(pollActivity,epoch===activity.epoch?delay:0);}
+  const activityPoll = jsonPoll(() => '/api/activity?after=' + activity.cursor, payload => {
+    const data = normalizeActivity(payload);
+    if ((activity.streamId && activity.streamId !== data.streamId) || data.reset) {
+      const atStart = activity.cursor === 0;
+      resetActivity('活动流重置，重新读取');
+      activity.streamId = data.streamId;
+      renderTasks();
+      return atStart ? 2000 : 0;
     }
-  }
-  function refreshActivity(force=false){
-    stopActivity();activity.supported=force||state.runtime?.activity?.supported===true;
-    if(!activity.supported){activity.status='运行时尚未提供任务活动；客户端帧仍可调试';renderTasks();return;}
-    if(!document.hidden&&!state.disposed)pollActivity();
+    if (data.nextCursor < activity.cursor || data.nextCursor > data.latestSeq
+        || (data.nextCursor === activity.cursor && data.nextCursor < data.latestSeq)) {
+      throw new Error('invalid activity pagination');
+    }
+    activity.streamId = data.streamId;
+    ingestActivity(data);
+    return data.nextCursor < data.latestSeq ? 0 : 700;
+  }, status => {
+    if (status === 401 || status === 403) resetActivity('活动接口需要访问令牌');
+    else activity.status = status ? '活动接口暂不可用 · ' + status : '无法读取任务活动；不生成模拟执行';
+    activity.paused = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    renderTasks();
+    return activity.paused ? null : 2000;
+  });
+  function refreshActivity(force = false) {
+    activityPoll.stop();
+    if (force) activity.paused = false;
+    if (activity.paused) return;
+    if (!force && state.runtime?.activity?.supported !== true) {
+      activity.status = '运行时尚未提供任务活动；客户端帧仍可调试';
+      renderTasks();
+      return;
+    }
+    activityPoll.start();
   }
   function queueTaskReplay(task){
     activity.replay=task.events.filter(event=>event.phase==='enter'||event.phase==='transport_output_written')
@@ -1038,7 +1088,7 @@
     renderTasks();renderOverviewDetails();
   }
   function openOverview(id) {
-    activity.selectedTask=null;activity.returnFocus=null;$('task-detail').hidden=true;
+    clearTaskSelection();
     scene.returnFocusId = id;
     scene.selected = id; $('overview-details').hidden = false;
     document.body.classList.add('inspector-open'); renderOverviewDetails(); sceneMetrics();
@@ -1047,7 +1097,7 @@
   function closeOverview(restoreFocus = true) {
     const wasOpen = !$('overview-details').hidden;
     const returnNode = activity.focusTargets.get(activity.returnFocus) || scene.nodes.find(node => node.id === scene.returnFocusId)?.element;
-    activity.returnFocus=null;activity.selectedTask=null;$('task-detail').hidden=true;
+    clearTaskSelection();
     scene.returnFocusId = null;
     $('overview-details').hidden = true; document.body.classList.remove('inspector-open'); sceneMetrics();
     if (restoreFocus && wasOpen) returnNode?.focus({ preventScroll: true });
@@ -1291,7 +1341,13 @@
   };
   $('clear').onclick = () => { $('feed').replaceChildren(); state.recent.length = 0; renderRecent(); text('count', '0'); toast('时间线与详情记录已清空，会话计数保持不变'); };
   $('refresh-runtime').onclick = refreshSoon;
-  $('token').onchange = () => { refreshSoon(); refreshActivity(); };
+  $('token').onchange = () => {
+    activityPoll.stop();
+    activity.paused = false;
+    resetActivity('访问令牌已更新，等待运行时');
+    renderTasks();
+    refreshSoon();
+  };
   $('zoom-in').onclick = () => zoomBy(1.2); $('zoom-out').onclick = () => zoomBy(1 / 1.2); $('fit').onclick = fitGraph;
   $('motion').onclick = () => { state.motion = !state.motion; setMotion(); };
   reducedMotion.addEventListener('change', setMotion);
@@ -1448,11 +1504,11 @@
     setTimeout(() => URL.revokeObjectURL(url), 0); toast('YAML 已下载；补齐必要配置后重启服务端');
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { stopPoll(); stopActivity(); clearParticles(); stopScene(); cancelMedia(); }
+    if (document.hidden) { runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); cancelMedia(); }
     else { refreshSoon(); refreshActivity(); expirePending(); clientMetrics(); startScene(); }
     document.body.classList.toggle('motion-stopped', document.hidden || !state.motion || reducedMotion.matches);
   });
-  window.addEventListener('pagehide', () => { state.disposed = true; stopPoll(); stopActivity(); clearParticles(); stopScene(); disconnect(); clearTimeout(toastTimer); });
+  window.addEventListener('pagehide', () => { state.disposed = true; runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); disconnect(); clearTimeout(toastTimer); });
   window.addEventListener('pageshow', event => {
     if (event.persisted) { state.disposed = false; refreshSoon(); refreshActivity(); startScene(); }
   });

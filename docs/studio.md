@@ -69,6 +69,10 @@ The endpoint uses the existing bearer authentication, loopback Host validation a
 
 Snapshots are generated only on HTTP requests. Ordinary WebSocket connections have no activity processor wrappers or per-stage observation clocks. Browser observation and rendering have their own costs and are outside the recorded numeric-frame kernel benchmark.
 
+Studio gives each metadata and activity request its own 5 s deadline covering both response headers and JSON. Refreshing, hiding or leaving the page retires pending reads immediately. Late responses cannot change the display, move an activity cursor or start another retry. Restoring the page resumes observation without reconnecting the WebSocket or starting capture.
+
+Metadata retries after 1 s. Advertised activity polls after 700 ms, immediately follows pages that advance the cursor and retries failed reads, 408, 429 and server errors after 2 s at the last accepted cursor. Other 4xx responses pause the activity reader until explicit activity refresh or a token change. A token change or 401/403 on either endpoint clears task previews and resets the cursor. After a token change, Studio waits for a new snapshot advertising activity support.
+
 ## Optional activity API
 
 Connect to `/ws?observe=1` to record that connection. `/ws` and `/ws?observe=0` generate no activity events. Studio's **Record task activity** checkbox chooses this for the next connection. Recording is optional and implemented in the server adapter; it does not add a kernel domain contract or change frame payloads.
