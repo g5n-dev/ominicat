@@ -141,6 +141,12 @@ Java 17 coverage and SBOM passed 519 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 523 tests and 512 stress seeds. Java 21 passed 39 focused tests. Edge fixtures cover split code points, delimiter offsets, exactly 65536 UTF-16 units and one over the limit for both lines and events.
 
+## Multi-track recovery after a failed boundary
+
+Six failing cases in `TranscriptionRecoveryTest` reproduced stale audio, retained byte charges and unintended uploads both during direct reuse and after successful failover in a session. When an upload or its downstream consumer fails, the transcriber now clears unsent tracks before propagating the original failure. It keeps accepted timelines, attempted sequence numbers and already delivered transcripts. A failed session still terminates. This change introduces no automatic retry.
+
+Java 17 coverage and SBOM passed 529 tests and 512 stress seeds. Java 21 passed 34 focused tests. Local HTTP fixtures hold a timed-out response open during the next turn, compare exact WAV payloads and timestamps, inject a second-track 503 at each of `TURN_END`, `SPEECH_STOPPED` and `END`, and fail a downstream sink. No external service was called.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
