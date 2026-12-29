@@ -75,6 +75,8 @@ stages:
 
 支持变量 `role`、`context`、`instruction`、`transcript`、`speaker` 与 `history`。未知变量名会在创建阶段时失败。历史使用 `speaker: text` 行；为适应 `maxPromptChars`，必要时丢弃最旧的完整行。最新轮次或静态模板无法容纳时会明确报错。`Processor.onInterrupt()` 在串行化的会话中断边界清空提示历史与去重状态。评估器跨中断保留已提交转写窗口。
 
+每个处理器只编译一次模板。字符数按 UTF-16 代码单元计算。所有 `history` 占位符使用同一段历史后缀，并为每次出现预留空间。变量值按字面插入，固定内容和 `transcript` 的展开长度在渲染前检查。渲染失败仍保留已提交的最终转写片段。
+
 ## Java 扩展点
 
 ```java

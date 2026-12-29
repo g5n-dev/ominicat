@@ -24,6 +24,11 @@ BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 WORKLOADS = {
+    'prompt': dict(fixture='PromptRenderProbe', method='render', parameter='scenario',
+                   scenarios=[f'{n}-{history}' for n in [32, 256, 10000] for history in ['none', 'full', 'trimmed']],
+                   variants={'A': None, 'B': None}, source=CONVERSATION + 'PromptTemplateProcessor.java',
+                   shared=[CONVERSATION + 'ConversationWindow.java'], extra=CONVERSATION + 'PromptTemplate.java',
+                   helpers=['PromptCostProbe.java']),
     'literal': dict(fixture='LiteralEvaluationProbe', method='evaluate', parameter='scenario',
                     scenarios=['ascii', 'han', 'mixed', 'early', 'late', 'restore-256', 'restore-10000',
                                'han-10000', 'mixed-10000'],
@@ -83,8 +88,12 @@ def source_files(spec, side):
     return paths
 
 
+def fixture_files(spec):
+    return [spec['fixture'] + '.java', 'DeploymentProbe.java', *spec.get('helpers', [])]
+
+
 def fingerprints(base, spec):
-    files = {name: sha(FIXTURES / name) for name in (spec['fixture'] + '.java', 'DeploymentProbe.java')}
+    files = {name: sha(FIXTURES / name) for name in fixture_files(spec)}
     variants = {}
     for side, root in [('A', base), ('B', ROOT)]:
         sources = source_files(spec, side)
@@ -195,7 +204,7 @@ def summarize(data):
             raise ValueError('missing workload source hash')
         values.extend([artifacts['jar'], *artifacts['sources'].values()])
     if (hashes['variants']['A']['jar'] == hashes['variants']['B']['jar']
-            or set(hashes['fixture']) != {spec['fixture'] + '.java', 'DeploymentProbe.java'}
+            or set(hashes['fixture']) != set(fixture_files(spec))
             or any(len(x) != 64 or set(x) - set('0123456789abcdef') for x in values)):
         raise ValueError('invalid fingerprints')
     for row, (block, side) in zip(data['rows'], schedule(spec), strict=True):

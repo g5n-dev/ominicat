@@ -75,6 +75,8 @@ stages:
 
 Supported variables are `role`, `context`, `instruction`, `transcript`, `speaker` and `history`. Unknown variable names fail when the stage is created. History uses `speaker: text` lines. It drops the oldest complete lines when necessary to fit `maxPromptChars`; a latest turn or static template that cannot fit causes an explicit error. `Processor.onInterrupt()` clears prompt history and deduplication state at the serialized session interruption boundary. The evaluator retains its committed transcript window across an interruption.
 
+The template is compiled once per processor. The character limit counts UTF-16 code units. All occurrences of `history` receive the same suffix, with space budgeted for every occurrence. Values are inserted literally. Fixed content and `transcript` expansions are checked before rendering. A failed render retains the committed segment in the same way as other final transcripts.
+
 ## Java extension points
 
 ```java

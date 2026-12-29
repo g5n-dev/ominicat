@@ -8,6 +8,8 @@
 
 ## 已验证的提示词渲染增量
 
+下方 Linux 数据记录历史变更。后续在另一台主机上的测量见[预编译提示词模板](#预编译提示词模板)。
+
 原提示词路径调用 `ConversationWindow.snapshot()` 只为获取轮次，却同时重算了区间并集及逐说话人统计。它先拼出全部保留历史再丢弃旧行，即使模板没有引用历史也会如此。生成相同提示词并不需要这些工作。
 
 优化后读取只含轮次的不可变快照，在构造时缓存历史占位符数量，只构建能放入字符预算的完整历史后缀。模板不使用历史时，检查基础提示长度后直接返回。转写保留、去重、异常消息、中断、UTF-16 预算与单遍替换维持现有行为；公开评估快照仍计算完整指标。
@@ -423,6 +425,34 @@ python3 scripts/paired_turns.py reports/performance-audit/literal-search-2026-12
 git worktree add --detach reports/local/board-base 3407f4b1374114ec38d0a0dfaf5deb6d8f02a701
 python3 scripts/paired_studio.py reports/local/board.json --base reports/local/board-base --browser "$CHROME"
 python3 scripts/paired_studio.py reports/performance-audit/studio-board-2026-12-29/browser.json
+```
+
+## 预编译提示词模板
+
+上方的 Linux 报告对应历史版本。本次用 `PromptRenderProbe` 调用同一 `PromptCostProbe`。每次操作接纳一条新最终转写、淘汰最旧发言、渲染提示词并校验完整字符串。每条输入有 32 个字符和唯一片段 ID。三种配置分别省略历史、渲染全部历史或将提示词限制为 256 个字符。收尾核对最终窗口、淘汰计数与重置结果。构造及初始填充不计时。
+
+基线 `04b1ea4`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/prompt-template-2026-12-29/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `32-none` | 975.48 [969.07–989.15] | 115.96 [113.73–119.26] | 8.41× [8.23–8.54] | 2248.04 → 600.01 |
+| `32-full` | 5569.79 [5479.06–5757.77] | 852.72 [841.43–871.86] | 6.53× [6.49–6.61] | 14700.26 → 3565.37 |
+| `32-trimmed` | 2516.71 [2462.56–2587.81] | 178.62 [173.71–189.61] | 14.09× [13.81–14.32] | 5408.12 → 864.01 |
+| `256-none` | 989.88 [975.33–1023.70] | 124.08 [120.58–130.19] | 7.98× [7.88–8.10] | 2248.05 → 600.01 |
+| `256-full` | 29281.23 [28664.66–30304.85] | 5508.79 [5403.70–5785.79] | 5.32× [5.27–5.41] | 83785.38 → 25152.26 |
+| `256-trimmed` | 2715.54 [2692.71–2741.77] | 186.09 [181.81–198.03] | 14.60× [14.29–14.77] | 7200.13 → 864.01 |
+| `10000-none` | 1146.66 [1127.67–1168.42] | 126.99 [124.18–130.93] | 9.03× [8.89–9.20] | 2248.09 → 600.01 |
+| `10000-full` | 928841.63 [920064.63–962549.22] | 189613.21 [184850.03–202000.41] | 4.90× [4.84–4.97] | 2824746.06 → 949646.50 |
+| `10000-trimmed` | 15208.74 [15065.48–15427.85] | 188.61 [184.65–195.57] | 80.63× [80.04–81.08] | 85153.18 → 904.01 |
+
+处理器负责转写接纳与中断，不可变模板只解析一次占位符，用 64 位整数检查固定内容与转写的展开长度，并在同一个构造器中生成输出。只收集能在全部历史占位符中放下的最新连续完整行。完整历史仍需做与输出长度成比例的工作。输出上限 256 字符时，保留 256 轮与 10000 轮的加速比分别为 14.60× 和 80.63× [80.04–81.08]，后者分配量从 85153 降至 904 B/op。完整输出 10000 轮时加速比为 4.90×，分配量为 2759 → 927 KiB/op。测量包括完整输出比对，不含模型推理。
+
+```sh
+git worktree add --detach reports/local/prompt-base 04b1ea4109c6a2c238fa4c575cf0c529adbd705d
+(cd reports/local/prompt-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/prompt.json --base reports/local/prompt-base --collect prompt
+python3 scripts/paired_workload.py reports/performance-audit/prompt-template-2026-12-29/paired.json
 ```
 
 ## 其余优化候选
