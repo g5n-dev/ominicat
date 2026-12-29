@@ -482,6 +482,34 @@ python3 scripts/paired_workload.py reports/local/journal.json --base reports/loc
 python3 scripts/paired_workload.py reports/performance-audit/activity-journal-2026-12-29/paired.json
 ```
 
+## Bounded SSE line parsing
+
+`SseStreamProbe` opens a synthetic response, decodes strict UTF-8, assembles events, parses JSON, checks every emitted delta in order and requires `[DONE]`. Each operation processes a complete response. The one-event case has a single ASCII delta. The next four cases have 128 events with ASCII, Unicode and CR, seven-byte fragments and CRLF, or two data lines per event. Each long-input case contains eight deltas and either a 32 KiB comment per event or 16 KiB of text per event. Divide B/op by each event count for amortized allocation. This benchmark excludes HTTP, provider wait and model generation.
+
+Baseline `94d921a` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/sse-stream-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 1989.23 [1942.88–2023.73] | 1212.44 [1158.91–1254.62] | 1.64× [1.57–1.72] | 27776.02 → 26877.35 |
+| `ascii` | 129358.13 [125551.49–134387.35] | 47953.50 [44569.63–49014.76] | 2.70× [2.64–2.80] | 314361.53 → 246432.57 |
+| `unicode-cr` | 140839.05 [127453.97–175429.03] | 56900.46 [52719.70–59079.77] | 2.48× [2.27–2.65] | 392177.66 → 265000.67 |
+| `fragmented` | 156692.66 [147123.31–169008.73] | 71628.67 [67503.15–75767.60] | 2.19× [2.00–2.36] | 391145.85 → 265000.85 |
+| `multiline` | 154803.27 [146267.57–165661.79] | 48701.12 [42829.48–54533.99] | 3.18× [3.06–3.28] | 347273.82 → 246456.57 |
+| `comment-32k` | 3513642.91 [3147169.82–4488444.30] | 116136.83 [112211.11–126495.85] | 30.37× [25.84–34.22] | 899449.62 → 40862.70 |
+| `payload-16k` | 1714932.57 [1650334.99–1807865.16] | 196700.64 [189617.26–209749.07] | 8.72× [8.42–9.12] | 1010762.94 → 433026.33 |
+
+The reader owns delimiter state across chunks. A CR terminates the line immediately. It counts ignored comments without copying them, reads complete lines in place and reuses one bounded array for split fields. The lexer checks line and combined event limits. The chat parser retains JSON, delta emission and completion. One delta measured 1.64× [1.57–1.72]. For 128 deltas the ASCII, Unicode CR and fragmented cases measured 2.70×, 2.48× [2.27–2.65] and 2.19×. With long comments and large text the ratios were 30.37× and 8.72×. Large text used 987 → 423 KiB/op. A separate loopback run of `SseCrStreamingSoakIT` on each revision required each of 6000 Unicode deltas before the next producer write over 60 seconds, a single turn boundary, and completion before producer EOF. Both passed. These checks establish delivery and ordering. The producer controls the rate.
+
+The [first candidate](../reports/performance-audit/sse-stream-2026-12-29/initial.json) joined split lines with a new builder for each field. It measured 13.39× for long comments but increased allocation, 878 → 1182 KiB/op. The final table compares the bounded lexer directly to the same baseline. Counting comments in place changed that result to 878 → 40 KiB/op. The two experiments used 84 fresh JVMs each.
+
+```sh
+git worktree add --detach reports/local/sse-base 94d921a70b561d84ac01f454af7c5a39eba804d3
+(cd reports/local/sse-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/sse.json --base reports/local/sse-base --collect sse
+python3 scripts/paired_workload.py reports/performance-audit/sse-stream-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
@@ -489,7 +517,6 @@ python3 scripts/paired_workload.py reports/performance-audit/activity-journal-20
 | Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
 | Outbound wire representations | [Frame encoding](../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java) creates a JSON tree, Base64 data and a string before the [transport](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) measures UTF-8 bytes and creates the network frame. | Isolate text/audio/image encoding before trying an internal byte-oriented path. Preserve public encoding, Unicode, exact byte limits, ordering and buffer release. Keep immutable input snapshots. |
 | Transcription request copies | [Transcription buffering](../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java) copies PCM through temporary chunks, accumulation, WAV and multipart materialization. Source inspection identifies at least six payload-length copies before upload, excluding growth, immutable input construction and HTTP internals. This is a copy count, not measured allocation or RSS. | Separate append, WAV and complete request construction with exact byte oracles, stream isolation, interruption and near-limit inputs. Preserve defensive ownership. |
-| SSE parsing | [Chat parsing](../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java) performs character scanning, line/event assembly and JSON-tree parsing for streamed text. | In-memory UTF-8 event fixtures with fragmented reads, per-event allocation and first-event delivery. Retain strict decoding, limits, cancellation, CR handling and the explicit completion marker. |
 | Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
 
 ## Acceptance and follow-up

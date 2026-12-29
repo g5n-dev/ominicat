@@ -482,6 +482,34 @@ python3 scripts/paired_workload.py reports/local/journal.json --base reports/loc
 python3 scripts/paired_workload.py reports/performance-audit/activity-journal-2026-12-29/paired.json
 ```
 
+## 有界 SSE 行解析
+
+`SseStreamProbe` 打开合成响应，严格解码 UTF-8，组装事件、解析 JSON、逐条校验输出顺序与文本，要求收到 `[DONE]`。每次操作处理一份完整响应。单事件用例含一条 ASCII 增量。接下来的四项各含 128 条事件，分别测量 ASCII、Unicode 与 CR、七字节分片与 CRLF 以及每事件两条数据行。两项长输入各有八条增量，每条附 32 KiB 注释或含 16 KiB 文本。B/op 除以各自事件数即为每事件摊销分配。基准不含 HTTP、提供方等待与模型生成。
+
+基线 `94d921a`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/sse-stream-2026-12-29/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 1989.23 [1942.88–2023.73] | 1212.44 [1158.91–1254.62] | 1.64× [1.57–1.72] | 27776.02 → 26877.35 |
+| `ascii` | 129358.13 [125551.49–134387.35] | 47953.50 [44569.63–49014.76] | 2.70× [2.64–2.80] | 314361.53 → 246432.57 |
+| `unicode-cr` | 140839.05 [127453.97–175429.03] | 56900.46 [52719.70–59079.77] | 2.48× [2.27–2.65] | 392177.66 → 265000.67 |
+| `fragmented` | 156692.66 [147123.31–169008.73] | 71628.67 [67503.15–75767.60] | 2.19× [2.00–2.36] | 391145.85 → 265000.85 |
+| `multiline` | 154803.27 [146267.57–165661.79] | 48701.12 [42829.48–54533.99] | 3.18× [3.06–3.28] | 347273.82 → 246456.57 |
+| `comment-32k` | 3513642.91 [3147169.82–4488444.30] | 116136.83 [112211.11–126495.85] | 30.37× [25.84–34.22] | 899449.62 → 40862.70 |
+| `payload-16k` | 1714932.57 [1650334.99–1807865.16] | 196700.64 [189617.26–209749.07] | 8.72× [8.42–9.12] | 1010762.94 → 433026.33 |
+
+读取器负责跨分块分隔符状态，收到 CR 立即结束当前行。注释只计数不复制，缓冲区内的完整行直接使用原位置，跨分块字段复用一个有界数组。读取器检查行和合并事件上限。聊天解析器保留 JSON、增量输出和结束处理。单条增量测得 1.64× [1.57–1.72]。128 条增量的 ASCII、Unicode 配合 CR、分片场景分别为 2.70×、2.48× [2.27–2.65] 和 2.19×。长注释和大段文本的加速比分别为 30.37× 和 8.72×，大段文本的分配量为 987 → 423 KiB/op。两版分别通过独立的 `SseCrStreamingSoakIT` 回环验证，在 60 秒内逐条核对 6000 条 Unicode 增量均在下次写入前送达，只有一个轮次边界，且在生产端关闭前完成。此项验证交付与顺序，速率由生产端控制。
+
+[初版](../../reports/performance-audit/sse-stream-2026-12-29/initial.json)逐字段使用临时构造器拼接跨缓冲区的行，长注释场景为 13.39×，但分配量上升，878 → 1182 KiB/op。表格直接对比最终读取器与同一基线。注释就地计数后该场景的分配量为 878 → 40 KiB/op。两次实验各使用 84 个独立 JVM。
+
+```sh
+git worktree add --detach reports/local/sse-base 94d921a70b561d84ac01f454af7c5a39eba804d3
+(cd reports/local/sse-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/sse.json --base reports/local/sse-base --collect sse
+python3 scripts/paired_workload.py reports/performance-audit/sse-stream-2026-12-29/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
@@ -489,7 +517,6 @@ python3 scripts/paired_workload.py reports/performance-audit/activity-journal-20
 | 会话／异步调用分配 | [会话派发](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)仍使用捕获的续接对象和作用域接收器。上方仅针对直接调用的表示变更没有改变该路径；单凭采样不能得到每操作分配量。 | 匹配的普通帧／信封外部回调探针，保留有界工作、取消、代次栅栏和引用释放，并采集配对耗时／分配证据。不能将直接调用结果扩展到这些路径；媒体构造也需要独立探针。 |
 | 出站线协议中间表示 | [帧编码](../../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java)创建 JSON 树、Base64 与字符串，随后[传输层](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)计算 UTF-8 字节并创建网络帧。 | 先隔离文本／音频／图像编码，再试内部字节输出路径。保留公开编码、Unicode、精确字节上限、顺序和缓冲释放；保留不可变输入快照。 |
 | 转写请求复制 | [转写缓冲](../../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java)使 PCM 经过临时块、累积缓冲、WAV 与 multipart 实体化。源码至少可确认上传前六次载荷长度的复制，不含扩容、不可变输入构造和 HTTP 内部。这是复制次数，不是实测分配或 RSS。 | 分开测追加、WAV 及完整请求构造，逐字节验证输出，并检查流隔离、中断及接近上限的输入。保留防御性所有权。 |
-| SSE 解析 | [聊天解析](../../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java)对流式文本逐字符扫描、组装行／事件，并解析 JSON 树。 | 用内存 UTF-8 事件及碎片化读取测每事件分配和首事件交付。保留严格解码、限制、取消、CR 处理和显式完成标记。 |
 | 传输刷出合并 | [传输写入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)仍逐条刷出输出。 | 分别测量单条及突发流量。保持输出顺序和字节预留，检查单帧尾延迟。 |
 
 ## 验收与后续

@@ -206,6 +206,41 @@ class PairedWorkloadTest(unittest.TestCase):
                 self.assertEqual(data['hashes']['variants']['B']['sources'],
                                  probe['hashes']['variants']['B']['sources'])
 
+    def test_sse_revisions_share_one_baseline_and_one_fixture(self):
+        root = workload.ROOT / 'reports/performance-audit/sse-stream-2026-12-29'
+        initial, revised = [workload.parse_json(p.name, workload.privacy_check(p.name, p.read_bytes()))
+                            for p in [root / 'initial.json', root / 'paired.json']]
+        for sample in [initial, revised]:
+            self.assertEqual('sse', sample['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(sample)
+        self.assertEqual(initial['hashes']['variants']['A'], revised['hashes']['variants']['A'])
+        self.assertEqual(initial['hashes']['fixture'], revised['hashes']['fixture'])
+        self.assertNotEqual(initial['hashes']['variants']['B'], revised['hashes']['variants']['B'])
+
+    def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
+        matrix = {
+            'sse': ('sse-stream', 7),
+        }
+        for key, (label, count) in matrix.items():
+            with self.subTest(workload=key):
+                path = workload.ROOT / f'reports/performance-audit/{label}-2026-12-29/paired.json'
+                data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+                self.assertEqual(key, data['workload'])
+                with redirect_stdout(StringIO()):
+                    workload.summarize(data)
+                self.assertEqual(12, len(data['rows']))
+                for row in data['rows']:
+                    self.assertEqual(count, len(row['cases']))
+                for side in 'AB':
+                    altered = copy.deepcopy(data)
+                    altered['hashes']['variants'][side]['sources'].popitem()
+                    with self.assertRaises(ValueError):
+                        workload.summarize(altered)
+                data['rows'][-1]['cases'].popitem()
+                with self.assertRaises(ValueError):
+                    workload.summarize(data)
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),
