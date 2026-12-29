@@ -86,6 +86,8 @@ The transport does not synthesize a `turn_end`. Send needed application boundari
 
 An `end` signal is not a barrier for independent asynchronous provider callbacks: it may reach a downstream stage before a delayed callback result. Graceful session completion waits for accepted asynchronous operations and their queued continuations. A stage requiring a complete-turn aggregate must coordinate its own operation completion before emitting a boundary; the transport cannot infer that relationship.
 
+The optional `drainTimeoutSeconds` applies only to an accepted `end`. Expiry requests cancellation and a WebSocket `1011` close, even when pings keep the connection active. With the default `0`, the server sets no drain timer. Idle and output limits remain independent.
+
 Cancellation scopes are `request`, `turn` and `session`. The linear WebSocket driver does not maintain an owned request/turn index and does not broaden a scoped `cancel` into an unconditional session interruption. Use `interrupt` for the transport's implemented interruption behavior. Identity fields do not permit cancelling a different socket's work.
 
 For an open session, the interrupt acknowledgment follows output that was already submitted to Netty. Output still being encoded from the invalidated generation is discarded before byte reservation and write submission, including output that exceeds the configured limit. The acknowledgment confirms logical invalidation. A close frame submitted by the server follows already queued acknowledgments. Worker reset and provider cleanup proceed cooperatively, and already submitted output or external effects can still take effect. Clients manage their own playout buffers. Studio stops local playback when it requests an interruption and can also trigger an interruption from capture energy while recording and playing a reply. See [Studio controls](studio.md).
@@ -121,7 +123,7 @@ Outgoing JSON messages are individually limited to `maxFrameBytes`. Pending data
 | Completed pipeline or client closure | WebSocket `1000` |
 | Unsupported binary input | WebSocket `1003` |
 | Oversized/invalid WebSocket input or idle timeout | WebSocket `1009` |
-| Processor initialization/execution or output failure | WebSocket `1011` |
+| Processor initialization/execution failure, output failure or drain timeout | WebSocket `1011` |
 | Output exceeds the message/pending-byte budget or channel is nonwritable | WebSocket `1013` |
 | Maximum active sessions reached | HTTP `503`, before upgrade |
 | Missing/invalid configured bearer token | HTTP `401` |

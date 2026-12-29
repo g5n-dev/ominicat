@@ -58,7 +58,7 @@ Studio 使用服务端管理的 WebSocket 会话和调用方关联 ID 对任务�
 | 字段 | 内容 |
 | --- | --- |
 | `pipeline` | 有序阶段 ID、索引与插件类型；`editable: false`、`nodeTracing: false` |
-| `config` | 容量和空闲／消息／输出限制的白名单 |
+| `config` | 容量和空闲、排空、消息、输出限制的白名单 |
 | `security` | 是否要求 bearer 鉴权，不包含 token 值或环境变量引用 |
 | `activity` | 是否支持按连接选择启用活动记录 |
 | `runtime` | Java 版本、工作线程后端、处理器数量与 JVM 运行时长 |

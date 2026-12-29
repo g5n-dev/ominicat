@@ -307,6 +307,22 @@ async function paint(h, frames = 1) {
   }
 }
 
+test('local YAML draft preserves the configured drain deadline and tolerates older servers', async t => {
+  for (const seconds of [0, 17, undefined]) {
+    const h = await harness({runtime() {
+      const value = runtime();
+      if (seconds !== undefined) value.config.drainTimeoutSeconds = seconds;
+      return value;
+    }});
+    t.after(() => h.dispose());
+    await h.element('reset-config').click(); await settle();
+    const yaml = h.element('config-draft').value;
+    assert.match(yaml, /^idleTimeoutSeconds: 60$/m);
+    if (seconds === undefined) assert.doesNotMatch(yaml, /drainTimeoutSeconds/);
+    else assert.ok(yaml.includes('drainTimeoutSeconds: ' + seconds + '\n'));
+  }
+});
+
 test('late microphone permission cannot capture into a replacement session; disconnect stops playback', async t => {
   const h = await harness(); t.after(() => h.dispose());
   h.element('token').value = 'synthetic-token-✓';

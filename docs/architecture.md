@@ -103,6 +103,8 @@ Generation checks reject stale continuation admission and gate downstream entry.
 
 An accepted `END` keeps its drain behavior. In that state an interrupt acknowledgment confirms receipt. Open-session acknowledgment confirms logical invalidation, while worker reset, provider cleanup and client playout have their own completion boundaries. See the [WebSocket protocol](protocol.md#controls-cancellation-and-failure-events).
 
+The WebSocket handler may arm a single `drainTimeoutSeconds` deadline after accepting `END`. This is connection policy. The timer belongs to the channel event loop. Processor completion and timeout compete for one terminal close. A deadline initiates cancellation, while admission waits for both channel inactivity and processing cleanup. The kernel keeps its ordinary `finish()` behavior.
+
 Transport lifetime is separate. A raw TCP connection slot returns on channel close. An admitted WebSocket session slot returns once, only after both socket inactivity and worker cleanup have been reported. Closing a socket alone does not free that session capacity. A Netty write future returning payload-byte reservations also does not prove that the peer consumed the message.
 
 ### HTTP adapters and response ownership

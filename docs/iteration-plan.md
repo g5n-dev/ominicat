@@ -69,6 +69,12 @@ Before this change, a slow first branch and two subsequent waits produced a queu
 
 Java 17 coverage and SBOM verification passed 476 tests with 512 stress seeds. Java 21 passed 28 targeted tests. The [paired measurements](performance-audit.md#parallel-cancellation-and-ordered-join) check order and allocation across six workloads. All six allocated less, including 2027 → 1297 B/op at four branches with one frame each. Timing varied substantially.
 
+## WebSocket drain deadline
+
+After accepted `end`, an unfinished asynchronous callback could hold a session indefinitely while pings renewed the idle deadline. An optional `drainTimeoutSeconds` now requests cancellation once and closes with `1011`. Default `0` preserves existing behavior. Rejected commands start no deadline. Later messages cannot renew it. Both existing Java constructors remain available. Record patterns that enumerate components must account for the additional field.
+
+Java 17 coverage and SBOM verification passed 481 tests with 512 stress seeds. Java 21 passed 32 focused tests. Real socket cases cover a stalled emitter, repeated controls and pings, a rejected command and retry, disabled timeout, failure counts and admission held during noncooperative cleanup. The [loopback control](performance-audit.md#websocket-drain-deadline) covers 4608 successful measured drains. A timeout starts cancellation. A processor that ignores interruption can still delay cleanup and slot release.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

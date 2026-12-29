@@ -192,6 +192,28 @@ python3 scripts/paired_workload.py reports/local/parallel.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/parallel-recovery-2026-12-29/paired.json
 ```
 
+## WebSocket drain deadline
+
+Compare baseline `1c3f221` (A), the candidate with the default disabled timer (B) and the same candidate with `drainTimeoutSeconds: 5` (C). One [synthetic loopback client](../validation/drain/GracefulDrain.java) opens a real WebSocket and sends `end`. The processor waits for the client to receive a pong before it can finish. This forces the server to return from handling the accepted command with work pending. Each iteration checks the pong, exact end echo, `1000` close and zero remaining connections, sessions, reservations, workers and pending bytes.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 256 MiB heap and 128 MiB direct-memory limit. Each of 18 fresh JVMs runs 96 warmup sessions and 256 measured sessions. The [observations and SHA-256 fingerprints](../reports/performance-audit/websocket-drain-2026-12-29/paired.json) include three crossover blocks, ABCCBA, BCAACB and CABBAC. Entries are the mean and range of six fork results. Time, CPU and allocation include the client, upgrade, drain and resource checks in the same JVM. Percentiles cover the client interval from sending `end` to receiving the close. The probe measures successful drains. It does not measure provider latency or the duration of a stuck cleanup.
+
+| Case | µs/session | CPU µs/session | B/session | End P50 µs | End P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 2506.11 [2203.19–2773.26] | 3077.81 [2828.32–3262.68] | 44362.33 [44321.00–44395.41] | 864.79 [790.79–940.71] | 5148.62 [3761.00–6604.75] |
+| B | 2093.24 [1807.83–2535.11] | 2988.33 [2661.43–3129.32] | 44394.18 [44352.66–44427.62] | 742.24 [652.04–817.83] | 5760.30 [2633.00–16594.04] |
+| C | 2383.84 [1846.54–2946.70] | 3051.88 [2868.48–3437.29] | 44453.18 [44397.69–44503.00] | 829.92 [696.83–1005.50] | 4812.65 [2272.00–9037.12] |
+
+All 4608 measured sessions drained. The switch buys a bounded wait for cooperative shutdown. Read the spread before attributing a cost to timer management.
+
+```sh
+git worktree add --detach reports/local/drain-base 1c3f2211d82e63f2a940052f650e01285b6ed4c7
+(cd reports/local/drain-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 validation/drain.py reports/local/drain.json --base reports/local/drain-base
+python3 validation/drain.py reports/performance-audit/websocket-drain-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
