@@ -24,6 +24,11 @@ BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 WORKLOADS = {
+    'pressure': dict(fixture='FullQueueProbe', method='reject', parameter='capacity', worker_teardown=True,
+                     scenarios=['1', '64', '65536'], variants={'A': None, 'B': None}, source=CORE + 'WorkerThreads.java'),
+    'worker': dict(fixture='TaskCancellationProbe', method='roundTrip', parameter='scenario', worker_teardown=True,
+                   scenarios=['single', 'batch-64', 'cancel-1', 'cancel-64', 'reverse-1024'],
+                   variants={'A': 'legacy', 'B': 'reclaim'}, source=CORE + 'WorkerThreads.java'),
     'evaluation': dict(fixture='EvaluationProbe', method='evaluate', parameter='scenario',
                        scenarios=['early', 'late', 'absent', 'missing', 'ratio', 'turn-256', 'turn-10000',
                                   'dense-10000', 'repeat-10000'],

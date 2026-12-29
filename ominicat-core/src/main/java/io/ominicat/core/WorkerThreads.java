@@ -7,11 +7,13 @@ import java.util.Objects;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -74,6 +76,9 @@ public final class WorkerThreads {
     /**
      * Create a fixed-parallelism, bounded-queue executor. Saturation rejects with
      * RejectedExecutionException. Limits apply on both platform and virtual backends.
+     * Cancelled direct submissions are reclaimed before rejecting a full queue.
+     * A timed Future.get alone does not cancel work. External wrappers retain their
+     * own delivery semantics.
      */
     public static TaskExecutor executor(String prefix, int parallelism, int queueCapacity) {
         if (parallelism < 1) throw new IllegalArgumentException("parallelism must be positive");
@@ -88,12 +93,18 @@ public final class WorkerThreads {
      */
     public static final class TaskExecutor extends AbstractExecutorService implements AutoCloseable {
         private final ThreadPoolExecutor delegate;
+        private final SubmissionQueue queue;
         private TaskExecutor(int parallelism, int queueCapacity, ThreadFactory factory) {
+            queue = new SubmissionQueue(queueCapacity);
             delegate = new ThreadPoolExecutor(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
-                    new ArrayBlockingQueue<>(queueCapacity), factory, new ThreadPoolExecutor.AbortPolicy());
+                    queue, factory, new ThreadPoolExecutor.AbortPolicy());
         }
-        @Override protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) { return new SubmittedTask<>(task); }
-        @Override protected <T> RunnableFuture<T> newTaskFor(Runnable task, T value) { return new SubmittedTask<>(task, value); }
+        @Override protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
+            return queue.future(task);
+        }
+        @Override protected <T> RunnableFuture<T> newTaskFor(Runnable task, T value) {
+            return queue.future(Executors.callable(task, value));
+        }
         @Override public void execute(Runnable task) { delegate.execute(task); }
         // For owned execute() tasks that must relinquish their bounded slots on cancellation.
         void removeQueued(Runnable task) { delegate.remove(task); }
@@ -123,9 +134,52 @@ public final class WorkerThreads {
         }
     }
 
-    private static final class SubmittedTask<T> extends FutureTask<T> {
+    /**
+     * Coalesce cancellations into one bounded sweep on pressure. Removing each
+     * task from the array on cancellation could make a timed batch quadratic.
+     */
+    private static final class SubmissionQueue extends ArrayBlockingQueue<Runnable> {
+        private static final long serialVersionUID = 1L;
+        // For short queues, bound the scan directly and keep the normal future
+        // layout. Larger queues use one shared hint to avoid scans on every rejection.
+        private static final int DIRECT_SCAN_LIMIT = 128;
+        private final AtomicBoolean cancelled;
+
+        SubmissionQueue(int capacity) {
+            super(capacity);
+            cancelled = capacity > DIRECT_SCAN_LIMIT ? new AtomicBoolean() : null;
+        }
+
+        <T> SubmittedTask<T> future(Callable<T> task) {
+            return cancelled == null ? new SubmittedTask<>(task) : new TrackedTask<>(task, cancelled);
+        }
+
+        @Override public boolean offer(Runnable next) {
+            if (super.offer(next)) return true;
+            // Other full-queue submitters wait for the sweep before retrying.
+            synchronized (this) {
+                if (cancelled == null || cancelled.getAndSet(false)) {
+                    removeIf(task -> task instanceof SubmittedTask<?> submitted && submitted.isCancelled());
+                }
+                return super.offer(next);
+            }
+        }
+    }
+
+    private static class SubmittedTask<T> extends FutureTask<T> {
         SubmittedTask(Callable<T> task) { super(task); }
-        SubmittedTask(Runnable task, T value) { super(task, value); }
+    }
+
+    private static final class TrackedTask<T> extends SubmittedTask<T> {
+        // A retained future can keep this small signal, never the pool or queue.
+        private final AtomicBoolean cancelled;
+        TrackedTask(Callable<T> task, AtomicBoolean cancelled) {
+            super(task);
+            this.cancelled = cancelled;
+        }
+        @Override protected void done() {
+            if (isCancelled()) cancelled.set(true);
+        }
     }
 
     private static String prefix(String prefix) {
