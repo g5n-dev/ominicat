@@ -99,6 +99,12 @@ The [bounded executor retry](performance-audit.md#cancelled-executor-submissions
 
 Java 17 coverage and SBOM passed 509 tests and 512 stress seeds. Java 21 passed 47 targeted tests. Controls cover queue capacities 1, 64, 128, 129, 1024 and 65536, external completion wrappers, both cancellation modes, timed batches, FIFO order, queue limits, interruption and shutdown.
 
+## Literal search and index construction
+
+[Literal search](performance-audit.md#literal-search-and-index-construction) targets first-use costs observed in the preceding WebSocket comparison. Across two reports at 10000 turns, the English, Chinese and mixed fixtures measured 2.34×, 7.27× and 1.06×. In the 10000-turn WebSocket comparison with 64 prohibited phrases the first exchange measured 239.77 → 101.36 ms and the second 233.43 → 87.72 ms, together 2.50× [2.27–2.63]. The 256-turn one-phrase pair measured 0.98× [0.94–0.99]. These are independent comparisons against the rolling evaluator.
+
+Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Java 21 passed 51 focused tests. Independent comparisons with the JDK literal matcher cover 50000 seeded texts, Unicode case equivalents, malformed surrogate inputs and first-match offsets. An exhaustive mapping test checks the unified ideograph range on each supported JDK.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

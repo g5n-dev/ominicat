@@ -129,6 +129,42 @@ class PairedWorkloadTest(unittest.TestCase):
         for row in data['rows']:
             self.assertEqual({'1', '64', '65536'}, row['cases'].keys())
 
+    def test_turn_collector_receives_the_selected_source_set(self):
+        import paired_turns
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            for args, expected in [([], 'rolling'), (['--profile', 'literal'], 'literal')]:
+                with patch.object(paired_turns, 'collect', side_effect=RuntimeError('before launch')) as collect:
+                    with self.assertRaisesRegex(RuntimeError, 'before launch'):
+                        paired_turns.main([str(base / 'data.json'), '--base', temp, *args])
+                    collect.assert_called_once_with(base, expected)
+
+    def test_literal_search_profile_binds_all_cases_to_the_same_two_server_jars(self):
+        import paired_turns
+        folder = workload.ROOT / 'reports/performance-audit/literal-search-2026-12-29'
+
+        def checked(name):
+            return workload.parse_json(name, workload.privacy_check(name, (folder / name).read_bytes()))
+
+        jmh = checked('paired.json')
+        socket = checked('turns.json')
+        self.assertEqual('literal', jmh['workload'])
+        self.assertEqual('literal', socket['profile'])
+        for side in 'AB':
+            self.assertEqual(jmh['hashes']['variants'][side]['jar'], socket['hashes'][side][workload.SERVER])
+            for name, digest in jmh['hashes']['variants'][side]['sources'].items():
+                self.assertEqual(digest, socket['hashes'][side][name])
+        with redirect_stdout(StringIO()):
+            workload.summarize(jmh)
+            paired_turns.summarize(socket)
+        for profile in ['rolling', 'invalid']:
+            with self.assertRaises(ValueError):
+                paired_turns.summarize(dict(socket, profile=profile))
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

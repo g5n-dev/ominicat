@@ -42,6 +42,8 @@ A phrase rule stops after collecting its first eight matching turns. The questio
 
 With `evaluateOnTurnEnd` enabled and 1 to 129 built-in rules only, a second evaluation can build a per-session index. It retains one reference per turn slot and up to one membership bit per rule and slot, plus disjoint duration totals by speaker. A new report refreshes only the turns added since the preceding evaluation and locates the first eight matching excerpts in arrival order. All retained questions count towards the ratio. Overlapping or out-of-order intervals use the complete interval union until they leave the window. Successful restore discards the index. A rejected restore preserves it. The first evaluation and larger Java rule sets follow the full snapshot path.
 
+Phrase searches preserve the first match under the JDK literal matcher with `CASE_INSENSITIVE` and `UNICODE_CASE`. This includes Unicode equivalents such as the Kelvin sign for K. Offsets refer to the original text. See [literal search measurements](../docs/performance-audit.md#literal-search-and-index-construction) for the first two reports after loading history.
+
 Evidence excerpts keep at most 180 UTF-16 content units plus two optional ellipses. For well-formed input, cropping moves split surrogate-pair boundaries inward to retain complete Unicode code points; it does not expand the original window or define grapheme boundaries. Attribution and the whole turn's media interval remain unchanged.
 
 `EvaluationFrame.policyVersion` is the caller-supplied policy configuration label. `retainedTurns` and `evictedTurns` make the bounded scope explicit. Preserve the application version, configuration and input transcripts externally if evaluations must be reproduced later.

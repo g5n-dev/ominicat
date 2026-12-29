@@ -23,14 +23,23 @@ EXTRA = [CONVERSATION + name + '.java' for name in ('RollingEvaluation', 'Disjoi
 FILES = {'A': SHARED, 'B': SHARED + EXTRA, 'probe': [PROBE, PEER, 'scripts/paired_turns.py', 'scripts/paired_workload.py']}
 
 
-def hashes(base):
+def sources(profile):
+    if profile == 'rolling':
+        return FILES
+    if profile == 'literal':
+        return {'A': SHARED + EXTRA, 'B': SHARED + EXTRA + [CONVERSATION + 'LiteralSearch.java'],
+                'probe': FILES['probe']}
+    raise ValueError('unknown evaluation experiment')
+
+
+def hashes(base, profile='rolling'):
     return {label: {name: sha((base if label == 'A' else ROOT) / name) for name in names}
-            for label, names in FILES.items()}
+            for label, names in sources(profile).items()}
 
 
-def collect(base):
+def collect(base, profile):
     host = environment()
-    data = dict(host=host, hashes=hashes(base), javaArgs=HEAP, rows=[])
+    data = dict(profile=profile, host=host, hashes=hashes(base, profile), javaArgs=HEAP, rows=[])
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['javac', '--release', '17', '-cp', ROOT / SERVER, '-d', tmp, ROOT / PROBE, ROOT / PEER],
                        check=True)
@@ -44,7 +53,7 @@ def collect(base):
                 sample = parse_json('turns', subprocess.check_output(cmd, text=True, timeout=480))
                 data['rows'].append(dict(side=side, block=block, **sample))
                 print(capacity, prohibited, block, side, round(statistics.mean(sample['latencyNs'])), flush=True)
-    if hashes(base) != data['hashes']:
+    if hashes(base, profile) != data['hashes']:
         raise ValueError('source or artifact changed during collection')
     return data
 
@@ -52,7 +61,9 @@ def collect(base):
 def summarize(data):
     if data['javaArgs'] != HEAP or 'version "17.' not in data['host']['jvm'][0]:
         raise ValueError('wrong runtime')
-    groups = [(data['hashes'][label], keys) for label, keys in FILES.items()]
+    # The first archive predates named experiments.
+    files = sources(data.get('profile', 'rolling'))
+    groups = [(data['hashes'][label], keys) for label, keys in files.items()]
     for items, keys in [*groups, (data['compiled'], CLASSES)]:
         if set(items) != set(keys) or any(len(d) != 64 or set(d) - set('0123456789abcdef') for d in items.values()):
             raise ValueError('invalid source fingerprints')
@@ -81,15 +92,18 @@ def summarize(data):
         print(f'{statistics.mean(ratios):.2f}x [{min(ratios):.2f}, {max(ratios):.2f}]')
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('file', type=Path)
     parser.add_argument('--base', type=Path, help='built baseline checkout')
-    args = parser.parse_args()
+    parser.add_argument('--profile', choices=['rolling', 'literal'], help='source sets for a new comparison')
+    args = parser.parse_args(argv)
+    if args.profile and not args.base:
+        parser.error('saved observations already declare their source sets')
     if args.base and args.file.exists():
         parser.error('collection needs a new file')
     if args.base:
-        data = collect(args.base.resolve())
+        data = collect(args.base.resolve(), args.profile or 'rolling')
         raw = (json.dumps({k: v for k, v in data.items() if k != 'rows'}, indent=2).rstrip()[:-2]
                + ',\n  "rows": [\n' + ',\n'.join('    ' + json.dumps(r) for r in data['rows']) + '\n  ]\n}\n').encode()
     else:
@@ -98,3 +112,7 @@ if __name__ == '__main__':
     if args.base:
         with args.file.open('xb') as output:
             output.write(raw)
+
+
+if __name__ == '__main__':
+    main()

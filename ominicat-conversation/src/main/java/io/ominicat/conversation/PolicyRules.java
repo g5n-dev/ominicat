@@ -3,8 +3,6 @@ package io.ominicat.conversation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.ToIntFunction;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Small, deterministic policies. Literal matching is case-insensitive and speaker-specific. */
 public final class PolicyRules {
@@ -25,8 +23,7 @@ public final class PolicyRules {
         if (phrase == null || phrase.isBlank()) {
             throw new IllegalArgumentException("phrase must not be blank");
         }
-        Pattern pattern = Pattern.compile(Pattern.quote(phrase), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-        return new Phrase(ruleId, phrase, required, pattern);
+        return new Phrase(ruleId, phrase, required);
     }
 
     /** Counts turns containing '?' or '？'. This is a textual heuristic. */
@@ -68,19 +65,16 @@ public final class PolicyRules {
         private final String ruleId;
         private final String phrase;
         private final boolean required;
-        private final Pattern pattern;
+        private final LiteralSearch search;
 
-        private Phrase(String ruleId, String phrase, boolean required, Pattern pattern) {
+        private Phrase(String ruleId, String phrase, boolean required) {
             this.ruleId = ruleId;
             this.phrase = phrase;
             this.required = required;
-            this.pattern = pattern;
+            search = new LiteralSearch(phrase);
         }
 
-        @Override public ToIntFunction<String> scanner() {
-            Matcher matcher = pattern.matcher("");
-            return text -> matcher.reset(text).find() ? matcher.start() : -1;
-        }
+        @Override public ToIntFunction<String> scanner() { return search.scanner(); }
 
         @Override public boolean needsAllMatches() { return false; }
 
