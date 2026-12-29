@@ -137,6 +137,36 @@ python3 scripts/paired_workload.py reports/local/body.json --base reports/local/
 python3 scripts/paired_workload.py reports/performance-audit/body-read-2026-12-29/paired.json
 ```
 
+## Transcript reset and partial revisions
+
+`TranscriptResetProbe` fills a `transcript-gate` to capacity. A pair such as `10000-8` means 10000 retained IDs including eight unfinished ones. Each timed operation interrupts, replays all unfinished transcripts and verifies suppression of one retained final when available. Every output is checked by identity. The separate `commit` control cycles 512 IDs through 256 slots with a partial, a final and a duplicate per operation, without resetting.
+
+Baseline `a8ea111` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/transcript-reset-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `256-0` | 1259.78 [873.82–2275.95] | 21.92 [11.60–41.61] | 65.73× [44.37–84.69] | 0.01 → 0.00 |
+| `256-1` | 1531.76 [708.93–3243.30] | 97.61 [47.68–175.60] | 15.79× [14.62–16.77] | 40.02 → 40.00 |
+| `10000-0` | 50067.36 [32691.55–66661.66] | 35.68 [15.21–79.36] | 1973.17× [738.30–2648.48] | 0.58 → 0.00 |
+| `10000-1` | 82747.16 [37594.43–124675.77] | 106.75 [48.56–288.06] | 957.02× [565.55–1393.63] | 72.95 → 40.00 |
+| `10000-8` | 65269.18 [40503.03–98787.58] | 616.84 [283.40–1281.04] | 131.91× [72.65–170.23] | 320.76 → 320.01 |
+| `10000-33` | 114278.89 [54835.98–215617.57] | 2537.69 [986.68–6487.01] | 50.87× [38.13–59.16] | 1321.32 → 1320.03 |
+| `10000-100` | 129093.85 [69207.47–203704.61] | 6337.43 [3071.91–13996.77] | 23.73× [15.16–37.79] | 4001.48 → 4000.07 |
+| `10000-101` | 146058.25 [71752.46–204343.70] | 145876.05 [50672.94–348012.88] | 1.21× [0.72–1.59] | 4041.68 → 4041.66 |
+| `10000-2048` | 269814.43 [132895.30–560302.59] | 287373.85 [134502.88–607121.82] | 0.95× [0.89–1.03] | 81923.11 → 81923.33 |
+| `256-256` | 11318.76 [6326.71–14298.74] | 10085.79 [4468.76–20918.80] | 1.19× [0.87–1.47] | 10240.13 → 10240.12 |
+| `commit` | 156.34 [71.41–254.73] | 158.21 [95.96–269.24] | 0.96× [0.77–1.11] | 40.00 → 40.00 |
+
+The [first fixed index](../reports/performance-audit/transcript-reset-2026-12-29/fixed-32.json) stopped at 32 IDs. Its eight-case run showed 0.83× at `10000-33`. The final bound uses the larger of 32 and the integer square root of capacity, limiting linear removal work to 100 IDs. A mixed window above the bound still needs a scan. At 10000 slots with one unfinished ID, each block exceeds 100×. With eight unfinished IDs the mean exceeds 100× but the slowest block falls below it. Default capacity improves less. The 2048-partial and ordinary commit controls have slightly slower means. All overflow and commit block ranges straddle parity. Host load varied substantially, so small ratios remain inconclusive. The probe excludes session scheduling, media and provider latency.
+
+```sh
+git worktree add --detach reports/local/reset-base a8ea1118eb5fc9167e4e8ea433a90cfac76a6222
+(cd reports/local/reset-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/reset.json --base reports/local/reset-base --collect reset
+python3 scripts/paired_workload.py reports/performance-audit/transcript-reset-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

@@ -84,6 +84,8 @@ The gate tracks stable segment IDs and monotonic revisions. Older uncommitted re
 
 Setting `passPartials: "true"` forwards each accepted partial revision once. It does not create final transcripts from partials. An interruption removes uncommitted partial state and retains committed final identities. Retention is bounded by `maxSegments` (1–10000); oldest segment identities are evicted first, and replay after eviction may emit again. This is bounded session deduplication, with no durable delivery guarantee.
 
+The gate indexes unfinished IDs and drops them on commit or eviction. The index covers 32 simultaneous tracks. For windows above 1024 it grows with the integer square root of `maxSegments`, up to 100 IDs. Above that count it discards the index. An interruption then clears a wholly unfinished window or scans a mixed window to preserve final transcripts. Indexing resumes once no unfinished IDs remain. Only `maxSegments` determines total retention.
+
 ## Text and images
 
 `openai-chat` sends each input as an independent request: one system message plus one user message. It consumes `Text`, final `Transcript` and `Image` inputs. Partial transcripts and other frame types pass through. Use `prompt-template` for explicit retained conversation context and `transcript-gate` to suppress duplicate input finals. The template retains only incoming transcripts; it does not automatically retain downstream model replies. The default voice pipeline therefore does not maintain a complete user/assistant message history.

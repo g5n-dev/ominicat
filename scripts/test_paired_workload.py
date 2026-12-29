@@ -1,4 +1,4 @@
-"""Completeness controls for the deployed response-body workload."""
+"""Completeness controls for deployed workload measurements."""
 from contextlib import redirect_stdout
 import copy
 from io import StringIO
@@ -20,6 +20,17 @@ class PairedWorkloadTest(unittest.TestCase):
         with redirect_stdout(output):
             workload.summarize(self.body)
         self.assertEqual(6, len(output.getvalue().splitlines()))
+
+    def test_reset_includes_sparse_dense_overflow_and_commit_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/transcript-reset-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('reset', data['workload'])
+        self.assertEqual('ABBABAABABBA', ''.join(row['variant'] for row in data['rows']))
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
+                              '10000-100', '10000-101', '10000-2048', '256-256', 'commit'}, row['cases'].keys())
 
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
