@@ -384,6 +384,7 @@ public final class OminiCatServer implements AutoCloseable {
         private volatile PipelineSession pipeline;
         private volatile Channel channel;
         private volatile ScheduledFuture<?> closeDeadline;
+        private volatile SessionDeadline startup;
         // Only the channel event loop arms or disarms the graceful-drain deadline.
         private ScheduledFuture<?> drainDeadline;
         private volatile boolean initialized;
@@ -397,8 +398,13 @@ public final class OminiCatServer implements AutoCloseable {
             if (terminating.get() || !connection.isActive()) return;
             pipelineWorkers.incrementAndGet();
             try {
+                if (config.initializationTimeoutSeconds() > 0) {
+                    startup = new SessionDeadline(connection.eventLoop(), config.initializationTimeoutSeconds(),
+                            () -> failPipeline("Pipeline initialization timed out"));
+                }
                 pipeline = PipelineSession.openOnWorker(() -> {
-                    var chain = pipelines.create(activity, terminating::get);
+                    var chain = pipelines.create(activity, terminating::get, startup);
+                    startup = null;
                     initialized = true;
                     return chain;
                 }, new SessionOptions(config.queueCapacity()), this::sendOutput);
@@ -409,7 +415,16 @@ public final class OminiCatServer implements AutoCloseable {
             pipeline.completion().whenComplete((ignored, failure) -> settled(failure));
         }
 
+        private void cancelStartup() {
+            var deadline = startup;
+            if (deadline != null) {
+                deadline.cancel();
+                startup = null;
+            }
+        }
+
         private void settled(Throwable failure) {
+            cancelStartup();
             pipelineWorkers.decrementAndGet();
             workerComplete.set(true);
             if (activity != null) {
@@ -654,6 +669,7 @@ public final class OminiCatServer implements AutoCloseable {
             cancellationRequested = true;
             terminating.set(true);
             socketInactive.set(true);
+            cancelStartup();
             cancelDrainDeadline();
             ScheduledFuture<?> deadline = closeDeadline;
             if (deadline != null) deadline.cancel(false);

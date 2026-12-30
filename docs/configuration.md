@@ -37,6 +37,7 @@ stages:
 | `maxConnections` | `max(32, 2 * maxSessions)` | `1..1000000` accepted TCP connections, including incomplete HTTP/WebSocket handshakes |
 | `maxFrameBytes` | `1048576` | `1024..16777216` bytes per complete WebSocket JSON message |
 | `idleTimeoutSeconds` | `60` | `1..86400` seconds without incoming socket activity |
+| `initializationTimeoutSeconds` | `0` | `0..86400` seconds to finish building a session after WebSocket upgrade. Zero disables this deadline. |
 | `drainTimeoutSeconds` | `0` | `0..86400` seconds after accepted `end` to complete processing and cleanup. Zero disables this deadline. |
 | `tokenEnv` | absent | Name of a required bearer-token environment variable |
 | `stages` | one `echo` stage | Ordered list of `1..64` plugin definitions |
@@ -46,6 +47,8 @@ Limits are per session and do not establish a machine-wide memory budget. Media 
 Pong and data output share that finite budget. Output pressure cancels processing immediately, and a socket with an unflushable close frame is forcibly closed after two seconds. A plugin that ignores interruption keeps its admission slot until cleanup completes, so reconnecting cannot create unlimited orphan workers. Transport shutdown cannot forcibly kill arbitrary Java code; retained worker/admission gauges remain visible.
 
 `idleTimeoutSeconds` measures inbound activity. A long-running request with no incoming traffic can exceed this timeout; send WebSocket pings or increase the value when needed.
+
+Set `initializationTimeoutSeconds` to limit how long a new WebSocket can wait for its processors, including waits for a legacy factory. The timer spans all stages and stops once assembly succeeds. Renewing socket activity or interrupting a turn leaves this deadline unchanged. If `end` is accepted during setup, the drain deadline can also expire. The first expiry requests cancellation and a `1011` close. Startup preflight before binding is independent. The existing Java constructors still default to disabled. Code using record patterns must account for the new component.
 
 An optional `drainTimeoutSeconds` deadline starts once the server accepts `end`. A rejected request starts no timer. Pings renew the inbound idle timeout only. Further frames, including `interrupt` during drain, cannot extend the drain deadline. On expiry the server cancels the pipeline and requests a `1011` close. A slow or blocked processor still holds its admission slot through cleanup. The deadline applies to WebSocket sessions. Direct kernel callers still control their own cancellation.
 
@@ -78,11 +81,12 @@ Ordinary configuration failures identify the stage and option keys while suppres
 
 ## Voice example deadlines
 
-The [voice example](../config/voice.yaml) opts into a 10 s read idle limit at all three HTTP stages and a 90 s drain limit. These are example settings. Measure the longest healthy pauses from your services before selecting deployment budgets. Omitting either optional setting leaves it disabled.
+The [voice example](../config/voice.yaml) sets a 10 s session initialization deadline, a 10 s read idle limit at all three HTTP stages and a 90 s drain limit. These are example settings. Measure the longest healthy pauses from your services before selecting deployment budgets. Each optional limit defaults to disabled.
 
 | Timer in the example | Starts or resets | What cannot extend it |
 | --- | --- | --- |
 | `idleTimeoutSeconds: 120` | Inbound socket activity, including ping | Local work and outbound messages |
+| `initializationTimeoutSeconds: 10` | Once after upgrade, before session construction | Pings, input or turn resets |
 | `timeoutSeconds: "30"` | A new HTTP request, then a separate 30 s body budget after headers | Bytes, comments and WebSocket traffic |
 | `bodyIdleTimeoutMillis: "10000"` | Each unsatisfied read gets a fresh budget after byte progress | Empty batches, wakeups and WebSocket pings |
 | `drainTimeoutSeconds: 90` | Once when `end` is accepted | Pings, later input and interruption during drain |

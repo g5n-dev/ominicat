@@ -3,10 +3,16 @@ package io.ominicat.server;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.WorkerThreads;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -158,6 +164,125 @@ class SessionAssemblyTest {
             await(() -> server.resources().equals(EMPTY));
             assertEquals(List.of(3, 2, 1, 5, 4), seen);
         }
+    }
+
+    @Test void startupDeadlineIsIndependentOfPingsAndTurnResets() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 10, 0, 1)) {
+            try (var socket = factory.open(server)) {
+                socket.text(OLD);
+                socket.text(INTERRUPT);
+                assertEquals(INTERRUPT, socket.read().text());
+                socket.text(NEW);
+                Thread pinger = WorkerThreads.start("startup-heartbeat-", () -> {
+                    try {
+                        while (!Thread.currentThread().isInterrupted()) {
+                            socket.frame(9, new byte[]{7});
+                            socket.text(INTERRUPT);
+                            Thread.sleep(100);
+                        }
+                    } catch (IOException | InterruptedException stopped) { /* socket or test ended */ }
+                });
+                try {
+                    int pongs = 0;
+                    long started = System.nanoTime();
+                    while (true) {
+                        var message = socket.read();
+                        if (message.opcode() == 8) {
+                            assertEquals(1011, message.closeCode());
+                            assertTrue(message.text().endsWith("Pipeline initialization timed out"));
+                            break;
+                        }
+                        if (message.opcode() == 10) pongs++;
+                        else assertEquals(INTERRUPT, message.text());
+                        if (System.nanoTime() - started > SECONDS.toNanos(3)) fail("heartbeat extended initialization");
+                    }
+                    assertTrue(pongs > 0);
+                } finally {
+                    pinger.interrupt();
+                    pinger.join(2000);
+                }
+                assertHeld(server, factory);
+                try (var busy = new RawWebSocketClient(server.port())) { assertEquals(503, busy.status); }
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+            assertTrue(factory.seen.isEmpty());
+            try (var replacement = new RawWebSocketClient(server.port())) {
+                assertEquals(101, replacement.status);
+                replacement.text(NEW);
+                assertEquals(NEW, replacement.read().text());
+                // The previous timer and this session's startup timer must both be disarmed.
+                Thread.sleep(1200);
+                replacement.text(END);
+                assertEquals(END, replacement.read().text());
+                assertEquals(1000, replacement.read().closeCode());
+            }
+            await(() -> server.resources().equals(EMPTY));
+            assertEquals(2, factory.closed.get());
+            try (var http = TestHttpClient.create()) {
+                var url = URI.create("http://127.0.0.1:" + server.port() + "/api/runtime");
+                var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(3)).GET().build();
+                var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, response.statusCode());
+                var view = new ObjectMapper().readTree(response.body());
+                assertEquals(1, view.at("/config/initializationTimeoutSeconds").asInt(-1));
+                assertEquals(1, view.at("/metrics/failuresTotal").asInt(-1));
+                assertEquals(0, view.at("/metrics/admittedSessions").asInt(-1));
+            }
+        }
+    }
+
+    @Test void shorterDrainCanStillWinWhenTheFactoryHasNotReturned() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 10, 1, 10)) {
+            try (var socket = factory.open(server)) {
+                socket.text(END);
+                var message = socket.read();
+                assertEquals(1011, message.closeCode());
+                assertTrue(message.text().endsWith("Pipeline drain timed out"));
+                assertHeld(server, factory);
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+        }
+    }
+
+    @Test void startingToDrainDoesNotExtendAnEarlierStartupDeadline() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 10, 10, 1)) {
+            try (var socket = factory.open(server)) {
+                socket.text(END);
+                var message = socket.read();
+                assertEquals(1011, message.closeCode());
+                assertTrue(message.text().endsWith("Pipeline initialization timed out"));
+                assertHeld(server, factory);
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+        }
+    }
+
+    @Test void omittedStartupBudgetPreservesStartupAcrossIdleRenewals() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 1, 0)) {
+            try (var socket = factory.open(server)) {
+                for (int i = 0; i < 7; i++) {
+                    heartbeat(socket);
+                    Thread.sleep(175);
+                }
+                assertEquals(0, factory.interrupts.get());
+                factory.release.countDown();
+                socket.text(END);
+                assertEquals(END, socket.read().text());
+                assertEquals(1000, socket.read().closeCode());
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+        }
+    }
+
+    private static OminiCatServer server(BlockedFactory factory, int idle, int drain, int startup)
+            throws InterruptedException {
+        var config = new RuntimeConfig("127.0.0.1", 0, 1, 1, 4096, idle, null,
+                List.of(new RuntimeConfig.Stage("adversarial-test", Map.of())), 8, drain, startup);
+        return ServerAdversarialTest.server(config, factory).start();
     }
 
     private static OminiCatServer server(BlockedFactory factory, int idle, int drain) throws InterruptedException {

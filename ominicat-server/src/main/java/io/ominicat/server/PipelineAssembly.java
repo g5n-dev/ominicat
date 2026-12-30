@@ -26,19 +26,22 @@ final class PipelineAssembly {
         }
     }
 
-    Pipeline create(ActivitySession activity, BooleanSupplier stopped) {
+    Pipeline create(ActivitySession activity, BooleanSupplier stopped, SessionDeadline startup) {
         List<Processor> processors = new ArrayList<>(stages.size());
         try {
             var builder = Pipeline.builder();
             for (int index = 0; index < stages.size(); index++) {
                 if (stopped.getAsBoolean()) throw new CancellationException("session closed during initialization");
+                if (startup != null) startup.check();
                 RuntimeConfig.Stage stage = stages.get(index);
                 Processor processor = plugins.createInterruptibly(stage.type(), stage.options());
                 processors.add(processor);
                 Processor decorated = EnvelopeProcessor.wrap(processor);
                 builder.add(activity == null ? decorated : activity.wrap(decorated, index, stage.type()));
             }
-            return builder.build();
+            var pipeline = builder.build();
+            if (startup != null) startup.complete();
+            return pipeline;
         } catch (Throwable failure) {
             // Partial construction can also stop because close() interrupted a factory.
             boolean interrupted = Thread.interrupted();

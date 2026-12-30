@@ -253,6 +253,12 @@ Java 17 coverage and SBOM passed 601 tests and 512 stress seeds. Java 21 passed 
 
 [Parallel deadline recovery](performance-audit.md#reusing-a-parallel-processor-after-timeout) protects a reused fork. The original code discarded buffered outputs but could carry processor state into the next turn. A completed sibling and a late writer both reproduced stale text. Recovery runs on next use and has to finish for every branch before processing starts. Explicit resets satisfy the request. 6 controls failed before the fix. Java 17 coverage and SBOM passed 610 tests and 512 stress seeds. Java 21 passed 82 focused tests. The 72-fork trial found a large-join slowdown. Across 108 final JVMs, four single-emission branches measured 1.04× [1.01–1.09]. Two branches emitting 4096 frames each measured 1.27× [1.23–1.30] with 133925 → 66485 B/op.
 
+## Session initialization deadline
+
+The [session initialization deadline](performance-audit.md#session-initialization-deadline) covers post-upgrade factory work, even during heartbeats or an early drain. Success disarms it. The voice example sets 10 s and the default is disabled. Java constructors remain available. The public configuration record gains a component. A non-cooperating factory keeps admission until cleanup.
+
+Java 17 coverage and SBOM passed 616 tests with 512 stress seeds. Java 21 passed 97 focused tests. Studio draft tests cover older servers. Across 48 JVMs, complete sessions with one and sixteen stages measured 0.96× and 0.98× with the new timer enabled.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

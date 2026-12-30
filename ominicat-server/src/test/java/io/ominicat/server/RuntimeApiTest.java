@@ -43,6 +43,7 @@ class RuntimeApiTest {
                     + "{\"id\":\"stage-1\",\"index\":1,\"type\":\"console-output\"}]"), snapshot.path("pipeline").path("stages"));
             assertEquals(7, snapshot.path("config").path("queueCapacity").asInt());
             assertEquals(0, snapshot.path("config").path("drainTimeoutSeconds").asInt(-1));
+            assertEquals(0, snapshot.at("/config/initializationTimeoutSeconds").asInt(-1));
             assertEquals(4 * 4096, snapshot.path("config").path("maxPendingOutputBytes").asLong());
             assertFalse(snapshot.path("security").path("bearerRequired").asBoolean());
             for (String privateValue : List.of("options", "private-model-value", "private-prompt-value", "private-option-key",

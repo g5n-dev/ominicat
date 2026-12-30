@@ -26,6 +26,7 @@ final class RuntimeSnapshot {
                 .put("maxSessions", config.maxSessions()).put("maxConnections", config.maxConnections())
                 .put("maxFrameBytes", config.maxFrameBytes()).put("idleTimeoutSeconds", config.idleTimeoutSeconds())
                 .put("drainTimeoutSeconds", config.drainTimeoutSeconds())
+                .put("initializationTimeoutSeconds", config.initializationTimeoutSeconds())
                 .put("maxPendingOutputBytes", 4L * config.maxFrameBytes());
         blueprint.putObject("security").put("bearerRequired", bearerRequired);
         blueprint.putObject("activity").put("supported", true).put("mode", "connection-opt-in");

@@ -8,9 +8,10 @@ import paired_transport as trial
 
 class TransportEvidenceTest(unittest.TestCase):
     def test_saved_exchanges_require_all_samples_and_both_sources(self):
-        archives = {'assembly': 'session-assembly'}
+        archives = {'assembly': 'session-assembly-2026-12-29',
+                    'startup': 'session-initialization-2026-12-30'}
         for workload, label in archives.items():
-            path = trial.ROOT / f'reports/performance-audit/{label}-2026-12-29/paired.json'
+            path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'
             data = trial.parse_json(label, trial.privacy_check(label, path.read_bytes()))
             self.assertEqual(workload, data['workload'])
             with redirect_stdout(StringIO()):

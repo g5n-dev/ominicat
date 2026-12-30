@@ -12,7 +12,16 @@ import java.util.Objects;
 /** Validated, declarative server and per-connection pipeline configuration. */
 public record RuntimeConfig(
         String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
-        int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections, int drainTimeoutSeconds) {
+        int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections, int drainTimeoutSeconds,
+        int initializationTimeoutSeconds) {
+    /** Retain the original construction policy for the existing drain-aware constructor. */
+    public RuntimeConfig(String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
+                         int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections,
+                         int drainTimeoutSeconds) {
+        this(host, port, queueCapacity, maxSessions, maxFrameBytes, idleTimeoutSeconds, tokenEnv, stages,
+                maxConnections, drainTimeoutSeconds, 0);
+    }
+
     /** Preserve the existing transport limits and unlimited graceful drain by default. */
     public RuntimeConfig(String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
                          int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections) {
@@ -40,6 +49,9 @@ public record RuntimeConfig(
         if (maxFrameBytes < 1024 || maxFrameBytes > 16 * 1024 * 1024) throw new IllegalArgumentException("maxFrameBytes must be 1024..16777216");
         if (idleTimeoutSeconds < 1 || idleTimeoutSeconds > 86400) throw new IllegalArgumentException("idleTimeoutSeconds must be 1..86400");
         if (drainTimeoutSeconds < 0 || drainTimeoutSeconds > 86400) throw new IllegalArgumentException("drainTimeoutSeconds must be 0..86400");
+        if (initializationTimeoutSeconds < 0 || initializationTimeoutSeconds > 86400) {
+            throw new IllegalArgumentException("initializationTimeoutSeconds must be 0..86400");
+        }
         if (tokenEnv != null && !tokenEnv.matches("[A-Za-z_][A-Za-z0-9_]*")) throw new IllegalArgumentException("tokenEnv must name an environment variable");
         stages = List.copyOf(Objects.requireNonNull(stages, "stages"));
         if (stages.isEmpty() || stages.size() > 64) throw new IllegalArgumentException("stages must contain 1..64 processors");
@@ -70,7 +82,9 @@ public record RuntimeConfig(
                 document.tokenEnv,
                 document.stages == null ? defaults.stages : document.stages,
                 document.maxConnections == null ? defaultConnections(sessions) : document.maxConnections,
-                document.drainTimeoutSeconds == null ? defaults.drainTimeoutSeconds : document.drainTimeoutSeconds);
+                document.drainTimeoutSeconds == null ? defaults.drainTimeoutSeconds : document.drainTimeoutSeconds,
+                document.initializationTimeoutSeconds == null
+                        ? defaults.initializationTimeoutSeconds : document.initializationTimeoutSeconds);
     }
 
     /** A plugin type and its own validated, string-valued options. */
@@ -91,6 +105,7 @@ public record RuntimeConfig(
         public Integer maxFrameBytes;
         public Integer idleTimeoutSeconds;
         public Integer drainTimeoutSeconds;
+        public Integer initializationTimeoutSeconds;
         public String tokenEnv;
         public List<Stage> stages;
     }
