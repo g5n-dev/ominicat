@@ -38,6 +38,14 @@ Open Studio, enter the debugger, connect explicitly, record a phrase, then stop 
 
 The ordinary verification command runs local fixtures without provider credentials. In particular, `ConfiguredVoicePipelineTest` uses actual sockets and three local HTTP endpoints to verify WAV input, prompt content, SSE text, PCM output, duplicate-final gating and cleanup. It does not contact a paid provider or certify what a real microphone and loudspeaker sound like.
 
+[VoiceRecoveryTest](../ominicat-server/src/test/java/io/ominicat/server/VoiceRecoveryTest.java) loads all five stages from the example, replaces provider targets with loopback fixtures and allows one session. It holds the old ASR JSON, chat SSE or synthesized PCM open. Each stage is exercised with a user interrupt and with a shortened 500 ms read idle limit. The test compares exact replacement WAV bytes, prompt isolation, synthesis input and PCM output, checks both turn boundaries and waits for all session counters to return to zero before releasing the old peer. See [voice example deadlines](configuration.md#voice-example-deadlines).
+
+To check the full 10 s example without shortening the idle timer, run the following command. The providers still use loopback. Each expiry must arrive after the idle limit and within the test socket read timeout. The printed interval includes the preceding healthy stages, from sending audio to seeing the close frame.
+
+```bash
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=VoiceRecoveryTest -Dsurefire.failIfNoSpecifiedTests=false -Dominicat.testVoiceExampleTimeout=true test
+```
+
 ## What streaming and interruption mean here
 
 ### Transcription and turn boundaries

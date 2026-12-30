@@ -1,0 +1,229 @@
+package io.ominicat.server;
+
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import io.ominicat.core.Frame;
+import io.ominicat.core.WorkerThreads;
+import io.ominicat.core.spi.PluginRegistry;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/** Keep one response open across recovery, with the five stages from the voice example. */
+@Timeout(30)
+class VoiceRecoveryTest {
+    private static final boolean EXAMPLE_TIMEOUT = Boolean.getBoolean("ominicat.testVoiceExampleTimeout");
+    private static final int IDLE_MILLIS = EXAMPLE_TIMEOUT ? 10_000 : 500;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final FrameCodec CODEC = new FrameCodec();
+    private static final String INTERRUPT = "{\"type\":\"interrupt\"}";
+    private static final String BOUNDARY = "{\"type\":\"turn_end\"}";
+    private static final String END = "{\"type\":\"end\"}";
+    private static final byte[] OLD = samples(320, (byte) 11);
+    private static final byte[] NEW = samples(160, (byte) 22);
+    private static final byte[] REPLY = samples(240, (byte) 33);
+
+    enum Stage { ASR, CHAT, SPEECH }
+
+    @ParameterizedTest @EnumSource
+    void interruptStartsCleanOnTheSameSocket(Stage stalled) throws Exception {
+        try (var peer = new Peer(stalled);
+             var server = new OminiCatServer(peer.config(false), new PluginRegistry()).start();
+             var socket = new RawWebSocketClient(server.port())) {
+            peer.startHeldTurn(socket);
+            socket.text(INTERRUPT);
+            sendTurn(socket, NEW, OLD.length / 2);
+            expect(socket, INTERRUPT);
+            verifyReplacement(socket);
+            awaitEmpty(server);
+            peer.verifyRequests();
+        }
+    }
+
+    @ParameterizedTest @EnumSource
+    void idleExpiryReleasesTheOnlySlotForANewSessionWithoutPeerEof(Stage stalled) throws Exception {
+        try (var peer = new Peer(stalled);
+             var server = new OminiCatServer(peer.config(true), new PluginRegistry()).start()) {
+            try (var first = new RawWebSocketClient(server.port())) {
+                first.socket.setSoTimeout(IDLE_MILLIS + 3000);
+                long sent = System.nanoTime();
+                peer.startHeldTurn(first);
+                var close = first.read();
+                assertEquals(8, close.opcode());
+                assertEquals(1011, close.closeCode());
+                long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent);
+                assertTrue(elapsed >= IDLE_MILLIS, "socket closed before the idle budget");
+                if (EXAMPLE_TIMEOUT) System.out.printf("%s turn submission to close: %d ms%n", stalled, elapsed);
+            }
+            awaitEmpty(server);
+            try (var second = new RawWebSocketClient(server.port())) {
+                sendTurn(second, NEW, 0);
+                verifyReplacement(second);
+            }
+            awaitEmpty(server);
+            peer.verifyRequests();
+        }
+    }
+
+    private static byte[] samples(int count, byte value) {
+        var bytes = new byte[count * 2];
+        Arrays.fill(bytes, value);
+        return bytes;
+    }
+
+    private static void sendTurn(RawWebSocketClient socket, byte[] pcm, long offset) throws Exception {
+        assertEquals(101, socket.status);
+        socket.text(CODEC.encode(new Frame.Audio(ByteBuffer.wrap(pcm), 16000, 1, "mic", offset)));
+        socket.text(BOUNDARY);
+    }
+
+    private static void expect(RawWebSocketClient socket, String json) throws IOException {
+        var message = socket.read();
+        assertEquals(1, message.opcode());
+        assertEquals(json, message.text());
+    }
+
+    private static void verifyReplacement(RawWebSocketClient socket) throws Exception {
+        expect(socket, CODEC.encode(new Frame.Text("new reply")));
+        expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(REPLY), 24000, 1)));
+        expect(socket, BOUNDARY); // Chat completion.
+        expect(socket, BOUNDARY); // Upstream boundary with an empty speech buffer.
+        socket.text(END);
+        expect(socket, END);
+        assertEquals(1000, socket.read().closeCode());
+    }
+
+    private static void awaitEmpty(OminiCatServer server) throws InterruptedException {
+        long start = System.nanoTime();
+        var empty = new OminiCatServer.Resources(0, 0, 0, 0, 0);
+        while (!server.resources().equals(empty) && System.nanoTime() - start < SECONDS.toNanos(3)) Thread.sleep(5);
+        assertEquals(empty, server.resources());
+    }
+
+    private record Request(Stage stage, int turn, byte[] body) { }
+
+    private static final class Peer implements AutoCloseable {
+        private final HttpServer http;
+        private final WorkerThreads.TaskExecutor executor = WorkerThreads.executor("voice-recovery-", 4);
+        private final CountDownLatch held = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final CountDownLatch finished = new CountDownLatch(1);
+        private final ConcurrentLinkedQueue<Request> requests = new ConcurrentLinkedQueue<>();
+        private final AtomicInteger turn = new AtomicInteger();
+        private final Stage stalled;
+
+        Peer(Stage stalled) throws IOException {
+            this.stalled = stalled;
+            http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
+            http.setExecutor(executor);
+            http.createContext("/v1/audio/transcriptions", exchange -> serve(exchange, Stage.ASR));
+            http.createContext("/v1/chat/completions", exchange -> serve(exchange, Stage.CHAT));
+            http.createContext("/v1/audio/speech", exchange -> serve(exchange, Stage.SPEECH));
+            http.start();
+        }
+
+        RuntimeConfig config(boolean expire) throws IOException {
+            var example = RuntimeConfig.load(Path.of("..", "config", "voice.yaml"));
+            assertEquals(90, example.drainTimeoutSeconds());
+            assertEquals(List.of("openai-transcribe", "transcript-gate", "prompt-template", "openai-chat", "openai-speech"),
+                    example.stages().stream().map(RuntimeConfig.Stage::type).toList());
+            var stages = new ArrayList<RuntimeConfig.Stage>();
+            for (var stage : example.stages()) {
+                var options = new HashMap<>(stage.options());
+                if (stage.type().startsWith("openai-")) {
+                    assertEquals("10000", options.get("bodyIdleTimeoutMillis"));
+                    assertEquals("30", options.get("timeoutSeconds"));
+                    options.put("baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1");
+                    options.put("apiKeyEnv", "");
+                    options.put("model", "local-fixture");
+                    if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
+                }
+                stages.add(new RuntimeConfig.Stage(stage.type(), options));
+            }
+            return new RuntimeConfig("127.0.0.1", 0, example.queueCapacity(), 1, example.maxFrameBytes(),
+                    example.idleTimeoutSeconds(), null, stages, example.maxConnections(), example.drainTimeoutSeconds());
+        }
+
+        void startHeldTurn(RawWebSocketClient socket) throws Exception {
+            sendTurn(socket, OLD, 0);
+            assertTrue(held.await(4, SECONDS));
+            if (stalled != Stage.ASR) expect(socket, CODEC.encode(new Frame.Text("old reply")));
+        }
+
+        private void serve(HttpExchange exchange, Stage stage) throws IOException {
+            try (exchange) {
+                int n = stage == Stage.ASR ? turn.incrementAndGet() : turn.get();
+                requests.add(new Request(stage, n, exchange.getRequestBody().readAllBytes()));
+                boolean hold = n == 1 && stage == stalled;
+                String tag = n == 1 ? "old" : "new";
+                String delta = "data: {\"choices\":[{\"delta\":{\"content\":\"" + tag + " reply\"}}]}\n\n";
+                byte[] response = switch (stage) {
+                    case ASR -> (hold ? "{\"text\":" : "{\"text\":\"" + tag + " question\"}").getBytes(StandardCharsets.UTF_8);
+                    case CHAT -> (hold ? delta : delta + "data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
+                    case SPEECH -> hold ? new byte[]{9, 9} : REPLY;
+                };
+                exchange.sendResponseHeaders(200, hold ? 0 : response.length);
+                var out = exchange.getResponseBody();
+                out.write(response);
+                out.flush();
+                if (hold) {
+                    held.countDown();
+                    try { release.await(24, SECONDS); }
+                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                    finally { finished.countDown(); }
+                }
+            }
+        }
+
+        void verifyRequests() throws IOException {
+            assertEquals(1, finished.getCount(), "old peer reached EOF before recovery");
+            var actual = List.copyOf(requests);
+            var expected = new ArrayList<>(List.of(Stage.values()).subList(0, stalled.ordinal() + 1));
+            expected.addAll(List.of(Stage.values()));
+            assertEquals(expected, actual.stream().map(Request::stage).toList());
+            for (var request : actual) {
+                boolean old = request.turn() == 1;
+                var bytes = request.body();
+                switch (request.stage()) {
+                    case ASR -> {
+                        int header = new String(bytes, StandardCharsets.ISO_8859_1).indexOf("RIFF");
+                        assertTrue(header >= 0);
+                        int length = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(header + 40);
+                        byte[] pcm = old ? OLD : NEW;
+                        assertEquals(pcm.length, length);
+                        assertArrayEquals(pcm, Arrays.copyOfRange(bytes, header + 44, header + 44 + length));
+                    }
+                    case CHAT -> {
+                        String prompt = JSON.readTree(bytes).path("messages").path(1).path("content").asText();
+                        assertTrue(prompt.contains(old ? "old question" : "new question"));
+                        if (!old) assertFalse(prompt.contains("old question"));
+                    }
+                    case SPEECH -> assertEquals(old ? "old reply" : "new reply", JSON.readTree(bytes).path("input").asText());
+                }
+            }
+        }
+
+        @Override public void close() {
+            release.countDown();
+            http.stop(0);
+            executor.close();
+        }
+    }
+}

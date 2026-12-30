@@ -76,6 +76,19 @@ For a clip-based voice path, order stages as transcription → chat → speech. 
 
 Ordinary configuration failures identify the stage and option keys while suppressing the original factory exception, which may contain sensitive values. Fatal errors propagate after all earlier owned resources have been offered cleanup. Inspect the named stage's documented requirements, numeric bounds and referenced environment variables. A successfully validated factory can still fail during actual provider I/O; that failure closes its session without sending provider details to the client.
 
+## Voice example deadlines
+
+The [voice example](../config/voice.yaml) opts into a 10 s read idle limit at all three HTTP stages and a 90 s drain limit. These are example settings. Measure the longest healthy pauses from your services before selecting deployment budgets. Omitting either optional setting leaves it disabled.
+
+| Timer in the example | Starts or resets | What cannot extend it |
+| --- | --- | --- |
+| `idleTimeoutSeconds: 120` | Inbound socket activity, including ping | Local work and outbound messages |
+| `timeoutSeconds: "30"` | A new HTTP request, then a separate 30 s body budget after headers | Bytes, comments and WebSocket traffic |
+| `bodyIdleTimeoutMillis: "10000"` | Each unsatisfied read gets a fresh budget after byte progress | Empty batches, wakeups and WebSocket pings |
+| `drainTimeoutSeconds: 90` | Once when `end` is accepted | Pings, later input and interruption during drain |
+
+In this chain a user `interrupt` clears in-progress audio, prompt history and pending speech text. Send the replacement on the same connection. An unhandled provider timeout fails the session and requests a `1011` close. Reconnect for a new turn. No request or partially delivered output is replayed automatically.
+
 ## Authentication and browser origins
 
 ```yaml

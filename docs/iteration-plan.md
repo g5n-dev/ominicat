@@ -225,6 +225,12 @@ The [soak analyzer](../validation/summarize.py) marked four 4-client, 2-second w
 
 A [Java 17 run](../validation/README.md#sustained-mixed-media-probe) used server `cb01924`, SHA-256 `9cfac5c4e4b3135304593c3501ea6d7a9cd13cf906ff7f8d26cfc5b509118989`, Apple M2 Pro, macOS 26.3 arm64 and Homebrew Java 17.0.21.1. A separate 4-client smoke preceded 10 s of warmup and 120.040 measured seconds with 64 persistent and 4 churn clients, 256 MiB heap, 128 MiB direct-memory limit and paranoid Netty leak detection. 139306 frames and 4399 new connections, at least 2103 frames per persistent client, zero failures and zero logged leak warnings. P99 bucket upper bounds were 4375 µs persistent and 2659 µs churn. All four drain gauges reached zero. Post-GC deltas in bytes were -6206864 heap and 0 Netty direct. Descriptor and platform thread deltas were -65 and -64. One paced run checks correctness and release under load. It gives no saturation estimate.
 
+## Voice example deadlines
+
+[Voice example deadlines](configuration.md#voice-example-deadlines) are enabled only in the sample. [Six recovery checks](../ominicat-server/src/test/java/io/ominicat/server/VoiceRecoveryTest.java) hold each of three local HTTP stages open and verify both same-socket interruption and reconnection after idle expiry. All three cases release the sole admission slot before the held provider finishes. Deployment settings and runtime defaults are unchanged. The [full 10 s example](scenario-coverage.md) on Java 17 closed after 10012 ms at transcription, 10016 ms at chat and 10013 ms at speech, measured from turn submission and including preceding stages. These are single local observations.
+
+Java 17 coverage and SBOM passed 593 tests and 512 stress seeds. Java 21 passed 50 focused tests. Real-provider timeout distributions still require configured endpoints, models and credentials.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

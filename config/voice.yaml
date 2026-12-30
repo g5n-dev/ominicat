@@ -7,6 +7,9 @@ queueCapacity: 128
 maxSessions: 32
 maxFrameBytes: 1048576
 idleTimeoutSeconds: 120
+# Example budgets. Pings renew socket idle time only. An accepted end starts
+# one drain deadline across queued work, provider calls and cleanup.
+drainTimeoutSeconds: 90
 stages:
   - type: openai-transcribe
     options:
@@ -14,6 +17,7 @@ stages:
       apiKeyEnv: OPENAI_API_KEY
       maxAudioBytes: "4194304"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
   - type: transcript-gate
   - type: prompt-template
     options:
@@ -27,6 +31,7 @@ stages:
       apiKeyEnv: OPENAI_API_KEY
       maxOutputTokens: "256"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
   - type: openai-speech
     options:
       model: gpt-4o-mini-tts
@@ -34,3 +39,4 @@ stages:
       voice: alloy
       maxTextChars: "4096"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
