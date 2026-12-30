@@ -90,6 +90,32 @@ class OutboundFramesTest {
         }
     }
 
+    @Test void exactAllocationMatchesNettyForUtf16BoundariesAndLargePayloads() {
+        // First check the sizing invariant, including malformed pairs.
+        for (int i = 0; i <= Character.MAX_VALUE; i++) {
+            String value = "a\ud800" + (char) i + "\udfff" + (char) i;
+            checkText(value);
+        }
+        for (String value : List.of("OK", "abc".repeat(10_001), "文字".repeat(9000),
+                "🙂".repeat(4096), "中 A \u0000 \udfff".repeat(8193))) checkText(value);
+    }
+
+    private static void checkText(String message) {
+        var reference = new TextWebSocketFrame(message);
+        try {
+            int size = reference.content().readableBytes();
+            assertEquals(size, io.netty.buffer.ByteBufUtil.utf8Bytes(message));
+            assertNull(OutboundFrames.text(message, size - 1));
+            var exact = OutboundFrames.text(message, size);
+            assertNotNull(exact);
+            try {
+                assertEquals(reference.content(), exact.content());
+                assertEquals(size, exact.content().capacity());
+                assertEquals(size, exact.content().maxCapacity());
+            } finally { assertTrue(exact.release()); }
+        } finally { assertTrue(reference.release()); }
+    }
+
     private void check(Frame frame) throws Exception {
         var expected = new TextWebSocketFrame(codec.encode(frame));
         try {

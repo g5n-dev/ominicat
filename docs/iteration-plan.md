@@ -263,6 +263,10 @@ Java 17 coverage and SBOM passed 616 tests with 512 stress seeds. Java 21 passed
 
 Two socket regressions reproduced late output and a false graceful close with a delayed event-loop timer. The [worker checks](performance-audit.md#drain-completion-on-a-busy-event-loop) use the same monotonic deadline at submission and settlement. A third test preserves timely output with delayed transport. Java 17 passed 619 tests including coverage and SBOM with 512 stress seeds. Java 21 passed 100 focused tests. Complete one-stage and sixteen-stage calls measured 1.00× and 1.01× across a 48-JVM matrix. The sixteen-stage P99 changed from 1406.36 → 1785.01 µs on the first run and 1679.80 → 1676.24 µs on an independent repeat.
 
+## Exact UTF-8 output buffers
+
+[Exact UTF-8 output buffers](performance-audit.md#exact-utf-8-output-buffers) reuse the byte count for admission and encoding. Tests vary all 65536 UTF-16 code units adjacent to surrogate halves, check Netty reference bytes, exact capacity, one-byte rejection and release. Java 17 coverage and SBOM passed 620 tests and 512 stress seeds. Java 21 passed 87 focused tests. Across 96 JMH forks, mixed Unicode measured 1.33× [1.28–1.39]. Long ASCII text measured 1.17× [1.17–1.17], allocating 577 → 321 KiB/op.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
