@@ -25,7 +25,7 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WireDecodeProbe {
     @Param({"text", "bilingual", "escaped", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k",
-            "image-envelope", "escape-64k", "many-values"})
+            "image-envelope", "image-studio", "image-escaped", "escape-64k", "many-values"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
     private Object wire, content;
@@ -64,7 +64,7 @@ public class WireDecodeProbe {
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
             case "audio-3840" -> new Frame.Audio(payload(3840), 16000, 1);
             case "audio-48k" -> new Frame.Audio(payload(48000), 24000, 1);
-            case "image-64k" -> new Frame.Image(payload(65536), "image/png");
+            case "image-64k", "image-studio", "image-escaped" -> new Frame.Image(payload(65536), "image/png");
             case "image-512k" -> new Frame.Image(payload(524288), "image/jpeg");
             case "image-envelope" -> new FrameEnvelope(new Frame.Image(payload(65536), "image/png"),
                     "a", "session", "t", "c", "", 1, 2, 3);
@@ -75,6 +75,14 @@ public class WireDecodeProbe {
             default -> throw new IllegalArgumentException("unknown scenario");
         };
         String json = (String) codec.getMethod("encode", Frame.class).invoke(instance, expected);
+        if ("image-studio".equals(scenario)) {
+            var image = (Frame.Image) expected;
+            var data = new byte[image.data().remaining()];
+            image.data().get(data);
+            json = "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\""
+                    + java.util.Base64.getEncoder().encodeToString(data) + "\"}";
+        }
+        if ("image-escaped".equals(scenario)) json = json.replace("image/png", "image\\/png");
         if ("many-values".equals(scenario)) {
             json = "{\"extra\":[" + "\"v\",".repeat(16_384) + "null]," + json.substring(1);
         }

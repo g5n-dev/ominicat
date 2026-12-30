@@ -18,11 +18,15 @@ final class InboundFrames {
     static Frame decode(FrameCodec codec, TextWebSocketFrame message) throws IOException {
         ByteBuf bytes = message.content();
         // Share the large-document escape check with the Jackson string path.
-        boolean escaped = bytes.readableBytes() >= LARGE
-                && bytes.indexOf(bytes.readerIndex(), bytes.writerIndex(), (byte) '\\') >= 0;
+        boolean large = bytes.readableBytes() >= LARGE;
+        boolean escaped = large && hasEscape(bytes);
         if (!escaped) {
             Frame.Text plain = PlainText.decode(bytes);
             if (plain != null) return plain;
+            if (bytes.readableBytes() >= 512 && (large || !hasEscape(bytes))) {
+                Frame media = InlineMedia.decode(codec, bytes);
+                if (media != null) return media;
+            }
         }
         // Keep small controls and Netty's established UTF-8 replacement semantics.
         if (bytes.readableBytes() < 512
@@ -32,11 +36,15 @@ final class InboundFrames {
         // No retained reference, no changes to the frame's reader index. Jackson
         // consumes the full document and the returned media owns its own bytes.
         try (var input = new ByteBufInputStream(bytes.slice())) {
-            if (bytes.readableBytes() < LARGE || escaped) {
+            if (!large || escaped) {
                 return codec.decodeAscii(input);
             }
             return codec.decodeAscii(input, parser -> new PlainStrings(parser, bytes));
         }
+    }
+
+    private static boolean hasEscape(ByteBuf input) {
+        return input.indexOf(input.readerIndex(), input.writerIndex(), (byte) '\\') >= 0;
     }
 
     // Below this size Jackson already reuses its character segments efficiently.

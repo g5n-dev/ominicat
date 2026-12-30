@@ -1942,6 +1942,39 @@ python3 scripts/paired_workload.py reports/performance-audit/plain-text-read-202
 python3 scripts/paired_workload.py reports/performance-audit/plain-text-write-2026-12-30/paired.json
 ```
 
+## Inline audio and image data
+
+`WireDecodeProbe` borrows a direct Netty buffer with a seven-byte offset. The fixture checks the entire immutable result, reader index and final release. It covers 640, 3840 and 48000 PCM bytes, 64 and 512 KiB of random image data, the Studio image field order, an envelope, an escaped slash in the MIME type and four nonmedia controls. The input is already in memory. Network delivery, image interpretation and audio processing are outside the clock.
+
+Baseline `02a0f00` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/inline-media-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `audio-640` | 1099.12 [1053.36–1207.95] | 755.18 [749.14–768.58] | 1.46× [1.43–1.51] | 4944.02 → 4496.01 |
+| `audio-3840` | 4438.40 [4226.95–5214.59] | 1968.90 [1954.31–1977.89] | 2.25× [2.17–2.41] | 19872.09 → 15160.03 |
+| `audio-48k` | 60222.85 [59453.86–60681.36] | 19476.27 [19418.60–19568.44] | 3.09× [3.09–3.09] | 225958.07 → 162361.48 |
+| `image-64k` | 74459.85 [73569.51–74922.85] | 25662.92 [25580.60–25756.42] | 2.90× [2.89–2.91] | 394996.48 → 220458.54 |
+| `image-512k` | 814225.97 [807457.95–820606.98] | 251677.06 [250138.32–252531.19] | 3.24× [3.22–3.25] | 3148544.60 → 1749792.88 |
+| `image-studio` | 74215.46 [73417.09–74873.77] | 25772.64 [25689.97–25877.66] | 2.88× [2.87–2.88] | 395000.42 → 220458.54 |
+| `image-envelope` | 75020.99 [74625.28–75473.29] | 75024.01 [74500.98–75542.61] | 1.00× [1.00–1.00] | 396652.60 → 396656.65 |
+| `image-escaped` | 110200.08 [109924.19–110373.38] | 110424.75 [110100.66–110643.42] | 1.00× [0.99–1.00] | 526144.17 → 526144.27 |
+| `transcript` | 733.08 [723.01–745.71] | 732.29 [720.86–745.92] | 1.00× [0.98–1.03] | 3504.01 → 3504.01 |
+| `text-64k` | 21771.39 [21522.31–21973.35] | 21758.17 [21676.71–21858.17] | 1.00× [1.00–1.00] | 131145.37 → 131145.40 |
+| `utf8-64k` | 64128.71 [63637.00–64290.70] | 64275.48 [64092.97–64463.55] | 1.00× [1.00–1.00] | 324112.95 → 324113.00 |
+| `many-values` | 331212.75 [329198.09–333492.33] | 331430.83 [328808.13–335289.76] | 1.00× [0.99–1.01] | 1303852.18 → 1303849.65 |
+
+Starting at 512 wire bytes the transport recognizes the standard unescaped audio and image prefixes. It keeps both string delimiters and sends the metadata to Jackson. A strict JDK base64 decode validates the omitted bytes and feeds the ordinary immutable frame constructor. Other field orders, backslashes, metadata over 4096 bytes, envelopes and unrecognized spellings use the normal parser. PCM measured 1.46× [1.43–1.51], 2.25× [2.17–2.41] and 3.09× [3.09–3.09] in increasing size order. Short PCM allocated 4944 → 4496 B/op. The 64 and 512 KiB image inputs measured 2.90× [2.89–2.91] and 3.24× [3.22–3.25]. The larger case allocated 3075 → 1709 KiB/op. Studio field order measured 2.88× [2.87–2.88]. Enveloped input and escaped metadata measured 1.00× [1.00–1.00] and 1.00× [0.99–1.00]. The long text and many-value controls measured 1.00× [1.00–1.00] and 1.00× [0.99–1.01].
+
+In separate 64 KiB image recordings, 86 of 213 baseline CPU samples ended in the JSON string scan and 61 in a byte loop. After the change 55 of 96 ended in Netty byte search. Byte arrays led sampled allocation on both sides. Counts of collections rose from 75 to 118 and total pauses from 63 to 89 ms during the fixed-time runs. The faster loop completed more work per second despite allocating fewer bytes per operation.
+
+```sh
+git worktree add --detach reports/local/inline-media-base 02a0f0055c608a60baaa51840059d2a42ac12d07
+(cd reports/local/inline-media-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/inline-media.json --base reports/local/inline-media-base --collect inline-media
+python3 scripts/paired_workload.py reports/performance-audit/inline-media-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
