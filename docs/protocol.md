@@ -110,6 +110,8 @@ The example illustrates the shape; actual fields depend on the plugin. The type 
 
 ## Limits and error handling
 
+Audio and image outputs can fail early when the base64 payload alone exceeds the message limit. Text and transcripts use the text length as a lower bound. Outputs that pass this first check must still fit with all JSON metadata and escapes. The [outbound measurements](performance-audit.md#outbound-media-encoding) include exact-limit and one-byte overflow checks.
+
 `maxFrameBytes` applies to the full UTF-8 JSON message, including base64. A full session input queue returns an error without silently dropping accepted frames:
 
 ```json

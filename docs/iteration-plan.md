@@ -243,6 +243,12 @@ Six cases failed against the preceding page. Two additional checks caught missin
 
 Java 17 coverage and SBOM passed 597 tests and 512 stress seeds. Java 21 passed 34 focused tests. Oracles include 200 seeded fragmentation patterns, mutated sources, reset between utterances and a 16 MiB HTTP request payload. No external model was called.
 
+## Outbound media encoding
+
+[Outbound media encoding](performance-audit.md#outbound-media-encoding) rejects payloads whose base64 or text alone is too large. The complete JSON byte limit and the final generation check still apply. Across 108 JMH forks, an accepted 64 KiB image measured 1.52× with 1132 → 157 KiB/op. Rejecting that image at a 1024-byte limit measured 24331.92× before the network write.
+
+Java 17 coverage and SBOM passed 601 tests and 512 stress seeds. Java 21 passed 86 focused tests. Actual TCP checks cover exact and exceeded limits, audio, images, envelopes, close codes and release. Independent alphabet, padding and byte checks include supplementary and isolated surrogates.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

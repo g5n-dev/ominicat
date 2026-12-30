@@ -57,16 +57,20 @@ public final class FrameCodec {
         return mapper.writeValueAsString(encodeNode(frame));
     }
 
+    byte[] encodeUtf8(Frame frame) throws JsonProcessingException {
+        return mapper.writeValueAsBytes(encodeNode(frame));
+    }
+
     private ObjectNode encodeNode(Frame frame) {
         ObjectNode node = mapper.createObjectNode();
         if (frame instanceof Frame.Text value) {
             node.put("type", "text").put("text", value.text());
         } else if (frame instanceof Frame.Audio value) {
-            node.put("type", "audio").put("data", base64(value.data()))
+            node.put("type", "audio").putPOJO("data", value.data())
                     .put("sampleRate", value.sampleRate()).put("channels", value.channels())
                     .put("streamId", value.streamId()).put("startSample", value.startSample());
         } else if (frame instanceof Frame.Image value) {
-            node.put("type", "image").put("data", base64(value.data())).put("mimeType", value.mimeType());
+            node.put("type", "image").putPOJO("data", value.data()).put("mimeType", value.mimeType());
         } else if (frame instanceof Frame.Transcript value) {
             node.put("type", "transcript").put("text", value.text()).put("speaker", value.speaker())
                     .put("startMillis", value.startMillis()).put("endMillis", value.endMillis())
@@ -144,11 +148,5 @@ public final class FrameCodec {
 
     private static ByteBuffer bytes(JsonNode node) {
         return ByteBuffer.wrap(Base64.getDecoder().decode(text(node, "data")));
-    }
-
-    private static String base64(ByteBuffer data) {
-        byte[] bytes = new byte[data.remaining()];
-        data.duplicate().get(bytes);
-        return Base64.getEncoder().encodeToString(bytes);
     }
 }
