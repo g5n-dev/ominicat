@@ -44,6 +44,10 @@ Keep raw JFR, native-memory output and machine-specific logs under ignored `repo
 
 Optional class-histogram diagnostics request additional GC. JFR captures the entire process around the measurement window, including warmup, drain and those diagnostics. NMT committed/reserved memory is not RSS; a256MiB heap limit is not a256MiB process-memory limit.
 
+## Session construction on loopback
+
+`transport/SessionRoundTrip.java` uses a new TCP connection for each exchange. It checks the upgrade, pong payload, exact text and `end` replies, close code `1000`, zero remaining resources and one close per created stage. The delayed fixture sleeps once in a factory. Run `python3 scripts/paired_transport.py reports/local/assembly.json --base reports/local/assembly-base --collect assembly` with two built server JARs. The [performance audit](../docs/performance-audit.md#session-construction-and-transport-timers) records the baseline revision, timing boundaries and uncertainty.
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

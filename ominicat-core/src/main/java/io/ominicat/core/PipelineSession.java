@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
  * A bounded FIFO and one runtime-selected worker (virtual on Java 21+, daemon platform on Java 17). The worker serializes all stage
@@ -25,9 +26,9 @@ public final class PipelineSession implements AutoCloseable {
     private enum State { OPEN, DRAINING, CANCELLED, FAILED, TERMINATED }
     private record Pending(Frame frame, long generation, int nextStage) { }
 
-    private final Pipeline pipeline;
     private final int capacity;
-    private final FrameSink output;
+    // Set only for deferred construction. Protected by lock after worker startup.
+    private Supplier<Pipeline> initializer;
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition workAvailable = lock.newCondition();
     private final Condition capacityAvailable = lock.newCondition();
@@ -53,11 +54,47 @@ public final class PipelineSession implements AutoCloseable {
     private Throwable terminalFailure;
 
     PipelineSession(Pipeline pipeline, SessionOptions options, FrameSink output) {
-        this.pipeline = pipeline;
-        this.capacity = options.queueCapacity();
-        this.output = output;
-        worker = WorkerThreads.unstarted("ominicat-session-", this::run);
+        this(options, output, pipeline, null);
+    }
+
+    /**
+     * Construct a fresh pipeline on its owning worker. The bounded intake is usable
+     * immediately. A turn interrupt during initialization drops old input and
+     * schedules a reset before dispatch. Closing also interrupts the factory.
+     * A failed factory owns any partially created stages and reports failure through
+     * {@link #completion()}. A returned pipeline is claimed and closed by this session.
+     */
+    public static PipelineSession openOnWorker(Supplier<Pipeline> factory, SessionOptions options, FrameSink output) {
+        Objects.requireNonNull(factory, "factory");
+        Objects.requireNonNull(options, "options");
+        Objects.requireNonNull(output, "output");
+        return new PipelineSession(options, output, null, factory);
+    }
+
+    private PipelineSession(SessionOptions options, FrameSink output, Pipeline claimed, Supplier<Pipeline> factory) {
+        capacity = options.queueCapacity();
+        initializer = factory;
+        worker = WorkerThreads.unstarted("ominicat-session-", () -> run(claimed, output));
         worker.start();
+    }
+
+    private Pipeline initialize() {
+        Supplier<Pipeline> factory;
+        lock.lock();
+        try {
+            factory = initializer;
+            if (state == State.CANCELLED) {
+                initializer = null;
+                return null;
+            }
+        } finally { lock.unlock(); }
+        try {
+            return Objects.requireNonNull(factory.get(), "factory returned null pipeline").claim();
+        } finally {
+            lock.lock();
+            try { initializer = null; }
+            finally { lock.unlock(); }
+        }
     }
 
     /** Skip capacity waiting. Reject full, closed or interrupted intake. */
@@ -150,7 +187,8 @@ public final class PipelineSession implements AutoCloseable {
             cancelHandlesLocked();
             cancelled += queue.size();
             queue.clear();
-            worker.interrupt();
+            // Construction belongs to the session, not the interrupted turn.
+            if (initializer == null) worker.interrupt();
             wakeAll();
         } finally { lock.unlock(); }
     }
@@ -380,8 +418,12 @@ public final class PipelineSession implements AutoCloseable {
         } finally { lock.unlock(); }
     }
 
-    private void run() {
+    private void run(Pipeline pipeline, FrameSink output) {
         try {
+            if (pipeline == null) {
+                pipeline = initialize();
+                if (pipeline == null) return;
+            }
             while (true) {
                 Pending pending;
                 try { pending = take(); }
@@ -422,6 +464,11 @@ public final class PipelineSession implements AutoCloseable {
             lock.lock();
             try {
                 if (terminalFailure == null) failLocked(failure);
+                else if (pipeline == null && failure != terminalFailure
+                        && (!(failure instanceof CancellationException) || failure.getSuppressed().length > 0)) {
+                    // Closing won. Preserve failures from the factory or its partial cleanup.
+                    terminalFailure.addSuppressed(failure);
+                }
             } finally { lock.unlock(); }
         } finally {
             // Clear the cancellation interrupt before closing clients that may perform I/O.
@@ -431,7 +478,7 @@ public final class PipelineSession implements AutoCloseable {
             finally { lock.unlock(); }
             try { drainCancellations(); }
             catch (Throwable cancellationFailure) { recordCleanupFailure(cancellationFailure); }
-            try { pipeline.closeProcessors(); }
+            try { if (pipeline != null) pipeline.closeProcessors(); }
             catch (Throwable cleanupFailure) {
                 recordCleanupFailure(cleanupFailure);
             }

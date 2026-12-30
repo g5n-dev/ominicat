@@ -49,10 +49,14 @@ public final class Pipeline {
     public PipelineSession openSession(SessionOptions options, FrameSink output) {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(output, "output");
+        return new PipelineSession(claim(), options, output);
+    }
+
+    Pipeline claim() {
         if (!claimed.compareAndSet(false, true)) {
             throw new IllegalStateException("pipeline already has a session; create fresh processor instances");
         }
-        return new PipelineSession(this, options, output);
+        return this;
     }
 
     void dispatch(int index, Frame frame, FrameSink output) throws Exception {

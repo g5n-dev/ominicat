@@ -171,6 +171,12 @@ Six new cases failed against the previous browser script. All 41 Node tests pass
 
 Java 17 coverage and SBOM passed 543 tests with 512 stress seeds. Java 21 passed 65 focused tests. Local HTTP checks cover exact and one-byte-over limits, chunked and fixed responses. Two isolated streams reproduced consumption of all 100 bytes after prior interruption and successful delivery on interruption at EOF. Direct tests also vary length hints, binary content and growth. No external providers were contacted.
 
+## Session construction and transport timers
+
+[Session construction and transport timers](performance-audit.md#session-construction-and-transport-timers) moves processor creation off the Netty loop. Early input uses the session FIFO. Turn interruption fences old input, then resets before replacement work. Closing interrupts initialization and retains admission through cleanup. A noncooperative factory can still hold its slot and delay other factories through registry serialization.
+
+Four reproduced failures now pass. Java 17 coverage and SBOM passed 556 tests and 512 stress seeds. Java 21 passed 113 focused tests. Across 48 independent JVMs the delay fixture measured 6.96× through the first pong and 0.99× through complete cleanup. The delay still applies to actual processing.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

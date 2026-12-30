@@ -44,6 +44,10 @@ java -Xmx512m -cp ominicat-server/target/ominicat-server.jar:reports/local/deep/
 
 可选类直方图诊断会请求额外 GC。JFR 记录覆盖测量窗口周围的整个进程，包括预热、排空及这些诊断。NMT 的已提交/预留内存不是 RSS；256MiB 堆上限不等于 256MiB 进程内存上限。
 
+## 会话构造回环测试
+
+`transport/SessionRoundTrip.java` 每次都建立新的 TCP 连接，检查升级、心跳响应内容、文本与 `end` 回复的完整字节、关闭码 `1000`、资源归零以及每个阶段恰好关闭一次。延迟夹具在工厂中休眠一次。构建两份服务端 JAR 后运行 `python3 scripts/paired_transport.py reports/local/assembly.json --base reports/local/assembly-base --collect assembly`。[性能审计](../performance-audit.md#会话构造与传输计时)记录基线版本、计时范围和不确定性。
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。
