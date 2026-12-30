@@ -1,4 +1,5 @@
 """Completeness controls for deployed workload measurements."""
+import ast
 from contextlib import redirect_stdout
 import copy
 from io import StringIO
@@ -8,6 +9,22 @@ import paired_workload as workload
 
 
 class PairedWorkloadTest(unittest.TestCase):
+    def test_workload_names_cannot_silently_replace_another_probe(self):
+        # An imported dict has already discarded duplicate keys. Check declarations
+        # including the derived workloads assigned after the main catalog.
+        source = (workload.ROOT / 'scripts/paired_workload.py').read_text(encoding='utf-8')
+        names = []
+        for statement in ast.parse(source).body:
+            if not isinstance(statement, ast.Assign):
+                continue
+            for target in statement.targets:
+                if isinstance(target, ast.Name) and target.id == 'WORKLOADS':
+                    names.extend(ast.literal_eval(key) for key in statement.value.keys)
+                elif (isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)
+                      and target.value.id == 'WORKLOADS'):
+                    names.append(ast.literal_eval(target.slice))
+        self.assertEqual(names, list(workload.WORKLOADS))
+
     @classmethod
     def setUpClass(cls):
         path = workload.ROOT / 'reports/performance-audit/body-read-2026-12-29/paired.json'
@@ -238,6 +255,7 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'cancel-cycle': ('cancellation-reset-2026-12-30', 4),
             'registry': ('plugin-creation-2026-12-30', 6),
             'response': ('buffered-response-2026-12-29', 8),
             'vad': ('pcm-energy-2026-12-29', 10),

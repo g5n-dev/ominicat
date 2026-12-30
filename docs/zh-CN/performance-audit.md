@@ -627,6 +627,29 @@ python3 scripts/paired_workload.py reports/local/registry.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/plugin-creation-2026-12-30/paired.json
 ```
 
+## 连续打断期间的取消清理
+
+`ResetCycleProbe` 测量持久会话中一次完整打断，活动异步句柄数为 0、1、4 或 64。计时包含注册、工作线程交接、取消回调和处理器重置。调用方等待注册完成才打断，确认重置后才开始下一轮。夹具核对释放次数、过期输出拒绝、重置次数和最终输入计数。第六次测量包含收尾，单独归档。
+
+基线 `6f1ddca`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/cancellation-reset-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6605.80 [6492.61–6678.19] | 6673.11 [6337.57–6784.72] | 0.99× [0.98–1.01] | 85.68 → 85.69 |
+| `1` | 12614.86 [12367.58–12779.29] | 12673.78 [12455.38–13184.51] | 1.00× [0.98–1.02] | 356.42 → 368.36 |
+| `4` | 12536.48 [12273.70–12706.82] | 12429.06 [12274.55–12665.11] | 1.01× [1.00–1.02] | 976.35 → 960.34 |
+| `64` | 35227.88 [34349.32–36085.03] | 35114.40 [34740.74–35880.32] | 1.00× [1.00–1.01] | 12993.92 → 13505.80 |
+
+配对测试中每轮互不重叠，确保两版满足同一组正确性检查。另用同步闩锁控制故障时序，覆盖释放中再次打断、回调遗留中断标志以及终止关闭。按活动句柄数从少到多，测得比值依次为 0.99× [0.98–1.01]、1.00× [0.98–1.02]、1.01× [1.00–1.02]、1.00× [1.00–1.01]。64 个句柄时分配量为 12994 → 13506 B/op。两版均包含调度与同步耗时。
+
+```sh
+git worktree add --detach reports/local/cancel-cycle-base 6f1ddca551cfac85b2c5a3d3ae5f93a8843867ad
+(cd reports/local/cancel-cycle-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/cancel-cycle.json --base reports/local/cancel-cycle-base --collect cancel-cycle
+python3 scripts/paired_workload.py reports/performance-audit/cancellation-reset-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

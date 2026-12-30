@@ -79,6 +79,8 @@ emitter.complete();
 
 Register a provider cancellation handle with `emitter.onCancel(...)` during the initial invocation, propagate provider errors with `fail(...)`, and enforce a provider deadline. Finalizing an emitter is idempotent. Late emissions after interruption/completion are rejected. The kernel schedules accepted outputs at the next stage on the session worker.
 
+A later turn interruption can discard input queued during a cancellation action, but lets that once-only action finish. A failing action stops the session even if a newer turn has arrived. A terminal `close()` can interrupt the action and retains any cleanup failure. Give each action its own finite deadline.
+
 Capabilities vary by adapter. Declare them in the plugin's documentation: input/output formats, streaming direction, channel mapping, timestamp origin, partial/final semantics, limits, deadlines and cancellation behavior. A file-transcription HTTP endpoint must not be advertised as a streaming ASR connection.
 
 ## Composition

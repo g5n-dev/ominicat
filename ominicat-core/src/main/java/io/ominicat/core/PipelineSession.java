@@ -44,6 +44,7 @@ public final class PipelineSession implements AutoCloseable {
     // contention, and the dispatch worker can check it without taking that lock.
     private volatile long generation;
     private boolean interruptPending;
+    private boolean runningCancellation;
     private long accepted;
     private long processed;
     // A lock timeout must return and count the rejection without reacquiring the lock.
@@ -187,8 +188,9 @@ public final class PipelineSession implements AutoCloseable {
             cancelHandlesLocked();
             cancelled += queue.size();
             queue.clear();
-            // Construction belongs to the session, not the interrupted turn.
-            if (initializer == null) worker.interrupt();
+            // Session setup and once-only cancellation actions must survive a
+            // later turn interrupt. A terminal close can still interrupt either.
+            if (initializer == null && !runningCancellation) worker.interrupt();
             wakeAll();
         } finally { lock.unlock(); }
     }
@@ -302,8 +304,12 @@ public final class PipelineSession implements AutoCloseable {
         while (true) {
             AutoCloseable action;
             lock.lock();
-            try { action = cancellations.pollFirst(); }
-            finally { lock.unlock(); }
+            try {
+                action = cancellations.pollFirst();
+                runningCancellation = action != null;
+                // Isolate the next action or reset from a stale interrupt.
+                Thread.interrupted();
+            } finally { lock.unlock(); }
             if (action == null) break;
             try { action.close(); }
             catch (Throwable error) {
@@ -431,10 +437,12 @@ public final class PipelineSession implements AutoCloseable {
                 if (pending == null) break;
                 Throwable error = null;
                 long started = System.nanoTime();
+                // A one-shot release cannot be retried in a newer generation.
+                // Propagate its failure to terminal handling even if a reset was superseded.
+                if (pending.frame() == null) drainCancellations();
                 try {
                     if (pending.frame() == null) {
-                        drainCancellations();
-                        pipeline.interruptProcessors();
+                        if (generation == pending.generation()) pipeline.interruptProcessors();
                     } else {
                         activeDispatch = pending;
                         if (pipeline.hasAsync()) {
@@ -464,9 +472,9 @@ public final class PipelineSession implements AutoCloseable {
             lock.lock();
             try {
                 if (terminalFailure == null) failLocked(failure);
-                else if (pipeline == null && failure != terminalFailure
-                        && (!(failure instanceof CancellationException) || failure.getSuppressed().length > 0)) {
-                    // Closing won. Preserve failures from the factory or its partial cleanup.
+                else if (failure != terminalFailure && (pipeline != null
+                        || !(failure instanceof CancellationException) || failure.getSuppressed().length > 0)) {
+                    // Closing won. Preserve failures from construction and cancellation cleanup.
                     terminalFailure.addSuppressed(failure);
                 }
             } finally { lock.unlock(); }
