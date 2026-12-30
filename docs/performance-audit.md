@@ -1867,6 +1867,36 @@ python3 scripts/paired_workload.py reports/local/inbound.json --base reports/loc
 python3 scripts/paired_workload.py reports/performance-audit/inbound-frames-2026-12-30/paired.json
 ```
 
+## Large unescaped ASCII fields
+
+`WireDecodeProbe` uses the inbound adapter on both versions. Its direct buffer starts at a nonzero read offset. The fixture checks the returned frame, read index and release. Images contain 64 or 512 KiB, with a second 64 KiB case in an envelope. Audio contains 640 or 48000 bytes. The long ASCII text has 65536 characters, with a second case ending in an escaped newline. The UTF-8 control mixes Chinese, emoji and ASCII. The last case carries an ignored array of 16384 small strings and a null. Timing excludes network and source generation.
+
+Baseline `dc72879` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/plain-strings-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `audio-640` | 1114.19 [1046.65–1219.60] | 1084.88 [1051.68–1198.36] | 1.03× [1.00–1.08] | 4944.02 → 4944.01 |
+| `audio-48k` | 58748.45 [56959.89–59639.75] | 59727.80 [58899.16–60201.55] | 0.98× [0.96–1.00] | 225957.95 → 225964.72 |
+| `image-64k` | 104551.74 [100655.45–106537.06] | 73633.87 [73015.15–74361.44] | 1.42× [1.41–1.43] | 526142.97 → 394996.34 |
+| `image-512k` | 1092849.03 [1073915.24–1106815.68] | 803901.29 [795356.00–812140.56] | 1.36× [1.36–1.36] | 4460518.62 → 3148509.82 |
+| `image-envelope` | 105837.79 [104095.14–106665.45] | 74354.68 [73104.72–75120.93] | 1.42× [1.42–1.43] | 527751.28 → 396652.49 |
+| `text-64k` | 68856.95 [66580.56–69829.54] | 43722.92 [43143.18–44801.28] | 1.58× [1.54–1.60] | 263511.96 → 132370.79 |
+| `escape-64k` | 68810.72 [66683.13–69739.93] | 72400.68 [71009.73–74233.47] | 0.95× [0.93–0.96] | 263528.02 → 263528.54 |
+| `utf8-64k` | 73138.15 [72135.32–74501.69] | 72555.69 [71141.86–74214.21] | 1.01× [1.00–1.02] | 422581.11 → 422580.97 |
+| `many-values` | 321357.51 [319328.25–322483.56] | 329796.87 [327144.53–331454.69] | 0.97× [0.97–0.98] | 1303760.99 → 1303848.90 |
+
+Jackson identifies and consumes every token. Documents containing escapes keep the normal parser path. In all other ASCII documents, for a sufficiently long `text` or `data` value with no escape and within the parser limit, the adapter creates the string directly from the input. It returns no view of the Netty buffer. Jackson still has to accept the entire document before the frame can be delivered. The smaller and larger images measured 1.42× [1.41–1.43] and 1.36× [1.36–1.36], the envelope 1.42× [1.42–1.43]. Plain text measured 1.58× [1.54–1.60] with 257 → 129 KiB/op. Escaped text and many small values measured 0.95× [0.93–0.96] and 0.97× [0.97–0.98]. The short and long audio controls measured 1.03× [1.00–1.08] and 0.98× [0.96–1.00].
+
+In a separate local JFR recording of the 64 KiB image, 97 of 217 baseline CPU samples ended in Jackson’s string conversion. With the change, 74 of 228 ended in its token scan and 61 in the byte search. Character arrays dropped out of the top three sampled allocations. The two recordings included 74 and 76 collections with 61 and 62 ms of total pauses. These process totals cover different numbers of operations.
+
+```sh
+git worktree add --detach reports/local/plain-strings-base dc7287933f7ebb6c4c99d44a9fa478b4e98ffaf9
+(cd reports/local/plain-strings-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/plain-strings.json --base reports/local/plain-strings-base --collect plain-strings
+python3 scripts/paired_workload.py reports/performance-audit/plain-strings-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

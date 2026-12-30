@@ -363,6 +363,10 @@ Java 17 coverage and SBOM passed 674 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 682 tests and 512 stress seeds. Java 21 passed 78 focused tests. Checks include 1000 seeded cases, composite and direct slices, malformed documents, escaped duplicates, limits and a 64 KiB image echoed after an invalid message on the same socket.
 
+## Large unescaped ASCII fields
+
+[Large unescaped ASCII fields](performance-audit.md#large-unescaped-ascii-fields) can skip intermediate character arrays. Tests cover lengths around 65536, escaped names and values, sliced, direct and composite buffers, every ASCII control, missing terminators and trailing documents. Java 17 coverage and SBOM passed 684 tests with 512 stress seeds. Java 21 passed 80 focused tests. Across 108 JVMs the 64 KiB image measured 1.42× [1.41–1.43] and allocated 514 → 386 KiB/op. The long plain text measured 1.58× [1.54–1.60] with 257 → 129 KiB/op.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

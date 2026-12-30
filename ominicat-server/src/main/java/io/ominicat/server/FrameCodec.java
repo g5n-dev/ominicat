@@ -2,6 +2,7 @@ package io.ominicat.server;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,6 +17,7 @@ import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /** Explicit wire protocol: no Java class names or polymorphic deserialization from clients. */
 public final class FrameCodec {
@@ -42,6 +44,12 @@ public final class FrameCodec {
 
     Frame decodeAscii(InputStream input) throws IOException {
         return decode(mapper.readTree(input), true);
+    }
+
+    Frame decodeAscii(InputStream input, UnaryOperator<JsonParser> decorate) throws IOException {
+        try (var parser = mapper.createParser(input)) {
+            return decode(mapper.readTree(decorate.apply(parser)), true);
+        }
     }
 
     private Frame decode(JsonNode node, boolean allowEnvelope) {
