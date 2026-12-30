@@ -1,12 +1,12 @@
 package io.ominicat.conversation;
 
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.util.Map;
 import java.util.Set;
 
 /** Configures role-aware prompt composition without coupling the runtime to a model service. */
-public final class PromptTemplateFactory implements ProcessorFactory {
+public final class PromptTemplateFactory implements ConcurrentProcessorFactory {
     private static final Set<String> OPTIONS = Set.of("inputSpeaker", "template", "role", "context",
             "instruction", "maxTurns", "maxTextChars", "maxPromptChars");
 

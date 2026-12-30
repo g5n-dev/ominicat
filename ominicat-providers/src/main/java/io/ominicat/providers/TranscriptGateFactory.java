@@ -3,13 +3,13 @@ package io.ominicat.providers;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Bounded ASR revision gate. Commits each retained segment at most once. */
-public final class TranscriptGateFactory implements ProcessorFactory {
+public final class TranscriptGateFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "transcript-gate"; }
 
     @Override public Processor create(Map<String, String> options) {

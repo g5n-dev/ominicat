@@ -1,7 +1,7 @@
 package io.ominicat.providers;
 
 import io.ominicat.core.Frame;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import io.ominicat.core.Processor;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -9,7 +9,7 @@ import java.util.Arrays;
 import java.util.Map;
 
 /** Deinterleaves PCM channels into independently identified mono streams. */
-public final class AudioChannelSplitFactory implements ProcessorFactory {
+public final class AudioChannelSplitFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "audio-channel-split"; }
     @Override public Processor create(Map<String, String> options) {
         Options.allowed(options, "streamIds");

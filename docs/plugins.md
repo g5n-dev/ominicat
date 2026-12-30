@@ -49,6 +49,14 @@ The registry rejects duplicate plugin names. Factories must create fresh process
 
 Before binding, preflight runs synchronously. After upgrade, a fresh session worker invokes the factories. Give each blocking operation its own deadline. A turn `interrupt` clears queued input and schedules a reset before replacement input runs, allowing the session factory to finish. Session cancellation interrupts construction and checks for closure between stages. A factory that throws must release resources it has acquired. The server closes previously returned processors in reverse order. A factory that ignores cancellation retains admission until cleanup finishes.
 
+## Factory concurrency
+
+A registry keeps calls to `type()` and `create(options)` serialized across legacy factories in that registry. A factory may call back into the registry on its own thread. Avoid waiting for another thread to run a legacy callback while holding this slot. Registry lookups, listing types and the optional `describe(options)` callback can proceed during construction.
+
+Implement [`ConcurrentProcessorFactory`](../ominicat-core/src/main/java/io/ominicat/core/spi/ConcurrentProcessorFactory.java) only if simultaneous calls are safe, including multiple calls on the same instance. Each new processor must own its mutable state. This opt-in applies to factory callbacks only. It grants no additional thread access to a processor or output sink. Keep the existing `ProcessorFactory` service registration. Descriptions remain independent of this opt-in.
+
+The WebSocket server calls `PluginRegistry.createInterruptibly` during session construction. Closing a session can stop a wait for a legacy factory without cancelling the callback holding the lock. Once a callback has started it must cooperate with interruption. Direct `create` calls retain the original uninterruptible wait. Preflight remains synchronous.
+
 ## Optional capability declarations
 
 I1a adds the optional `DescribedProcessorFactory` interface; existing `ProcessorFactory` implementations and ServiceLoader registrations remain valid. Implement `describe(options)` to return an immutable `ProcessorDescription` for the supplied configuration. `PluginRegistry.describe(type, options)` does not call `create`; `requireDeclaredCapabilities(type, options, required)` rejects both known unsupported and unknown requirements. These are explicit binding-time operations, not per-frame checks.

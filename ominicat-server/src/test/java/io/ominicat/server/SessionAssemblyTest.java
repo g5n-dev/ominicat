@@ -99,6 +99,29 @@ class SessionAssemblyTest {
         } finally { factory.release.countDown(); server.close(); }
     }
 
+    @Test void aClosedWaiterReleasesAdmissionWithoutEnteringTheBusyLegacyFactory() throws Exception {
+        var factory = new BlockedFactory();
+        var stage = new RuntimeConfig.Stage("adversarial-test", Map.of());
+        var config = new RuntimeConfig("127.0.0.1", 0, 1, 2, 4096, 10, null, List.of(stage));
+        try (var server = ServerAdversarialTest.server(config, factory).start()) {
+            try (var first = factory.open(server)) {
+                try (var second = new RawWebSocketClient(server.port())) {
+                    assertEquals(101, second.status);
+                    heartbeat(second);
+                    assertEquals(2, server.resources().pipelineWorkers());
+                    second.frame(8, new byte[]{3, (byte) 232});
+                    assertEquals(1000, second.read().closeCode());
+                }
+                await(() -> server.resources().admittedSessions() == 1);
+                assertEquals(1, server.resources().pipelineWorkers());
+                assertEquals(2, factory.calls.get()); // Preflight and the first connection.
+                heartbeat(first);
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+            assertEquals(2, factory.calls.get());
+        }
+    }
+
     @Test void closingBetweenStagesReleasesThePartialChainAndSkipsTheNextFactory() throws Exception {
         var factory = new BlockedFactory();
         var stage = new RuntimeConfig.Stage("adversarial-test", Map.of());

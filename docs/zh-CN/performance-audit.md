@@ -600,6 +600,33 @@ python3 scripts/paired_transport.py reports/local/assembly.json --base reports/l
 python3 scripts/paired_transport.py reports/performance-audit/session-assembly-2026-12-29/paired.json
 ```
 
+## 并发创建插件
+
+`RegistryCreateProbe` 调用 `PluginRegistry.create`，检查实现类型并逐个关闭处理器。三个场景分别使用合成旧工厂、标准回显和带 32 条必需短语的评估器。单次操作在基准线程中执行。对应的 `-8` 场景向同一个工作池提交八个任务，等待全部返回。每个任务创建 256 个简单处理器或 8 个评估器。批次耗时及分配量包含调度与每个新处理器的关闭。每个进程另有一次包含工作线程收尾的第六轮测量，单独归档。
+
+基线 `39df0f9`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/plugin-creation-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `legacy` | 11.97 [11.75–12.08] | 10.80 [10.68–10.86] | 1.11× [1.10–1.11] | 56.00 → 0.00 |
+| `echo` | 13.86 [13.64–14.05] | 8.98 [8.91–9.03] | 1.54× [1.54–1.55] | 80.00 → 40.00 |
+| `policies` | 8765.12 [8647.72–8880.77] | 8819.85 [8683.22–9236.64] | 0.99× [0.98–1.00] | 48077.44 → 48032.10 |
+| `legacy-8` | 141789.18 [140126.81–143847.21] | 65769.23 [64742.47–66951.80] | 2.16× [2.12–2.19] | 115613.91 → 1368.37 |
+| `echo-8` | 164945.53 [159418.45–169981.40] | 35802.07 [35619.51–36451.48] | 4.61× [4.55–4.70] | 164761.75 → 82716.95 |
+| `policies-8` | 746883.08 [740366.21–753287.88] | 191687.42 [187819.94–202315.99] | 3.90× [3.82–3.97] | 3079656.16 → 3076640.47 |
+
+成功命中时直接读取并发映射。注册、列举及未命中时的二次查询使用私有锁。旧工厂回调按注册表保持串行。十个内置工厂显式允许并发创建。改动只涉及阶段准备，逐帧分发路径独立。单调用方的旧工厂、回显和策略创建分别测得 1.11× [1.10–1.11]、1.54× [1.54–1.55] 和 0.99× [0.98–1.00]。八个工作线程对应的比值为 2.16× [2.12–2.19]、4.61× [4.55–4.70] 和 3.90× [3.82–3.97]。同一注册表内的旧工厂依然串行执行。结果随工厂工作量与争用变化，正常命中时直接读取并发映射。 另行采集 `policies-8` 的 JFR，包含启动过程、2 次 1 秒预热和 3 次 1 秒测量，使用同一夹具且不另开子进程。主要 CPU 栈帧中，`Pattern` 编译方法分别占至少 167 和 308 个样本。两侧 GC 暂停分别为 62 和 236 次，合计 46.97 和 154.03 毫秒。较快一侧在相同时间内完成更多批次。
+
+[第一版](../../reports/performance-audit/plugin-creation-2026-12-30/monitor.json)使用相同基线、夹具源码和参数，每次查询都要加锁。旧工厂单次为 0.85× [0.84–0.85]。八个工作线程下，回显为 1.49× [1.47–1.50]，旧工厂为 1.11× [1.06–1.17]。两次实验分别与原始注册表对比，比值不可相乘。 回显单次创建的分配量在第一版为 24 字节，在最终版为 40 字节，基线为 80 字节。最终版优先改善并发查找。
+
+```sh
+git worktree add --detach reports/local/registry-base 39df0f926d23754a9f4a59b00d886fa4f5bed2bd
+(cd reports/local/registry-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/registry.json --base reports/local/registry-base --collect registry
+python3 scripts/paired_workload.py reports/performance-audit/plugin-creation-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

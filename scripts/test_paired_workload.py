@@ -220,15 +220,31 @@ class PairedWorkloadTest(unittest.TestCase):
                 self.assertEqual(initial['hashes']['fixture'], revised['hashes']['fixture'])
                 self.assertNotEqual(initial['hashes']['variants']['B'], revised['hashes']['variants']['B'])
 
+    def test_registry_trials_use_one_baseline_and_one_fixture(self):
+        folder = workload.ROOT / 'reports/performance-audit/plugin-creation-2026-12-30'
+        def read(file):
+            data = workload.parse_json(file, workload.privacy_check(file, (folder / file).read_bytes()))
+            self.assertEqual('registry', data['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            return data['hashes']
+
+        first = read('monitor.json')
+        second = read('paired.json')
+        self.assertEqual(first['variants']['A'], second['variants']['A'])
+        self.assertEqual(first['fixture'], second['fixture'])
+        self.assertNotEqual(first['variants']['B'], second['variants']['B'])
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
-            'sse': ('sse-stream', 7),
-            'response': ('buffered-response', 8),
-            'vad': ('pcm-energy', 10),
+            'sse': ('sse-stream-2026-12-29', 7),
+            'registry': ('plugin-creation-2026-12-30', 6),
+            'response': ('buffered-response-2026-12-29', 8),
+            'vad': ('pcm-energy-2026-12-29', 10),
         }
         for key, (label, count) in matrix.items():
             with self.subTest(workload=key):
-                path = workload.ROOT / f'reports/performance-audit/{label}-2026-12-29/paired.json'
+                path = workload.ROOT / f'reports/performance-audit/{label}/paired.json'
                 data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
                 self.assertEqual(key, data['workload'])
                 with redirect_stdout(StringIO()):

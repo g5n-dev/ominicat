@@ -177,6 +177,12 @@ Java 17 coverage and SBOM passed 543 tests with 512 stress seeds. Java 21 passed
 
 Four reproduced failures now pass. Java 17 coverage and SBOM passed 556 tests and 512 stress seeds. Java 21 passed 113 focused tests. Across 48 independent JVMs the delay fixture measured 6.96× through the first pong and 0.99× through complete cleanup. The delay still applies to actual processing.
 
+## Plugin creation under contention
+
+[Plugin creation under contention](performance-audit.md#plugin-creation-under-contention) moves all callbacks outside the private map monitor. Blanket parallel construction would change the behavior of old plugin binaries. With a blocked legacy factory, a second disconnected session used to hold admission while waiting for the registry monitor. The server now waits interruptibly. A two-socket regression verifies independent release and no later creation for the cancelled waiter. Only [concurrent factories](plugins.md#factory-concurrency) opt in. Across 72 JMH forks for the final variant, eight workers creating 32-phrase evaluators measured 3.90×. The corresponding legacy and echo cases measured 2.16× and 4.61×.
+
+Java 17 coverage and SBOM passed 565 tests and 512 stress seeds. Java 21 passed 60 focused tests. Tests cover legacy binary discovery, concurrent creation, reentry, duplicate names, independent options, metadata and exception cleanup.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -83,10 +83,10 @@
 <text x="56" y="903" font-size="13" font-weight="700" fill="#9badc2" letter-spacing="1.5">SEPARATE LOCK SCOPES</text>
 <rect x="56" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <rect x="56" y="944" width="3" height="149" rx="1.5" fill="#e9b96e"/>
-<text x="78" y="960" font-size="23" font-weight="700" fill="#e4edf8">Registry monitor</text>
-<text x="78" y="989" font-size="17" font-weight="400" fill="#9badc2">create(): factory code inside</text>
-<text x="78" y="1014" font-size="17" font-weight="400" fill="#9badc2">describe(): callback outside</text>
-<text x="78" y="1039" font-size="17" font-weight="400" fill="#9badc2">Creation is separate from dispatch.</text>
+<text x="78" y="960" font-size="23" font-weight="700" fill="#e4edf8">Registry locks</text>
+<text x="78" y="989" font-size="17" font-weight="400" fill="#9badc2">No plugin code under map lock</text>
+<text x="78" y="1014" font-size="17" font-weight="400" fill="#9badc2">Legacy type / create serialized</text>
+<text x="78" y="1039" font-size="17" font-weight="400" fill="#9badc2">Concurrent creation requires opt-in.</text>
 <rect x="510" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2"/>
 <rect x="510" y="944" width="3" height="149" rx="1.5" fill="#76adf7"/>
 <text x="532" y="960" font-size="23" font-weight="700" fill="#e4edf8">Observation monitors</text>

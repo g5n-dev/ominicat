@@ -49,6 +49,14 @@ stages:
 
 绑定前同步执行预检。升级后由新会话的工作线程调用各工厂。请为每项阻塞操作设置独立时限。轮次 `interrupt` 会丢弃已排队的输入并安排重置，允许会话工厂完成构造，重置后才处理替换输入。会话取消会中断构造，并在阶段间检查关闭状态。抛错的工厂须自行释放已获取的资源，服务器按逆序关闭之前已返回的处理器。忽略取消的工厂会一直占用会话名额，直至清理完成。
 
+## 工厂并发
+
+同一个注册表内，旧工厂之间的 `type()` 与 `create(options)` 调用保持串行。工厂可在同一线程内再次调用注册表。持有串行执行权时，应避免等待另一个线程执行旧工厂回调。注册表查询、列出类型以及可选的 `describe(options)` 回调可在创建期间继续进行。
+
+只有在同一实例上的多个调用也能安全并发时才实现 [`ConcurrentProcessorFactory`](../../ominicat-core/src/main/java/io/ominicat/core/spi/ConcurrentProcessorFactory.java)。每个新处理器都要独立拥有可变状态。并发声明只针对工厂回调，不会扩大处理器或输出接收器允许访问的线程范围。沿用原有的 `ProcessorFactory` 服务注册方式。元数据描述与此声明相互独立。
+
+WebSocket 服务端在构造会话时调用 `PluginRegistry.createInterruptibly`。关闭会话可以终止对旧工厂的排队等待，持锁的回调继续执行。已开始运行的回调需要配合中断。直接调用 `create` 仍采用原有的不可中断等待。预检仍同步执行。
+
 ## 可选能力声明
 
 I1a 新增可选接口 `DescribedProcessorFactory`；现有 `ProcessorFactory` 实现和 ServiceLoader 注册保持有效。实现 `describe(options)`，为所给配置返回不可变的 `ProcessorDescription`。`PluginRegistry.describe(type, options)` 不调用 `create`；`requireDeclaredCapabilities(type, options, required)` 会拒绝已知不支持及未知的要求。这些是显式的绑定期操作，不是逐帧检查。

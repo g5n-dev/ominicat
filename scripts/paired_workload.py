@@ -25,6 +25,16 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'registry': dict(fixture='RegistryCreateProbe', method='create', parameter='scenario', worker_teardown=True,
+                     scenarios=['legacy', 'echo', 'policies', 'legacy-8', 'echo-8', 'policies-8'],
+                     variants={'A': None, 'B': None}, source=CORE + 'spi/PluginRegistry.java',
+                     shared=[CORE + 'spi/ProcessorFactory.java', CORE + 'WorkerThreads.java',
+                             TRANSPORT + 'PipelineAssembly.java', CORE + 'PipelineSession.java',
+                             CONVERSATION + 'ConversationEvaluatorFactory.java', CONVERSATION + 'PromptTemplateFactory.java',
+                             CONVERSATION + 'flow/StepFlowFactory.java',
+                             *[BODY + name + 'Factory.java' for name in [
+                                 'Echo', 'AudioChannelSplit', 'RmsVad', 'TranscriptGate', 'Chat', 'Speech', 'Transcription']]],
+                     extra=CORE + 'spi/ConcurrentProcessorFactory.java'),
     'response': dict(fixture='ResponseBytesProbe', method='materialize', parameter='scenario',
                      scenarios=['fixed-96', 'fixed-640', 'fixed-48000', 'fixed-1048576', 'chunked-96',
                                 'chunked-48000', 'chunked-1048576', 'fragmented-8192'],
