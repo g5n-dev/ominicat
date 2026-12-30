@@ -105,7 +105,7 @@ public final class OminiCatServer implements AutoCloseable {
         if (closed.get() || !started.compareAndSet(false, true)) throw new IllegalStateException("Server is single-use");
         try {
             pipelines.preflight();
-            listener = new ServerBootstrap().group(acceptors, ioWorkers).channel(NioServerSocketChannel.class)
+            var server = new ServerBootstrap().group(acceptors, ioWorkers).channel(NioServerSocketChannel.class)
                     .option(ChannelOption.SO_BACKLOG, 256)
                     .childOption(ChannelOption.TCP_NODELAY, true)
                     .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,
@@ -124,7 +124,8 @@ public final class OminiCatServer implements AutoCloseable {
                             channel.pipeline().addLast(new HttpObjectAggregator(16_384));
                             channel.pipeline().addLast(new HttpHandler());
                         }
-                    }).bind(config.host(), config.port()).sync().channel();
+                    });
+            listener = ListenerBinding.bind(server, new InetSocketAddress(config.host(), config.port()));
             return this;
         } catch (InterruptedException failure) {
             close();

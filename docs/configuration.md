@@ -43,6 +43,8 @@ stages:
 | `tokenEnv` | absent | Name of a required bearer-token environment variable |
 | `stages` | one `echo` stage | Ordered list of `1..64` plugin definitions |
 
+When a wildcard listener (`0.0.0.0` or `::`) requests port `0`, startup asks the OS for a candidate using a temporary unconnected socket. It then binds the requested wildcard explicitly with address reuse off. Up to 32 attempts handle bind conflicts. A fixed port or a specific interface keeps the single bind. This avoids an observed case on macOS where a loopback service already served the chosen port. See [binding checks](performance-audit.md#ephemeral-wildcard-listeners).
+
 Limits are per session and do not establish a machine-wide memory budget. Media frames contain payload bytes; JSON/base64 adds overhead. A queue with 256 large frames consumes much more memory than 256 small text frames. Size limits, session admission and queue capacity should be tuned together for the workload. Output has its own finite pending-byte budget, and nonwritable connections are closed under pressure. Details are in the [protocol](protocol.md).
 
 Pong and data output share that finite budget. Output pressure cancels processing immediately, and a socket with an unflushable close frame is forcibly closed after two seconds. A plugin that ignores interruption keeps its admission slot until cleanup completes, so reconnecting cannot create unlimited orphan workers. Transport shutdown cannot forcibly kill arbitrary Java code; retained worker/admission gauges remain visible.
