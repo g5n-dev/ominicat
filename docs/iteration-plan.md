@@ -231,6 +231,12 @@ A [Java 17 run](../validation/README.md#sustained-mixed-media-probe) used server
 
 Java 17 coverage and SBOM passed 593 tests and 512 stress seeds. Java 21 passed 50 focused tests. Real-provider timeout distributions still require configured endpoints, models and credentials.
 
+## Bounded Studio playback startup
+
+A suspended audio context could retain scheduled replies indefinitely. [Studio](studio.md#operate-a-session) now owns one pending resume, a 30 s monotonic deadline and the same 32 chunk and 15 s caps across waiting and scheduled audio. Late promises cannot start discarded audio or stop a replacement. Suspension after the last chunk starts recovery. Local barge-in detection needs scheduled sources and a running audio context.
+
+Six cases failed against the preceding page. Two additional checks caught missing recovery after a mid-reply suspension. All 49 tests in `node --test scripts/test_console.cjs` passed including delayed timers and rejection. Headless Chrome 159.0.8154.113 loaded the page with a synthetic socket and controlled resume. Two stereo chunks shared one resume and started at 0 and 10 ms with exact sample values in Web Audio offline buffers. Interrupt closed the context. Device permissions, speaker output and real provider timing remain unmeasured. Java 17 coverage and SBOM passed 593 tests with 512 stress seeds. Java 21 passed 69 selected tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

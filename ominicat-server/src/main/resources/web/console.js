@@ -14,7 +14,7 @@
     selected: 'client-input', nodes: [], edges: [], topologyKey: '', graphWidth: 800,
     graphHeight: 250, zoom: 1, panX: 0, panY: 0, particles: [], motion: !reducedMotion.matches,
     recording: null, pendingCapture: null, imageOperation: null,
-    playback: null, playhead: 0, playbackSources: new Set(), sound: true, sequence: 0, disposed: false,
+    sound: true, sequence: 0, disposed: false,
     bargeInLoud: 0, bargeInAt: null, bargeInDisabled: false,
     view: null, recent: [] };
   const scene = { nodes: [], edges: [], ambient: [], particles: [], tokens: [], selected: 'current-pipeline',
@@ -28,6 +28,7 @@
   const CONTROL_TYPES = new Set(['start','end','turn_end','interrupt','speech_started','speech_stopped']);
   let animationId = 0, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
+  const playback = createPlayback();
   const short = (value, max = LIMIT.preview) => String(value ?? '').slice(0, max);
   const known = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const number = value => known(value) ? value.toLocaleString('en-US') : '—';
@@ -186,20 +187,102 @@
     log('TX ↑', frame.type, preview(frame));
     pulse('sent'); clientMetrics(); return true;
   }
-  function stopPlayback() {
-    for (const source of state.playbackSources) {
-      try { source.stop(); source.disconnect(); } catch (_) { /* already ended */ }
+  // One playback context owns scheduled sources and any chunks waiting for
+  // permission. A suspended context has no useful audio clock for expiry.
+  function createPlayback() {
+    const sources = new Set();
+    let context = null, playhead = 0, pending = null;
+    function stop() {
+      if (pending) {
+        pending.queue.length = 0;
+        pending.setup.finish();
+        pending = null;
+      }
+      for (const source of sources) {
+        try { source.stop(); } catch (_) { /* already ended */ }
+        try { source.disconnect(); } catch (_) { /* already disconnected */ }
+      }
+      sources.clear(); playhead = 0;
+      const previous = context; context = null;
+      if (previous) {
+        previous.onstatechange = null;
+        if (previous.state !== 'closed') Promise.resolve(previous.close()).catch(() => {});
+      }
     }
-    state.playbackSources.clear(); state.playhead = 0;
-    const context = state.playback; state.playback = null;
-    if (context) Promise.resolve(context.close()).catch(() => {});
-  }
-  function audioContext() {
-    const Audio = window.AudioContext || window.webkitAudioContext;
-    if (!Audio) throw new Error('此浏览器不支持 Web Audio');
-    if (!state.playback || state.playback.state === 'closed') state.playback = new Audio();
-    if (state.playback.state === 'suspended') Promise.resolve(state.playback.resume()).catch(() => {});
-    return state.playback;
+    function start(chunk) {
+      const {decoded, channels, rate, duration} = chunk;
+      const samples = decoded.length / (2 * channels);
+      const data = new Uint8Array(decoded.length);
+      for (let i = 0; i < decoded.length; i++) data[i] = decoded.charCodeAt(i);
+      const view = new DataView(data.buffer), buffer = context.createBuffer(channels, samples, rate);
+      for (let channel = 0; channel < channels; channel++) {
+        const output = buffer.getChannelData(channel);
+        for (let i = 0; i < samples; i++) output[i] = view.getInt16((i * channels + channel) * 2, true) / 32768;
+      }
+      const source = context.createBufferSource(); source.buffer = buffer;
+      source.onended = () => { sources.delete(source); try { source.disconnect(); } catch (_) {} };
+      sources.add(source);
+      source.connect(context.destination);
+      playhead = Math.max(context.currentTime, playhead); source.start(playhead); playhead += duration;
+    }
+    async function resume(attempt) {
+      try {
+        await attempt.setup.wait(context.resume());
+        if (pending !== attempt) return;
+        if (context.state !== 'running') throw new Error('Audio context unavailable');
+        for (const chunk of attempt.queue) start(chunk);
+        pending = null;
+      } catch (_) {
+        if (pending === attempt) {
+          stop();
+          toast('音频播放未能及时启动，已清空队列，可重新开启播放', true);
+        }
+      } finally {
+        attempt.queue.length = 0;
+        attempt.setup.finish();
+      }
+    }
+    function ensureRunning() {
+      if (context.state !== 'running' && !pending) {
+        pending = {setup: mediaSetup(), queue: [], seconds: 0};
+        resume(pending);
+      }
+    }
+    function open() {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) throw new Error('此浏览器不支持 Web Audio');
+      if (context?.state === 'closed') stop();
+      if (!context) {
+        const owner = new Audio();
+        context = owner;
+        // The browser may suspend an already scheduled reply after the last
+        // chunk. Start recovery even when no further message will arrive.
+        owner.onstatechange = () => {
+          if (owner !== context) return;
+          if (owner.state === 'closed') stop();
+          else if (sources.size) ensureRunning();
+        };
+      }
+      ensureRunning();
+    }
+    function push(decoded, channels, rate) {
+      open();
+      if (!context) return;
+      const duration = decoded.length / (2 * channels * rate);
+      const backlog = Math.max(0, playhead - context.currentTime) + (pending?.seconds || 0);
+      if (backlog + duration > LIMIT.playbackSeconds
+        || sources.size + (pending?.queue.length || 0) >= LIMIT.playbackSources) {
+        stop(); throw new Error('播放队列超过 15 秒或 32 段限制，已停止本地播放');
+      }
+      const chunk = {decoded, channels, rate, duration};
+      if (pending) {
+        pending.queue.push(chunk);
+        pending.seconds += duration;
+      } else {
+        try { start(chunk); } catch (error) { stop(); throw error; }
+      }
+    }
+    return {open, push, stop, get active() { return sources.size !== 0 && context?.state === 'running'; }};
   }
   function playAudio(frame) {
     if (!state.sound || document.hidden || state.view !== 'debug') return;
@@ -208,23 +291,7 @@
       || !Number.isInteger(frame.sampleRate) || frame.sampleRate < 1 || frame.sampleRate > 384000) throw new Error('收到不支持的 PCM 格式');
     const decoded = atob(frame.data);
     if (!decoded.length || decoded.length % (frame.channels * 2)) throw new Error('PCM 采样边界无效');
-    const samples = decoded.length / 2 / frame.channels, duration = samples / frame.sampleRate;
-    const context = audioContext();
-    if (Math.max(context.currentTime, state.playhead) - context.currentTime + duration > LIMIT.playbackSeconds
-      || state.playbackSources.size >= LIMIT.playbackSources) {
-      stopPlayback(); throw new Error('播放队列超过 15 秒或 32 段限制，已停止本地播放');
-    }
-    const data = new Uint8Array(decoded.length);
-    for (let index = 0; index < decoded.length; index++) data[index] = decoded.charCodeAt(index);
-    const view = new DataView(data.buffer), buffer = context.createBuffer(frame.channels, samples, frame.sampleRate);
-    for (let channel = 0; channel < frame.channels; channel++) {
-      const output = buffer.getChannelData(channel);
-      for (let index = 0; index < samples; index++) output[index] = view.getInt16((index * frame.channels + channel) * 2, true) / 32768;
-    }
-    const source = context.createBufferSource(); source.buffer = buffer; source.connect(context.destination);
-    source.onended = () => { state.playbackSources.delete(source); try { source.disconnect(); } catch (_) {} };
-    state.playbackSources.add(source);
-    state.playhead = Math.max(context.currentTime, state.playhead); source.start(state.playhead); state.playhead += duration;
+    playback.push(decoded, frame.channels, frame.sampleRate);
   }
   function operation() { return { socket: state.socket, sessionEpoch: state.sessionEpoch, mediaEpoch: state.mediaEpoch }; }
   function current(owner) {
@@ -298,7 +365,7 @@
     state.mediaEpoch++;
     stopRecording(false);
     cancelImage();
-    stopPlayback(); controls();
+    playback.stop(); controls();
     state.bargeInLoud = 0; state.bargeInAt = null;
   }
   /**
@@ -309,14 +376,14 @@
    * The cooldown bounds repeated interruptions and the current recording continues.
    */
   function considerBargeIn(rms) {
-    if (!state.sound || state.bargeInDisabled || state.playbackSources.size === 0) { state.bargeInLoud = 0; return; }
+    if (!state.sound || state.bargeInDisabled || !playback.active) { state.bargeInLoud = 0; return; }
     if (rms >= LIMIT.bargeInRms) {
       if (++state.bargeInLoud >= LIMIT.bargeInChunks) {
         const now = performance.now();
         if (state.bargeInAt === null || now - state.bargeInAt >= LIMIT.bargeInCooldownMs) {
           state.bargeInAt = now;
           log('LOCAL', 'barge-in', '检测到持续高能量采集，已自动中断本轮回复。能量检测非说话人区分。', 'system');
-          send({ type: 'interrupt' }); state.pending.clear(); state.lastRtt = null; stopPlayback(); clientMetrics();
+          send({ type: 'interrupt' }); state.pending.clear(); state.lastRtt = null; playback.stop(); clientMetrics();
         }
         state.bargeInLoud = 0;
       }
@@ -1489,7 +1556,7 @@
   };
   $('sound').onclick = () => {
     state.sound = !state.sound;
-    if (!state.sound) stopPlayback(); else { try { audioContext(); } catch (_) { toast('浏览器不支持音频播放', true); } }
+    if (!state.sound) playback.stop(); else { try { playback.open(); } catch (_) { toast('浏览器不支持音频播放', true); } }
     $('sound').setAttribute('aria-pressed', state.sound);
     $('sound').replaceChildren(document.createTextNode('音频播放：' + (state.sound ? '开启' : '关闭') + ' '), element('span', 'mono', 'PCM OUT'));
     if (!state.sound) { state.bargeInLoud = 0; }
