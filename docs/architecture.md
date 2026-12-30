@@ -157,6 +157,8 @@ Each parallel task owns one completion signal. Cancellation removes unstarted ta
 
 `FallbackProcessor` uses a secondary only if the primary fails before any output. It never replays a partially delivered stream or falls back on interruption. Adapter deadlines remain explicit. `AsyncOutlet` separates slow delivery from the session worker using a bounded queue; saturation, sink failures and drain completion are observable. It does not supply durable retries or exactly-once delivery.
 
+An adapter may wrap `InterruptedException` after a blocking wait has cleared the interrupt flag. The fallback decision checks the current flag and follows the direct cause chain for `InterruptedException` or `ClosedByInterruptException`. A cycle terminates the search. Suppressed cleanup errors are outside that chain. A timeout such as `SocketTimeoutException` alone can still trigger failover before any output.
+
 The server bounds sessions, frame bytes, ingress capacity and pending outbound bytes. Overload is explicit rather than a silent loss of control frames. Client code must react to errors/closure and stop sending. Global quotas and multi-node admission control belong in an edge service or application plugin.
 
 ## State and integration boundaries

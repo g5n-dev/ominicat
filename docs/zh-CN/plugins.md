@@ -87,6 +87,8 @@ emitter.complete();
 
 独立分支的有界顺序汇合使用 `ParallelProcessor`，输出前故障切换使用 `FallbackProcessor`，独立有界目的端使用 `AsyncOutlet`。资源清理由组合节点负责。持久化确认、去重与重试策略属于目的端插件，它应使用信封 ID 和外部存储。
 
+适配器捕获中断后应重新抛出、在包装异常时保留原始原因，或恢复线程中断标记。标记和原因都丢失时，组合节点无法区分中断与普通故障。参见[故障切换行为](architecture.md#组合与失败)。
+
 参见[架构](architecture.md)、[配置](configuration.md)、[线协议](protocol.md)与[提供方参考](ominicat-providers/README.md)。
 
 [跨项目接入提案](integration-contracts.md)区分已实现的 I1a 声明，以及计划中的丰富描述、兼容性测试、版本化结果编解码器和运行／检查点清单。其余契约不是配置字段或运行时保证；I1a 不改变现有工厂 SPI 方法。
