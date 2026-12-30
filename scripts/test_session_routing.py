@@ -148,6 +148,28 @@ class SessionRoutingEvidenceTest(unittest.TestCase):
             with self.assertRaises(ValueError), redirect_stdout(StringIO()):
                 owner.summarize(modified, paired)
 
+    def test_setup_rejects_a_different_construction_revision(self):
+        import paired_session_setup as setup
+        audit = workload.ROOT / 'reports/performance-audit'
+        folder = audit / 'pipeline-build-2026-12-30'
+        built = setup.read(folder / 'paired.json')
+        repeat = setup.read(audit / 'pipeline-steady-2026-12-30/paired.json')
+        self.assertEqual('builder-steady', repeat['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(repeat)
+        for key in ('hashes', 'host', 'heap'):
+            self.assertEqual(built[key], repeat[key])
+
+        other = setup.read(audit / 'session-routing-2026-12-30' / 'paired.json')
+        record = setup.read(folder / 'setup.json')
+        setup.summarize(record, built)
+        with self.assertRaises(ValueError):
+            setup.summarize(record, other)
+        with self.assertRaises(ValueError):
+            setup.summarize(dict(record, includeBuild=False), built)
+        with self.assertRaises(ValueError):
+            setup.summarize(record, dict(built, workload='prompt'))
+
     def test_session_setup_matches_the_routing_builds(self):
         import paired_session_setup as startup
         folder = workload.ROOT / 'reports/performance-audit/session-routing-2026-12-30'

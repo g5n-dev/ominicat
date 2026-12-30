@@ -291,6 +291,14 @@ Java 17 coverage and SBOM passed 634 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 634 tests and 512 stress seeds. Java 21 passed 61 targeted tests. Replays check matching runtime flags, artifacts and all 192 forks.
 
+## Pipeline construction
+
+[Pipeline construction](performance-audit.md#pipeline-construction) removes repeated stream creation and the extra scan for asynchronous stages. Public entry points, independent builder snapshots and per-invocation sink retirement stay intact. Across 132 JMH forks, four-stage construction measured 2.22× [2.21–2.22] with 944 → 288 B/op. A steady four-stage direct call measured 1.00× [1.00–1.01].
+
+In [36 more JVMs](performance-audit.md#direct-calls-after-construction) the steady one-stage control with longer warmup measured 4.90 → 5.84 ns. The change in direction between blocks makes the timing inconclusive.
+
+Java 17 coverage and SBOM passed 636 tests and 512 stress seeds. Java 21 passed 82 focused tests. Tests cover identity without equality or hashing, builder reuse across asynchronous boundaries, worker cleanup and stale sinks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

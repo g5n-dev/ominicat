@@ -1,0 +1,483 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "hashes": {
+    "probe": "ebe887e1dea1a615c5b10aa607a5c82b4df02feff3c04f9ed5507ee70d8fbddf",
+    "fixture": {
+      "PipelineBuildProbe.java": "025b00338863b8a218f25a81e0e97e035a754ececa106098eaaebbd732dc4f01",
+      "DeploymentProbe.java": "b465f5e44b0a4aaf16e15bec02628166ecff1d629b99604328dcfda2a157f660",
+      "DirectStateProbe.java": "ccd0d89985798f9f62d8962d7ae39d4a3eb4d6d219828119ebbfaac61a3f53a0",
+      "SessionSetupProbe.java": "c5aae2f80fecb94115d2f7ea30069e7603b5849e297627f9c275c8dc5df33c89"
+    },
+    "variants": {
+      "A": {
+        "jar": "063c016f2f20cdc9a9e1f3e44f492d6a8770c2feea4b9196b9eb062931087dd1",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "0fc23baf96735f37c3f419035b18510eaaf86d126e22d57e3c28bd3602c0f6d0",
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "32c3e83d1443c14a8a380a741ad9194078f17c36adcec90e0d7ea81b04f38b58",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a"
+        }
+      },
+      "B": {
+        "jar": "7ec2e1a66f16a52e1c0a1585038169c1d6e770f74f138fd3b0ce794250386a4b",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "8f019be6ff73924f3c4ea89af2e7609bd830b531bbf111de54f0839c3892d94e",
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "32c3e83d1443c14a8a380a741ad9194078f17c36adcec90e0d7ea81b04f38b58",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a"
+        }
+      }
+    }
+  },
+  "runner": "aa685c710c92b63608b962f84bf280f5c5cbd7d27e2dac1dd09f132408d13f56",
+  "heap": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "warmup": 300,
+  "includeBuild": true,
+  "rows": [
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3842748,
+          "callerBytes": 220000,
+          "joinedNs": 6876459
+        },
+        {
+          "sessions": 100,
+          "openNs": 3493542,
+          "callerBytes": 220000,
+          "joinedNs": 6378582
+        },
+        {
+          "sessions": 100,
+          "openNs": 3773423,
+          "callerBytes": 220000,
+          "joinedNs": 7097002
+        },
+        {
+          "sessions": 100,
+          "openNs": 3535542,
+          "callerBytes": 220000,
+          "joinedNs": 6445124
+        },
+        {
+          "sessions": 100,
+          "openNs": 3128915,
+          "callerBytes": 220000,
+          "joinedNs": 6830996
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3485301,
+          "callerBytes": 132800,
+          "joinedNs": 6392042
+        },
+        {
+          "sessions": 100,
+          "openNs": 3274296,
+          "callerBytes": 132800,
+          "joinedNs": 6110960
+        },
+        {
+          "sessions": 100,
+          "openNs": 3304620,
+          "callerBytes": 132800,
+          "joinedNs": 6188462
+        },
+        {
+          "sessions": 100,
+          "openNs": 3216629,
+          "callerBytes": 132800,
+          "joinedNs": 6079755
+        },
+        {
+          "sessions": 100,
+          "openNs": 2579751,
+          "callerBytes": 132800,
+          "joinedNs": 6262295
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3418416,
+          "callerBytes": 132800,
+          "joinedNs": 6254999
+        },
+        {
+          "sessions": 100,
+          "openNs": 3196707,
+          "callerBytes": 132800,
+          "joinedNs": 6059788
+        },
+        {
+          "sessions": 100,
+          "openNs": 3234625,
+          "callerBytes": 132800,
+          "joinedNs": 6081124
+        },
+        {
+          "sessions": 100,
+          "openNs": 3092252,
+          "callerBytes": 132800,
+          "joinedNs": 5951750
+        },
+        {
+          "sessions": 100,
+          "openNs": 2554169,
+          "callerBytes": 132800,
+          "joinedNs": 6066628
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3889749,
+          "callerBytes": 220000,
+          "joinedNs": 6830323
+        },
+        {
+          "sessions": 100,
+          "openNs": 3341710,
+          "callerBytes": 220000,
+          "joinedNs": 6081293
+        },
+        {
+          "sessions": 100,
+          "openNs": 3534751,
+          "callerBytes": 220000,
+          "joinedNs": 6380204
+        },
+        {
+          "sessions": 100,
+          "openNs": 3525870,
+          "callerBytes": 220000,
+          "joinedNs": 6505415
+        },
+        {
+          "sessions": 100,
+          "openNs": 3049791,
+          "callerBytes": 220000,
+          "joinedNs": 6840998
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3527333,
+          "callerBytes": 132800,
+          "joinedNs": 6470128
+        },
+        {
+          "sessions": 100,
+          "openNs": 3163459,
+          "callerBytes": 132800,
+          "joinedNs": 5920962
+        },
+        {
+          "sessions": 100,
+          "openNs": 3359709,
+          "callerBytes": 132800,
+          "joinedNs": 6465714
+        },
+        {
+          "sessions": 100,
+          "openNs": 3144627,
+          "callerBytes": 132800,
+          "joinedNs": 6006297
+        },
+        {
+          "sessions": 100,
+          "openNs": 2820038,
+          "callerBytes": 132800,
+          "joinedNs": 6366249
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3907207,
+          "callerBytes": 220000,
+          "joinedNs": 6893077
+        },
+        {
+          "sessions": 100,
+          "openNs": 3233036,
+          "callerBytes": 220000,
+          "joinedNs": 5968871
+        },
+        {
+          "sessions": 100,
+          "openNs": 3498874,
+          "callerBytes": 220000,
+          "joinedNs": 6441462
+        },
+        {
+          "sessions": 100,
+          "openNs": 3086748,
+          "callerBytes": 220000,
+          "joinedNs": 5961456
+        },
+        {
+          "sessions": 100,
+          "openNs": 2743289,
+          "callerBytes": 220000,
+          "joinedNs": 6381166
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3957663,
+          "callerBytes": 220000,
+          "joinedNs": 7043042
+        },
+        {
+          "sessions": 100,
+          "openNs": 3351750,
+          "callerBytes": 220000,
+          "joinedNs": 6115617
+        },
+        {
+          "sessions": 100,
+          "openNs": 3755582,
+          "callerBytes": 220000,
+          "joinedNs": 7086536
+        },
+        {
+          "sessions": 100,
+          "openNs": 3496333,
+          "callerBytes": 220000,
+          "joinedNs": 6423041
+        },
+        {
+          "sessions": 100,
+          "openNs": 2921913,
+          "callerBytes": 220000,
+          "joinedNs": 6594421
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3532091,
+          "callerBytes": 132800,
+          "joinedNs": 6565045
+        },
+        {
+          "sessions": 100,
+          "openNs": 3167036,
+          "callerBytes": 132800,
+          "joinedNs": 5973913
+        },
+        {
+          "sessions": 100,
+          "openNs": 3243702,
+          "callerBytes": 132800,
+          "joinedNs": 6107284
+        },
+        {
+          "sessions": 100,
+          "openNs": 3143123,
+          "callerBytes": 132800,
+          "joinedNs": 5930750
+        },
+        {
+          "sessions": 100,
+          "openNs": 2841671,
+          "callerBytes": 132800,
+          "joinedNs": 6474587
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3705914,
+          "callerBytes": 220000,
+          "joinedNs": 6648295
+        },
+        {
+          "sessions": 100,
+          "openNs": 3360632,
+          "callerBytes": 220000,
+          "joinedNs": 6079416
+        },
+        {
+          "sessions": 100,
+          "openNs": 3803831,
+          "callerBytes": 220000,
+          "joinedNs": 7082710
+        },
+        {
+          "sessions": 100,
+          "openNs": 3393285,
+          "callerBytes": 220000,
+          "joinedNs": 6146120
+        },
+        {
+          "sessions": 100,
+          "openNs": 2780627,
+          "callerBytes": 220000,
+          "joinedNs": 6378619
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3423036,
+          "callerBytes": 132800,
+          "joinedNs": 6256911
+        },
+        {
+          "sessions": 100,
+          "openNs": 3221378,
+          "callerBytes": 132800,
+          "joinedNs": 5982753
+        },
+        {
+          "sessions": 100,
+          "openNs": 3583208,
+          "callerBytes": 132800,
+          "joinedNs": 6762457
+        },
+        {
+          "sessions": 100,
+          "openNs": 3272375,
+          "callerBytes": 132800,
+          "joinedNs": 6221836
+        },
+        {
+          "sessions": 100,
+          "openNs": 2744961,
+          "callerBytes": 132800,
+          "joinedNs": 6383748
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3499999,
+          "callerBytes": 132800,
+          "joinedNs": 6303459
+        },
+        {
+          "sessions": 100,
+          "openNs": 3225833,
+          "callerBytes": 132800,
+          "joinedNs": 6062579
+        },
+        {
+          "sessions": 100,
+          "openNs": 3183832,
+          "callerBytes": 132800,
+          "joinedNs": 5997789
+        },
+        {
+          "sessions": 100,
+          "openNs": 2867876,
+          "callerBytes": 132800,
+          "joinedNs": 5605128
+        },
+        {
+          "sessions": 100,
+          "openNs": 2580704,
+          "callerBytes": 132800,
+          "joinedNs": 6051951
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "sessions": 100,
+          "openNs": 3897290,
+          "callerBytes": 220000,
+          "joinedNs": 6919247
+        },
+        {
+          "sessions": 100,
+          "openNs": 3302169,
+          "callerBytes": 220000,
+          "joinedNs": 5983455
+        },
+        {
+          "sessions": 100,
+          "openNs": 3487374,
+          "callerBytes": 220000,
+          "joinedNs": 6350292
+        },
+        {
+          "sessions": 100,
+          "openNs": 3324754,
+          "callerBytes": 220000,
+          "joinedNs": 6086544
+        },
+        {
+          "sessions": 100,
+          "openNs": 2664373,
+          "callerBytes": 220000,
+          "joinedNs": 6077208
+        }
+      ]
+    }
+  ]
+}

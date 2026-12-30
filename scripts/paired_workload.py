@@ -25,6 +25,12 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'builder': dict(fixture='PipelineBuildProbe', method='invoke', parameter='scenario',
+                    scenarios=['build-1', 'build-4', 'build-16', 'build-64', 'mixed-4', 'mixed-64',
+                               'first-4', 'first-64', 'steady-1', 'steady-4', 'steady-16'],
+                    variants={'A': None, 'B': None}, source=CORE + 'Pipeline.java',
+                    shared=[CORE + name + '.java' for name in ('PipelineSession', 'Frame', 'WorkerThreads')],
+                    helpers=['DirectStateProbe.java', 'SessionSetupProbe.java']),
     'routing': dict(fixture='SessionRoutingProbe', method='invoke', parameter='scenario', worker_teardown=True,
                     scenarios=['raw-direct-4', 'raw-session-1', 'raw-session-4', 'raw-session-16',
                                'envelope-session-4', 'raw-async-4', 'envelope-async-4', 'audio-direct-4', 'image-direct-4'],
@@ -139,6 +145,9 @@ WORKLOADS = {
 }
 
 
+# Repeat all steady direct controls with longer warmup on the construction builds.
+WORKLOADS['builder-steady'] = dict(WORKLOADS['builder'], warmup_iterations=16,
+                                  scenarios=['steady-1', 'steady-4', 'steady-16'])
 # Separate the warmup sensitivity of all three synchronous session depths.
 WORKLOADS['routing-steady'] = dict(WORKLOADS['routing'], warmup_iterations=16,
                                    scenarios=['raw-session-1', 'raw-session-4', 'raw-session-16'])

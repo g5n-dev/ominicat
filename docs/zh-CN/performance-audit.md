@@ -1342,6 +1342,68 @@ for v in 17 21; do
 done
 ```
 
+## 流水线构建成本
+
+`PipelineBuildProbe` 复用固定阶段实例，每次构建都从空构建器开始。数字表示阶段总数。`build` 创建同步流水线，`mixed` 以一个异步阶段结束。探针验证首次和末次构建的执行顺序与输出身份，或确认在任何阶段运行前拒绝直接调用。`first` 每次构建后再调用一次，`steady` 重用已构建流水线。两组调用都逐次检查顺序与唯一输出。计时不含插件工厂与线程。
+
+基线 `a752089`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/pipeline-build-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `build-1` | 42.16 [41.25–42.68] | 24.24 [23.82–24.85] | 1.74× [1.71–1.77] | 472.00 → 200.00 |
+| `build-4` | 103.93 [103.06–105.45] | 46.91 [46.78–47.05] | 2.22× [2.21–2.22] | 944.00 → 288.00 |
+| `build-16` | 490.25 [486.59–493.89] | 193.82 [190.22–196.41] | 2.53× [2.51–2.56] | 3048.01 → 856.00 |
+| `build-64` | 5161.16 [5091.82–5225.34] | 933.12 [898.29–1001.20] | 5.53× [5.40–5.73] | 11424.06 → 3072.01 |
+| `mixed-4` | 94.69 [93.86–95.85] | 56.45 [55.83–57.44] | 1.68× [1.66–1.70] | 840.00 → 160.00 |
+| `mixed-64` | 5297.43 [5120.03–5555.14] | 739.11 [730.25–744.62] | 7.17× [7.01–7.48] | 11144.06 → 1264.01 |
+| `first-4` | 122.73 [120.36–124.66] | 61.93 [59.74–71.69] | 1.99× [1.85–2.06] | 1040.00 → 384.00 |
+| `first-64` | 5408.69 [5377.47–5436.51] | 1203.50 [1149.72–1217.50] | 4.50× [4.44–4.59] | 12944.07 → 4608.01 |
+| `steady-1` | 4.86 [4.33–5.26] | 5.03 [4.46–6.67] | 0.98× [0.82–1.07] | 0.00 → 0.00 |
+| `steady-4` | 13.18 [13.08–13.30] | 13.15 [13.03–13.26] | 1.00× [1.00–1.01] | 96.00 → 96.00 |
+| `steady-16` | 52.99 [52.74–53.48] | 53.11 [52.74–53.66] | 1.00× [0.99–1.00] | 384.00 → 384.00 |
+
+构建器逐阶段检查对象身份，省去每次添加时创建的 Stream，并在追加时记录是否含异步阶段。每次构建都保留当时的阶段和异步能力快照。试验中只保存首节点的替代方案使单阶段循环变慢，因此保留原直接调用计划。单次插入仍需线性检查。四阶段构建测得 2.22× [2.21–2.22]，分配量为 944 → 288 B/op。64 阶段同步和混合构建分别为 5.53× [5.40–5.73] 和 7.17× [7.01–7.48]，同步构建的分配量为 11424 → 3072 B/op。四阶段计入首次使用为 1.99× [1.85–2.06]，稳定复用为 1.00× [1.00–1.01]。
+
+单独采集的 `build-64` JFR 涵盖启动和同一进程内两秒预热、三秒计量。CPU 叶节点样本首位从 `ReferencePipeline.forEachWithCancel`（246 次）变成 `Builder.add`（165 次）。按采样权重估算，分配量最大的对象从数组列表拆分迭代器变为 `DirectStage`。两次固定时长录制中，GC 次数为 35 → 50，总停顿为 29.24 → 38.90 毫秒。较快的版本在录制期间完成了更多构建。上表按单次构建报告分配量。
+
+```sh
+git worktree add --detach reports/local/builder-base a75208935740ed2d1d94ee69cbd4763a99906263
+(cd reports/local/builder-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/builder.json --base reports/local/builder-base --collect builder
+python3 scripts/paired_workload.py reports/performance-audit/pipeline-build-2026-12-30/paired.json
+```
+
+### 从构建到会话释放
+
+[启动对照](../../reports/performance-audit/pipeline-build-2026-12-30/setup.json)使用同两份 JAR，按相同顺序启动 12 个独立 JVM，每个预热 300 次后测量 5 组，每组 100 个会话。计时范围包含新建一条四阶段流水线和建立会话。`callerBytes` 只统计这两步中调用线程的分配，不计工作线程。`openNs` 包含两步，`joinedNs` 还包括一次请求、排空、精确输出核对、关闭顺序与计数校验，以及等待工作线程退出。耗时从纳秒换算为微秒。各列仍采用上方六进程和三区组统计口径。
+
+| 指标 | A | B | A/B |
+| --- | ---: | ---: | ---: |
+| `callerBytes` | 2200.00 [2200.00–2200.00] | 1328.00 [1328.00–1328.00] | 1.66 [1.66–1.66] |
+| `openNs` | 34.26 [32.94–35.55] | 31.63 [30.72–32.49] | 1.08 [1.06–1.12] |
+| `joinedNs` | 64.98 [62.83–67.26] | 61.79 [60.04–63.22] | 1.05 [1.03–1.08] |
+
+```sh
+python3 scripts/paired_session_setup.py reports/local/builder-setup.json --paired reports/local/builder.json --base reports/local/builder-base
+python3 scripts/paired_session_setup.py reports/performance-audit/pipeline-build-2026-12-30/setup.json --paired reports/performance-audit/pipeline-build-2026-12-30/paired.json
+```
+
+### 构建后的直接调用
+
+短测首个完整区组中，`steady-1` 从 4.54 升至 5.57 纳秒。[独立复测](../../reports/performance-audit/pipeline-steady-2026-12-30/paired.json)在同一主机沿用相同 JAR，以 36 个新 JVM 重跑三个预先构建的调用场景。预热从 3 × 500 毫秒增至 16 × 500 毫秒，每进程仍做五次等长测量。单阶段在所有短测区组中的平均耗时为 4.86 → 5.03 纳秒，延长预热后为 4.90 → 5.84 纳秒。不同区组的变化方向不一致，无法据此判断速度变化。这些对照的计时不含构建过程。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `steady-1` | 4.90 [4.32–5.29] | 5.84 [4.60–9.31] | 0.86× [0.70–1.07] | 0.00 → 0.00 |
+| `steady-4` | 13.21 [13.16–13.25] | 13.16 [13.06–13.26] | 1.00× [1.00–1.01] | 96.00 → 96.00 |
+| `steady-16` | 53.31 [52.83–53.68] | 53.29 [53.01–53.76] | 1.00× [0.99–1.01] | 384.00 → 384.00 |
+
+```sh
+python3 scripts/paired_workload.py reports/local/builder-steady.json --base reports/local/builder-base --collect builder-steady
+python3 scripts/paired_workload.py reports/performance-audit/pipeline-steady-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
