@@ -48,13 +48,20 @@ public final class PromptTemplateProcessor implements Processor {
                 }
                 return;
             }
+        } else if (frame instanceof Frame.Control control && control.signal() == Frame.Signal.INTERRUPT) {
+            onInterrupt();
         }
         next.accept(frame);
     }
 
-    /** Called by the serialized session worker at an interruption boundary. */
+    /** Shared by explicit control frames and the serialized session reset hook. */
     @Override
     public void onInterrupt() {
+        window.reset();
+    }
+
+    @Override
+    public void close() {
         window.reset();
     }
 }
