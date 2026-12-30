@@ -1,8 +1,9 @@
 package io.ominicat.providers;
 
 import io.ominicat.core.Frame;
-import io.ominicat.core.spi.ConcurrentProcessorFactory;
+import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -21,15 +22,34 @@ public final class AudioChannelSplitFactory implements ConcurrentProcessorFactor
         return (frame, next) -> {
             if (!(frame instanceof Frame.Audio audio)) { next.accept(frame); return; }
             if (names.length != 0 && names.length != audio.channels()) throw new IllegalArgumentException("streamIds count must match channel count");
-            int samples = audio.data().remaining() / 2 / audio.channels();
-            ByteBuffer source = audio.data().order(ByteOrder.LITTLE_ENDIAN);
-            for (int channel = 0; channel < audio.channels(); channel++) {
-                ByteBuffer mono = ByteBuffer.allocate(samples * 2).order(ByteOrder.LITTLE_ENDIAN);
-                for (int sample = 0; sample < samples; sample++) mono.putShort(source.getShort((sample * audio.channels() + channel) * 2));
-                mono.flip();
-                String streamId = names.length == 0 ? audio.streamId() + "/ch-" + channel : names[channel];
-                next.accept(new Frame.Audio(mono, audio.sampleRate(), 1, streamId, audio.startSample()));
-            }
+            split(audio, names, next);
         };
+    }
+
+    private static void split(Frame.Audio audio, String[] names, FrameSink next) throws Exception {
+        int channels = audio.channels();
+        if (channels == 1) {
+            String id = streamId(audio, names, 0);
+            next.accept(id.equals(audio.streamId()) ? audio
+                    : new Frame.Audio(audio.data(), audio.sampleRate(), 1, id, audio.startSample()));
+            return;
+        }
+        ByteBuffer source = audio.data();
+        int samples = source.remaining() / (2 * channels);
+        // Audio takes an immutable snapshot. Reuse only this call's scratch space.
+        ByteBuffer mono = ByteBuffer.allocate(samples * 2).order(ByteOrder.LITTLE_ENDIAN);
+        for (int channel = 0; channel < channels; channel++) {
+            int offset = channel * 2;
+            for (int dest = 0; dest < samples * 2; dest += 2) {
+                mono.putShort(dest, source.getShort(offset));
+                offset += channels * 2;
+            }
+            next.accept(new Frame.Audio(mono, audio.sampleRate(), 1,
+                    streamId(audio, names, channel), audio.startSample()));
+        }
+    }
+
+    private static String streamId(Frame.Audio audio, String[] names, int channel) {
+        return names.length == 0 ? audio.streamId() + "/ch-" + channel : names[channel];
     }
 }

@@ -399,6 +399,12 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_interrupt.py /path/to/chromium
 ```
 
+## PCM 声道拆分
+
+[PCM 声道拆分](performance-audit.md#pcm-声道拆分)跳过单声道解交错，多声道在每次调用内复用工作缓冲区。逐字节对照覆盖 1 至 32 个声道、奇偶采样数、指定和生成的流名称、处理后续输入时保留的旧输出以及下游失败后恢复。96 个独立 JMH 进程中，每声道 320 个采样的双声道测得 1.36×，32 声道测得 1.28×。后者分配量为 45488 → 25199 B/op。
+
+Java 17 覆盖率与 SBOM 通过 699 项测试及 512 个压力种子。Java 21 通过 55 项专项测试。
+
 ## 就绪队列
 
 ### 时间与注释语义

@@ -2044,6 +2044,33 @@ python3 scripts/paired_workload.py reports/local/text-count.json --base reports/
 python3 scripts/paired_workload.py reports/performance-audit/text-count-2026-12-30/paired.json
 ```
 
+## Splitting PCM channels
+
+`ChannelSplitProbe` passes a prebuilt 16 kHz interleaved PCM16 frame to the deployed processor. Each name gives the channel count and samples per channel. `same-320` keeps the configured name on a mono frame. All other cases generate new default stream identifiers. The check includes output count, order, identifiers, format, sample cursor and a comparison with every byte of the independently generated mono inputs.
+
+Baseline `9641b45` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/channel-split-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-320` | 300.77 [299.45–301.40] | 57.50 [57.31–57.65] | 5.23× [5.22–5.23] | 1416.00 → 760.00 |
+| `same-320` | 311.84 [310.15–313.59] | 24.33 [24.30–24.36] | 12.82× [12.77–12.90] | 1368.00 → 0.00 |
+| `2-320` | 603.59 [601.09–605.72] | 443.68 [441.66–448.02] | 1.36× [1.36–1.36] | 2832.01 → 2176.01 |
+| `6-320` | 1794.06 [1783.95–1803.76] | 1341.10 [1337.86–1344.86] | 1.34× [1.34–1.34] | 8496.02 → 5216.02 |
+| `32-320` | 9630.42 [9582.32–9668.15] | 7569.80 [6963.73–8644.37] | 1.28× [1.23–1.37] | 45488.11 → 25198.76 |
+| `2-16001` | 41621.07 [41189.31–41801.56] | 28021.39 [27883.87–28151.29] | 1.49× [1.48–1.49] | 128608.49 → 96472.33 |
+| `6-16000` | 125874.63 [124989.54–126468.28] | 82092.72 [81953.94–82336.05] | 1.53× [1.53–1.54] | 385505.48 → 225088.96 |
+| `2-64000` | 161938.69 [160890.99–163722.94] | 108693.92 [108477.30–108954.15] | 1.49× [1.49–1.49] | 512577.90 → 384449.28 |
+
+A mono input can keep its immutable frame when the name matches. Renaming still constructs a snapshot. For multiple channels, one scratch buffer stays local to each call and the immutable output constructor takes a snapshot before the next channel overwrites the buffer. Mono with renaming measured 5.23× [5.22–5.23], and keeping its name measured 12.82× [12.77–12.90]. At 320 samples per channel, 2, 6 and 32 channels measured 1.36× [1.36–1.36], 1.34× [1.34–1.34] and 1.28× [1.23–1.37]. For 32 channels, allocation was 45488 → 25199 B/op. The longer stereo frames with 16001 and 64000 samples measured 1.49× [1.48–1.49] and 1.49× [1.49–1.49]. The longer 6-channel frame measured 1.53× [1.53–1.54] with 385505 → 225089 B/op. Separate fixed-duration JFR runs on 16001 stereo samples still put the split loop first for CPU samples and byte arrays first for allocation. They recorded 48 and 54 collections totaling 37.37 and 41.82 ms with different operation counts.
+
+```sh
+git worktree add --detach reports/local/split-base 9641b454be1d2c88e0cfe55b3939ce4334909e22
+(cd reports/local/split-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/split.json --base reports/local/split-base --collect split
+python3 scripts/paired_workload.py reports/performance-audit/channel-split-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
