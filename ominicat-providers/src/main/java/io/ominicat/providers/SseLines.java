@@ -83,16 +83,37 @@ final class SseLines {
         length = size;
     }
 
-    void appendData(StringBuilder event) throws IOException {
+    void appendData(Event event) throws IOException {
         if (line == null || length < 5 || line[offset] != 'd' || line[offset + 1] != 'a'
                 || line[offset + 2] != 't' || line[offset + 3] != 'a' || line[offset + 4] != ':') return;
         int start = offset + 5;
         int limit = offset + length;
         while (start < limit && Character.isWhitespace(line[start])) start++;
-        int count = limit - start;
-        int separator = event.isEmpty() ? 0 : 1;
-        if (event.length() + separator + count > EVENT_LIMIT) throw new IOException("provider SSE event too large");
-        if (separator != 0) event.append('\n');
-        event.append(line, start, count);
+        event.append(line, start, limit - start);
+    }
+
+    /** One bounded reusable sequence of data fields. Only the live prefix belongs to the current event. */
+    static final class Event {
+        private char[] data = new char[128];
+        private int length;
+
+        void append(char[] line, int start, int count) throws IOException {
+            int size = length + (length == 0 ? 0 : 1) + count;
+            if (size > EVENT_LIMIT) throw new IOException("provider SSE event too large");
+            if (size > data.length) data = Arrays.copyOf(data, Math.min(EVENT_LIMIT, Math.max(size, data.length * 2)));
+            if (length != 0) data[length++] = '\n';
+            System.arraycopy(line, start, data, length, count);
+            length = size;
+        }
+
+        char[] data() { return data; }
+        int length() { return length; }
+        void clear() { length = 0; }
+
+        boolean matches(String expected) {
+            if (length != expected.length()) return false;
+            for (int i = 0; i < length; i++) if (data[i] != expected.charAt(i)) return false;
+            return true;
+        }
     }
 }

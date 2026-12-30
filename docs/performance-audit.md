@@ -712,6 +712,53 @@ python3 scripts/paired_workload.py reports/performance-audit/async-retirement-20
 python3 scripts/paired_workload.py reports/performance-audit/async-releases-2026-12-30/paired.json
 ```
 
+## Reading chat deltas without a JSON tree
+
+`SseStreamProbe` checks ordered text through the byte budget, UTF-8 decoder, line and event limits, JSON parser and completion marker. The synthetic stream has no network or timer. The single-event case has one delta, the large comment and payload cases have 8, and the rest have 128. B reuses a bounded character buffer and reads only `choices[0].delta.content` as text, while still validating the rest of each JSON event before delivery.
+
+The [parser](../reports/performance-audit/chat-events-2026-12-30/paired.json) compares against `f2a647c` and the [HTTP workload](../reports/performance-audit/chat-loopback-2026-12-30/paired.json) against `bc073c0` (A). Both load the same candidate JAR (B). Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 1159.66 [1139.33–1206.62] | 966.82 [953.02–992.80] | 1.20× [1.18–1.23] | 26881.35 → 26016.01 |
+| `ascii` | 47931.06 [45310.47–50679.23] | 28037.94 [27736.41–28209.06] | 1.71× [1.66–1.76] | 246416.56 → 123552.33 |
+| `unicode-cr` | 52675.05 [51838.66–53301.00] | 38458.71 [38257.18–38682.46] | 1.37× [1.36–1.38] | 264984.62 → 127648.45 |
+| `fragmented` | 69215.39 [68832.71–69845.79] | 53601.30 [52253.55–54808.20] | 1.29× [1.27–1.31] | 264984.82 → 127648.63 |
+| `multiline` | 48351.46 [43964.77–49844.45] | 28337.65 [27918.37–28925.49] | 1.71× [1.64–1.76] | 246440.57 → 123552.33 |
+| `comment-32k` | 111180.62 [110705.80–111980.48] | 109731.36 [108918.45–110689.35] | 1.01× [1.01–1.02] | 40889.31 → 33137.29 |
+| `payload-16k` | 194682.97 [184839.88–201075.56] | 156913.45 [156519.13–157379.71] | 1.24× [1.21–1.26] | 433034.30 → 310961.85 |
+
+One event measured 1.20× [1.18–1.23]. ASCII and Unicode measured 1.71× [1.66–1.76] and 1.37× [1.36–1.38], allocating 246417 → 123552 B/op and 264985 → 127648 B/op. Seven-byte fragments measured 1.29× [1.27–1.31], multiline events 1.71× [1.64–1.76], large comments 1.01× [1.01–1.02] and large payloads 1.24× [1.21–1.26]. The second table replays the [original HTTP baseline](#response-deadlines-during-delayed-cancellation) including its server JAR. This comparison includes both the independent body deadline and the new parser. Each invocation performs one loopback POST. Speech controls use the same client without SSE.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 142852.29 [130127.76–156457.51] | 138022.20 [128152.19–153254.27] | 1.04× [1.01–1.07] | 82280.46 → 80913.23 |
+| `chat-128` | 210343.92 [187140.12–242111.78] | 183561.30 [173447.97–190252.72] | 1.15× [1.11–1.22] | 328134.31 → 191642.19 |
+| `chat-128-idle` | 198621.03 [192784.10–204680.55] | 182151.84 [174159.93–194725.14] | 1.09× [1.08–1.10] | 328210.15 → 191511.86 |
+| `speech-640` | 134413.89 [126140.48–142637.88] | 137853.22 [124151.51–147916.18] | 0.98× [0.91–1.08] | 50986.24 → 51321.49 |
+| `speech-48000` | 148159.98 [138488.91–158434.31] | 151021.60 [141282.78–159453.65] | 0.98× [0.94–1.02] | 194502.20 → 194405.42 |
+| `speech-48000-idle` | 154167.64 [139708.65–162700.08] | 145645.13 [135107.93–162945.78] | 1.06× [1.03–1.11] | 194375.93 → 194120.22 |
+
+At 1 and 128 deltas, HTTP exchanges measured 1.04× [1.01–1.07] and 1.15× [1.11–1.22]. The 128-delta exchange allocated 328134 → 191642 B/op. Enabling the read idle limit for the longer response measured 1.09× [1.08–1.10]. The fixture uses a local HTTP peer with synthetic responses.
+
+Separate JFR runs (2 × 1 s warmup and 3 × 1 s measurement) showed the leading CPU sample in the Unicode case moving from UTF-8 decoding to JSON field parsing. `LinkedHashMap` entries led sampled allocation in A and `JsonReadContext` in B. The whole recordings counted 79 → 51 collections and 70.59 → 53.43 ms of summed GC pauses. In the 128-event HTTP case, byte arrays led sampled allocation on both sides, with 25 → 17 collections and 46.31 → 37.82 ms of pauses. These fixed-time observations include startup and different amounts of work.
+
+The short speech control measured 0.98× [0.91–1.08]. This case contains no chat parsing. A separate [12-process repeat](../reports/performance-audit/speech-control-2026-12-30/paired.json) ran that case alone with the same artifacts, settings and order. It measured 1.00× [0.97–1.05], with 51121 → 51109 B/op. Speech with 48,000 bytes measured 0.98× [0.94–1.02]. The full HTTP comparison includes deadline handling and process variability. It cannot isolate the effect of a change on the speech path.
+
+```sh
+git worktree add --detach reports/local/events-base f2a647c75dda3670db83c6444fb6950487e4bf6d
+git worktree add --detach reports/local/events-http-base bc073c0c39ef9acb0e0b813a782772422b28bf4c
+./mvnw -B -ntp -DskipTests clean package
+for key in events events-http; do
+  (cd "reports/local/$key-base" && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base "reports/local/$key-base" --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/chat-events-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/chat-loopback-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/local/speech.json --base reports/local/events-http-base --collect speech-control
+python3 scripts/paired_workload.py reports/performance-audit/speech-control-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

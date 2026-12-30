@@ -1,6 +1,5 @@
 package io.ominicat.providers;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
@@ -45,7 +44,7 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
 
     static void readStream(CompatibleClient.Response response, FrameSink next) throws Exception {
         SseLines lines = new SseLines(response.stream());
-        StringBuilder event = new StringBuilder();
+        var event = new SseLines.Event();
         int consumed = 0;
         while (true) {
             int length = lines.readLine();
@@ -54,15 +53,13 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
             if (consumed > response.maxBytes() / 4) throw new IOException("provider stream exceeded character budget");
             checkActive(response);
             if (length == 0) {
-                if (event.isEmpty()) continue;
-                String payload = event.toString(); event.setLength(0);
-                if (payload.equals("[DONE]")) return;
-                JsonNode json = CompatibleClient.JSON.readTree(payload);
-                if (json.has("error")) throw new ProviderException("provider reported a stream error", 502);
-                JsonNode content = json.path("choices").path(0).path("delta").path("content");
-                if (content.isTextual() && !content.asText().isEmpty()) {
+                if (event.length() == 0) continue;
+                if (event.matches("[DONE]")) return;
+                String content = ChatDelta.read(event.data(), event.length());
+                event.clear();
+                if (content != null && !content.isEmpty()) {
                     checkActive(response);
-                    next.accept(new Frame.Text(content.asText()));
+                    next.accept(new Frame.Text(content));
                 }
             } else {
                 lines.appendData(event);

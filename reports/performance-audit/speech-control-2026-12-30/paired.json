@@ -1,0 +1,81 @@
+{
+  "workload": "speech-control",
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "hashes": {
+    "probe": "f655ac8d076fdb60a6a79e8c0b84d633d6f7122b51e80bdbbbe5552e22f6e5d9",
+    "fixture": {
+      "ProviderDeadlineProbe.java": "453426dc24e202b1eee26a8364b194c03a911156d2be1b7a79dbc36772fa93ff",
+      "DeploymentProbe.java": "b465f5e44b0a4aaf16e15bec02628166ecff1d629b99604328dcfda2a157f660"
+    },
+    "variants": {
+      "A": {
+        "jar": "9b6ba4493010ef1bf0c764277a76c4f72178a954643fcdaf455e54b339fff699",
+        "sources": {
+          "ominicat-providers/src/main/java/io/ominicat/providers/CompatibleClient.java": "0603bfd82733a1243970ecf60039292da4acdd5b0ffbb9e058bc8a226625eb1f",
+          "ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java": "a892e4ffc9e74ee073bbb663ff6fec781e2cd62cf1f3c14222c91bd2ada44f04",
+          "ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java": "8b617690ead064bbcf6c39d46cbcccd5b3dab4370bd6bb18cccff558728b4030",
+          "ominicat-providers/src/main/java/io/ominicat/providers/SpeechFactory.java": "0c03b80bbf097762f8839d96398ddbe68fd2b862871853b187a5dc36391d9bba",
+          "ominicat-providers/src/main/java/io/ominicat/providers/SseLines.java": "e344836d2bd9095fb56dce3a91d972097b16a988ab0a2484e2bfd11a08873fff"
+        }
+      },
+      "B": {
+        "jar": "9cfac5c4e4b3135304593c3501ea6d7a9cd13cf906ff7f8d26cfc5b509118989",
+        "sources": {
+          "ominicat-providers/src/main/java/io/ominicat/providers/CompatibleClient.java": "63fa7e115fabd04c5307b67cc8e60e77dce91abb86474c7e30ffd9e0fb5199e4",
+          "ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java": "4cbc044ae6c00b60df610ffb7b594161d6607d27131129d6af113a0855159ab6",
+          "ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java": "c49bad118138b75ba88f27e8680c52ab598f393603ecd470fb9002bd3c45ce13",
+          "ominicat-providers/src/main/java/io/ominicat/providers/SpeechFactory.java": "0c03b80bbf097762f8839d96398ddbe68fd2b862871853b187a5dc36391d9bba",
+          "ominicat-providers/src/main/java/io/ominicat/providers/SseLines.java": "c184cb5db98e4b290e4fc912db4c56030f69415a31166d269edbc91b3a535159",
+          "ominicat-providers/src/main/java/io/ominicat/providers/ChatDelta.java": "4bf18c67973cf349dbe46380b652d43278c49b9d857e59caf908eced15732f92",
+          "ominicat-providers/src/main/java/io/ominicat/providers/BodyDeadline.java": "5feba7411424376089ebd43ccab79715160d8dd27f2a3a4de92fc21794df2590"
+        }
+      }
+    }
+  },
+  "heap": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "args": [
+    "-f",
+    "1",
+    "-wi",
+    "3",
+    "-i",
+    "6",
+    "-w",
+    "500ms",
+    "-r",
+    "500ms",
+    "-t",
+    "1",
+    "-foe",
+    "true",
+    "-prof",
+    "gc"
+  ],
+  "rows": [
+    {"block": 1, "variant": "A", "cases": {"speech-640": {"ns": [148770.3677248677, 144738.95659722222, 123102.73598641106, 114873.03201634878, 107214.24381399318], "bytes": [52312.547912992355, 51099.5625, 50928.2348944431, 50715.22070844687, 50670.62627986348], "teardown": {"ns": 108833.32420189818, "bytes": 50633.24935289042}}}},
+    {"block": 1, "variant": "B", "cases": {"speech-640": {"ns": [151721.03520914837, 144310.86987675552, 127371.73057389537, 115176.0, 109654.78664921466], "bytes": [51435.2621125489, 50769.490398394955, 50583.85373285932, 50430.22262940907, 50423.10296684119], "teardown": {"ns": 106792.15727502103, "bytes": 50400.82422203532}}}},
+    {"block": 1, "variant": "B", "cases": {"speech-640": {"ns": [149846.77731218198, 140620.40637119114, 123073.58548585486, 120138.3749705397, 107213.21984026903], "bytes": [52558.68063454056, 51383.21551246537, 51057.58228782288, 50860.31769974075, 50825.45775535939], "teardown": {"ns": 107801.71952003428, "bytes": 50789.34476108849}}}},
+    {"block": 1, "variant": "A", "cases": {"speech-640": {"ns": [148481.49926144755, 128782.86416921508, 120069.35579196218, 106846.50327487852, 107272.78214438274], "bytes": [52078.89394387002, 51192.405708460756, 50941.71536643026, 50836.07183604479, 50834.08970525416], "teardown": {"ns": 106019.98454146647, "bytes": 50790.59786922916}}}},
+    {"block": 2, "variant": "B", "cases": {"speech-640": {"ns": [155198.70183059262, 134816.18868921776, 127708.02028042063, 120817.20332850941, 107836.8653069896], "bytes": [52788.706174371706, 51377.96194503171, 51243.33500250376, 51021.852387843704, 51007.42383683875], "teardown": {"ns": 106608.51267845728, "bytes": 50973.7004048583}}}},
+    {"block": 2, "variant": "A", "cases": {"speech-640": {"ns": [139802.77403314918, 131832.26870389885, 124566.64828097947, 115791.31004164739, 107431.37927395526], "bytes": [51720.67845303867, 51080.54583772392, 50978.65149641356, 50806.91716797779, 50749.5213170114], "teardown": {"ns": 109765.61342694164, "bytes": 50726.12724879333}}}},
+    {"block": 2, "variant": "A", "cases": {"speech-640": {"ns": [219647.36151855046, 143157.637717819, 129744.16132368149, 124938.17879010532, 108194.23946974556], "bytes": [52756.8835202761, 51255.67847105115, 50978.35160289556, 50741.36076414401, 50702.58199700663], "teardown": {"ns": 111284.84659090909, "bytes": 50708.70279720279}}}},
+    {"block": 2, "variant": "B", "cases": {"speech-640": {"ns": [143739.39767902633, 135545.74756493507, 124415.28452088452, 119867.64126527678, 107457.96908974633], "bytes": [51677.83073874894, 50808.72727272727, 50595.622604422606, 50497.64485981308, 50429.353229588574], "teardown": {"ns": 108110.68967728147, "bytes": 50404.73605471254}}}},
+    {"block": 3, "variant": "A", "cases": {"speech-640": {"ns": [137705.268935236, 143476.04107244723, 130688.10299769408, 119795.69667225282, 106088.32782719187], "bytes": [51700.0592755214, 51225.69994295493, 50981.029976940816, 50771.464687574815, 50684.545531554424], "teardown": {"ns": 107168.3613713799, "bytes": 50637.85519591141}}}},
+    {"block": 3, "variant": "B", "cases": {"speech-640": {"ns": [151966.79301972687, 133033.44476515352, 129320.69646040234, 125437.98571070444, 108816.32042636503], "bytes": [52266.129286798176, 51113.16504854369, 50823.924624395215, 50710.99924793181, 50652.810093539265], "teardown": {"ns": 108817.7612875351, "bytes": 50622.30632966083}}}},
+    {"block": 3, "variant": "B", "cases": {"speech-640": {"ns": [151162.49125407648, 139084.65608611648, 130148.01492153332, 118824.17097600746, 108685.21111589832], "bytes": [52507.95137859472, 51155.74496273806, 50911.98559300232, 50678.54088050315, 50659.1744937527], "teardown": {"ns": 107904.81675953708, "bytes": 50629.32704672096}}}},
+    {"block": 3, "variant": "A", "cases": {"speech-640": {"ns": [141547.11108002238, 140247.9488111888, 120913.92392082041, 108095.71185358588, 107506.9561440678], "bytes": [51821.46614437605, 50990.03524475524, 50772.79465776294, 50665.82506916365, 50627.50677966102], "teardown": {"ns": 109143.0, "bytes": 50615.50064350064}}}}
+  ]
+}

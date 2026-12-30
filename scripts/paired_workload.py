@@ -106,6 +106,12 @@ WORKLOADS = {
 }
 
 
+WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
+                           shared=[BODY + name + '.java' for name in ('SseLines', 'CompatibleClient', 'BodyDeadline')])
+# Repeat the original HTTP comparison from before independent deadline enforcement.
+WORKLOADS['events-http'] = dict(WORKLOADS['deadline'], added=[BODY + 'ChatDelta.java'])
+# Independently repeat the short speech control outside the six-case HTTP matrix.
+WORKLOADS['speech-control'] = dict(WORKLOADS['events-http'], scenarios=['speech-640'])
 WORKLOADS['journal-write'] = dict(WORKLOADS['journal'], scenarios=['append', 'rolling'])
 WORKLOADS['rolling'] = dict(WORKLOADS['evaluation'], added=[
     CONVERSATION + 'RollingEvaluation.java', CONVERSATION + 'DisjointIntervals.java'])

@@ -15,6 +15,25 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class SseBoundaryTest {
+    @Test void reusedEventChecksSeparatorsAndNeverParsesTheOldSuffix() throws Exception {
+        var event = new SseLines.Event();
+        char[] large = "x".repeat(65_535).toCharArray();
+        event.append(large, 0, large.length);
+        event.append(large, 0, 0);
+        assertEquals(65_536, event.length());
+        assertThrows(IOException.class, () -> event.append(large, 0, 0));
+        assertEquals(65_536, event.length());
+        event.clear();
+        event.append("[DONE]".toCharArray(), 0, 6);
+        assertTrue(event.matches("[DONE]"));
+        event.clear();
+        event.append("[DONE]".toCharArray(), 0, 5);
+        assertFalse(event.matches("[DONE]"));
+        event.clear();
+        event.append("{}".toCharArray(), 0, 2);
+        assertNull(ChatDelta.read(event.data(), event.length()));
+    }
+
     @Test void fragmentedFieldsMatchStringParsingAcrossReusedBuffers() throws Exception {
         var random = new java.util.Random(0x55e);
         String[] fields = {": ignored", "event: x", "da", "datA:", "data", "data:  ", "data: \u2003",
@@ -33,10 +52,11 @@ class SseBoundaryTest {
                 var reader = new SseLines(response.stream());
                 for (String line : expected) {
                     assertEquals(line.length(), reader.readLine());
-                    var event = new StringBuilder("existing");
+                    var event = new SseLines.Event();
+                    event.append("existing".toCharArray(), 0, 8);
                     reader.appendData(event);
                     String suffix = line.startsWith("data:") ? "\n" + line.substring(5).stripLeading() : "";
-                    assertEquals("existing" + suffix, event.toString());
+                    assertEquals("existing" + suffix, new String(event.data(), 0, event.length()));
                 }
                 assertEquals(-1, reader.readLine());
             }

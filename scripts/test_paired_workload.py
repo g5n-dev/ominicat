@@ -267,9 +267,29 @@ class PairedWorkloadTest(unittest.TestCase):
             workload.summarize(cancelled)
         self.assertEqual({'0', '1', '4', '64'}, cancelled['rows'][0]['cases'].keys())
 
+    def test_chat_events_recheck_the_original_http_baseline(self):
+        def read(label):
+            path = workload.ROOT / f'reports/performance-audit/{label}/paired.json'
+            return workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))['hashes']
+
+        direct = read('chat-events-2026-12-30')
+        loopback = read('chat-loopback-2026-12-30')
+        self.assertEqual(read('speech-control-2026-12-30'), loopback)
+        previous = read('body-deadline-2026-12-30')
+        self.assertEqual(previous['fixture'], loopback['fixture'])
+        self.assertEqual(previous['variants']['A'], loopback['variants']['A'])
+        self.assertEqual(read('sse-stream-2026-12-29')['fixture'], direct['fixture'])
+        self.assertEqual(direct['probe'], loopback['probe'])
+        self.assertEqual(direct['variants']['B']['jar'], loopback['variants']['B']['jar'])
+        for file, digest in direct['variants']['B']['sources'].items():
+            self.assertEqual(loopback['variants']['B']['sources'][file], digest)
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'events': ('chat-events-2026-12-30', 7),
+            'events-http': ('chat-loopback-2026-12-30', 6),
+            'speech-control': ('speech-control-2026-12-30', 1),
             'retirement': ('async-retirement-2026-12-30', 4),
             'deadline': ('body-deadline-2026-12-30', 6),
             'cancel-cycle': ('cancellation-reset-2026-12-30', 4),
