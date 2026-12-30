@@ -1,6 +1,7 @@
 package io.ominicat.benchmarks;
 
 import io.ominicat.core.Frame;
+import io.ominicat.core.FrameEnvelope;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -23,7 +24,8 @@ import org.openjdk.jmh.annotations.TearDown;
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WireDecodeProbe {
-    @Param({"text", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k"})
+    @Param({"text", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k",
+            "image-envelope", "escape-64k", "many-values"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
     private Object wire, content;
@@ -62,11 +64,18 @@ public class WireDecodeProbe {
             case "audio-48k" -> new Frame.Audio(payload(48000), 24000, 1);
             case "image-64k" -> new Frame.Image(payload(65536), "image/png");
             case "image-512k" -> new Frame.Image(payload(524288), "image/jpeg");
+            case "image-envelope" -> new FrameEnvelope(new Frame.Image(payload(65536), "image/png"),
+                    "a", "session", "t", "c", "", 1, 2, 3);
+            case "escape-64k" -> new Frame.Text("abcdefZ ".repeat(8192) + "\n");
+            case "many-values" -> new Frame.Text("end");
             case "text-64k" -> new Frame.Text("abcdefZ ".repeat(8192));
             case "utf8-64k" -> new Frame.Text("你好🙂 x".repeat(5400));
             default -> throw new IllegalArgumentException("unknown scenario");
         };
         String json = (String) codec.getMethod("encode", Frame.class).invoke(instance, expected);
+        if ("many-values".equals(scenario)) {
+            json = "{\"extra\":[" + "\"v\",".repeat(16_384) + "null]," + json.substring(1);
+        }
         byte[] utf8 = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         content = factory.getMethod("directBuffer", int.class).invoke(null, utf8.length + 7);
         buffer.getMethod("writeZero", int.class).invoke(content, 7);

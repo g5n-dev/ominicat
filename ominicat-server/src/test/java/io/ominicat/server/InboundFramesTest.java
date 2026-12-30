@@ -98,6 +98,43 @@ class InboundFramesTest {
         }
     }
 
+    @Test void exactThresholdEscapesAndMetadataAgreeWithThePublicCodec() throws Exception {
+        for (int length : new int[] {65_534, 65_535, 65_536, 65_537, 120_000}) {
+            String value = "a".repeat(length);
+            String plain = "{\"text\":\"" + value
+                    + "\",\"metadata\":{\"data\":\"" + value + "\"},\"type\":\"text\"}";
+            assertEquals(codec.decode(plain), direct(wire(plain)));
+            byte[] snapshot = wire(plain);
+            Frame owned = decode(Unpooled.wrappedBuffer(snapshot));
+            Arrays.fill(snapshot, (byte) 0);
+            assertEquals(codec.decode(plain), owned);
+            for (String insert : List.of("", " ", "/", "\\n", "\\/", "\\\"", "\\\\", "\\u0000", "\\ud83d\\ude80")) {
+                String json = "{\"t\\u0065xt\":\"" + value + insert
+                        + "\",\"metadata\":{\"data\":\"" + value + "\"},\"type\":\"text\"}";
+                Frame expected = codec.decode(json);
+                byte[] data = wire(json);
+                assertEquals(expected, direct(data));
+                var fromHeap = decode(Unpooled.wrappedBuffer(data));
+                Arrays.fill(data, (byte) 0);
+                assertEquals(expected, fromHeap);
+            }
+        }
+    }
+
+    @Test void longTokensStillRequireValidationBeforeAFrameEscapes() throws Exception {
+        String prefix = "{\"type\":\"text\",\"text\":\"" + "x".repeat(65_536);
+        for (int i = 0; i < 32; i++) {
+            reject(wire(prefix + (char) i + "end\"}"));
+            reject(wire("{\"type\":\"text\",\"text\":\"valid\",\"extra\":{\"data\":\""
+                    + "a".repeat(65_536) + (char) i + "\"}}"));
+        }
+        for (String suffix : List.of("", "\\", "\\a\"}", "\\uD800\\uZZZZ\"}", "\"} true", "\",\"text\":\"b\"}",
+                "\",\"bad\":" + "5".repeat(25) + "}", "\",\"bad\":" + "[".repeat(16) + "0" + "]".repeat(16) + "}")) {
+            reject(wire(prefix + suffix));
+        }
+        reject(wire("{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"" + "a".repeat(65_536) + "?==\"}"));
+    }
+
     private static byte[] wire(String json) { return json.getBytes(StandardCharsets.UTF_8); }
 
     private void reject(byte[] bytes) {

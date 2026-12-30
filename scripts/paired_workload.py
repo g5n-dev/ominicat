@@ -25,6 +25,11 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'plain-strings': dict(fixture='WireDecodeProbe', method='read', parameter='scenario',
+                          scenarios=['audio-640', 'audio-48k', 'image-64k', 'image-512k', 'image-envelope',
+                                     'text-64k', 'escape-64k', 'utf8-64k', 'many-values'],
+                          variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InboundFrames.java',
+                          shared=[TRANSPORT + 'FrameCodec.java', CORE + 'Frame.java']),
     'inbound': dict(fixture='WireDecodeProbe', method='read', parameter='scenario',
                     scenarios=['text', 'transcript', 'audio-640', 'audio-3840', 'audio-48k', 'image-64k', 'image-512k',
                                'text-64k', 'utf8-64k'],
