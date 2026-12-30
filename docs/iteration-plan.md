@@ -195,6 +195,12 @@ Java 17 coverage and SBOM passed 569 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 573 tests and 512 stress seeds. Java 21 passed 72 focused tests.
 
+## Explicit prompt interruption
+
+A Java pipeline that sent an `INTERRUPT` frame directly could retain stale prompt history, reject a replacement segment as conflicting or suppress a retried final. Reset now precedes control forwarding, even through an envelope or when downstream rejects the control. Closing releases retained prompt content. The evaluator and step flow still keep committed progress. This does not change scheduling or make direct calls concurrent.
+
+Java 17 coverage and SBOM passed 578 tests and 512 stress seeds. Java 21 passed 73 focused tests. [Prompt reset checks](../ominicat-conversation/src/test/java/io/ominicat/conversation/PromptResetTest.java) exercise all speakers, repeated controls, causation, duplicate IDs, downstream failure, evaluator state and closure.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
