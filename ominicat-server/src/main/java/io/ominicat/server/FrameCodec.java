@@ -21,10 +21,11 @@ import java.util.function.UnaryOperator;
 
 /** Explicit wire protocol: no Java class names or polymorphic deserialization from clients. */
 public final class FrameCodec {
+    static final int MAX_STRING_LENGTH = 16 * 1024 * 1024;
     private final ObjectMapper mapper = new ObjectMapper(JsonFactory.builder()
             // NUL bytes in a text frame must not opt a message into UTF-16 or UTF-32.
             .disable(JsonFactory.Feature.CHARSET_DETECTION)
-            .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).maxStringLength(16 * 1024 * 1024).maxNumberLength(24).build())
+            .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).maxStringLength(MAX_STRING_LENGTH).maxNumberLength(24).build())
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 

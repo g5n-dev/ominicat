@@ -25,6 +25,18 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'text-read': dict(fixture='WireDecodeProbe', method='read', parameter='scenario',
+                      scenarios=['text', 'bilingual', 'escaped', 'text-64k', 'escape-64k', 'utf8-64k',
+                                 'transcript', 'audio-640', 'image-64k'],
+                      variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InboundFrames.java',
+                      shared=[TRANSPORT + 'FrameCodec.java', CORE + 'Frame.java'],
+                      extra=TRANSPORT + 'PlainText.java'),
+    'text-write': dict(fixture='WireEncodeProbe', method='message', parameter='scenario',
+                       scenarios=['text', 'bilingual', 'unicode', 'ascii-64k', 'cjk-64k',
+                                  'reject-utf8', 'text-envelope', 'transcript', 'audio-640'],
+                       variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
+                       shared=[TRANSPORT + 'FrameCodec.java', CORE + 'Frame.java'],
+                       extra=TRANSPORT + 'PlainText.java'),
     'plain-strings': dict(fixture='WireDecodeProbe', method='read', parameter='scenario',
                           scenarios=['audio-640', 'audio-48k', 'image-64k', 'image-512k', 'image-envelope',
                                      'text-64k', 'escape-64k', 'utf8-64k', 'many-values'],

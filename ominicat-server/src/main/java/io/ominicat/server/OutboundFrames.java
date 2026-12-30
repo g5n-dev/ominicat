@@ -18,6 +18,11 @@ final class OutboundFrames {
         // for escaped or paired characters. This is only a lower bound.
         if (payload instanceof Frame.Text text && text.text().length() > limit
                 || payload instanceof Frame.Transcript transcript && transcript.text().length() > limit) return null;
+        if (frame instanceof Frame.Text text) {
+            int bytes = PlainText.bodyBytes(text.text(), limit);
+            if (bytes == PlainText.OVERSIZE) return null;
+            if (bytes >= 0) return PlainText.encode(text.text(), bytes);
+        }
         int binary = payload instanceof Frame.Audio audio ? audio.data().remaining()
                 : payload instanceof Frame.Image image ? image.data().remaining() : 0;
         if (binary == 0) return text(codec.encode(frame), limit);
@@ -41,24 +46,9 @@ final class OutboundFrames {
     }
 
     static TextWebSocketFrame text(String message, int limit) {
-        // ASCII already fits in one byte per UTF-16 unit. Each valid
-        // surrogate pair needs two additional bytes across its two units.
-        int bytes = message.length();
-        if (bytes > limit) return null;
-        for (int i = 0; i < message.length(); i++) {
-            char unit = message.charAt(i);
-            if (unit < 0x80) continue;
-            if (Character.isSurrogate(unit)) {
-                if (!Character.isHighSurrogate(unit) || i + 1 == message.length()
-                        || !Character.isLowSurrogate(message.charAt(i + 1))) {
-                    return withReplacement(message, limit);
-                }
-                i++;
-            }
-            int extra = unit < 0x800 ? 1 : 2;
-            if (extra > limit - bytes) return null;
-            bytes += extra;
-        }
+        int bytes = PlainText.wireBytes(message, limit);
+        if (bytes == PlainText.OVERSIZE) return null;
+        if (bytes == PlainText.FALLBACK) return withReplacement(message, limit);
         // The String constructor would count again and reserve worst-case space.
         var content = Unpooled.buffer(bytes, bytes);
         try {

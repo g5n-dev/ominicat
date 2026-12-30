@@ -1897,6 +1897,51 @@ python3 scripts/paired_workload.py reports/local/plain-strings.json --base repor
 python3 scripts/paired_workload.py reports/performance-audit/plain-strings-2026-12-30/paired.json
 ```
 
+## Canonical plain text frames
+
+`PlainText` handles the exact two-field UTF-8 form emitted by `FrameCodec` when the body contains no controls, backslashes or quotes. It checks the prefix, suffix and entire body before decoding from the borrowed buffer. The body check tests eight bytes at a time and scans a shorter suffix byte by byte. Large messages share the existing backslash search with the parser path. The same helper checks UTF-16 pairing and the exact encoded byte limit before writing. All other spellings, including trailing input, escaped characters, duplicates, envelopes and extra fields, go through the existing codec. The server still validates WebSocket input and limits frame size.
+
+Baseline `f5d83b7` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/plain-text-read-2026-12-30/paired.json) and [second fixture](../reports/performance-audit/plain-text-write-2026-12-30/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 184.44 [179.58–187.03] | 62.34 [60.67–63.76] | 2.96× [2.92–3.04] | 1240.00 → 104.00 |
+| `bilingual` | 216.80 [214.86–218.61] | 110.40 [99.75–128.43] | 1.97× [1.84–2.18] | 1512.00 → 232.00 |
+| `escaped` | 199.47 [197.03–203.41] | 211.10 [208.27–214.80] | 0.94× [0.94–0.95] | 1240.00 → 1240.00 |
+| `text-64k` | 44366.77 [43937.43–44702.44] | 21702.26 [21450.32–22075.40] | 2.04× [2.04–2.06] | 132370.84 → 131145.38 |
+| `escape-64k` | 72200.64 [71974.17–72932.91] | 72080.65 [71352.61–73864.57] | 1.00× [0.99–1.01] | 263532.36 → 263528.35 |
+| `utf8-64k` | 73839.46 [71434.04–74957.97] | 63822.11 [63436.27–64205.83] | 1.16× [1.13–1.17] | 422581.24 → 324112.95 |
+| `transcript` | 725.61 [715.81–743.40] | 721.98 [711.90–734.41] | 1.01× [0.99–1.02] | 3504.01 → 3504.01 |
+| `audio-640` | 1116.90 [1067.72–1208.76] | 1079.46 [1070.83–1105.27] | 1.03× [1.00–1.06] | 4944.02 → 4948.01 |
+| `image-64k` | 73989.45 [73612.04–74447.43] | 73811.00 [73442.50–74372.06] | 1.00× [1.00–1.01] | 394996.44 → 394996.35 |
+
+`WireDecodeProbe` measures a borrowed direct buffer with a seven-byte offset. Before and after timing it checks the full frame and unchanged index. Final release must succeed. Reading short ASCII and bilingual text measured 2.96× [2.92–3.04] and 1.97× [1.84–2.18], with 1512 → 232 B/op for the latter. Large ASCII measured 2.04× [2.04–2.06]. A newline escaped at the very end forces the general parser after the scan (1.00× [0.99–1.01]). The largest mean increase was 5.8% for `escaped`. The next table measures output.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 192.67 [190.59–195.06] | 54.20 [49.44–57.32] | 3.56× [3.43–3.73] | 944.00 → 128.00 |
+| `bilingual` | 219.58 [212.83–231.79] | 61.93 [61.06–62.57] | 3.55× [3.44–3.64] | 1048.00 → 136.00 |
+| `unicode` | 3274.54 [3261.20–3286.20] | 3284.18 [3218.21–3377.35] | 1.00× [0.99–1.00] | 5288.04 → 5288.04 |
+| `ascii-64k` | 100663.31 [100229.79–101276.56] | 68488.44 [68360.06–68627.54] | 1.47× [1.47–1.47] | 328773.18 → 65656.81 |
+| `cjk-64k` | 49456.47 [49381.13–49528.20] | 48356.49 [48330.99–48375.22] | 1.02× [1.02–1.02] | 132056.58 → 65648.57 |
+| `reject-utf8` | 481.91 [478.09–484.22] | 241.61 [240.96–242.17] | 1.99× [1.99–2.00] | 2416.01 → 0.00 |
+| `text-envelope` | 594.02 [589.40–602.04] | 594.61 [586.54–603.73] | 1.00× [1.00–1.01] | 2024.01 → 2024.01 |
+| `transcript` | 536.22 [523.27–549.55] | 540.53 [527.21–556.20] | 0.99× [0.97–1.01] | 1720.01 → 1720.01 |
+| `audio-640` | 1191.15 [1128.25–1224.73] | 1210.19 [1181.72–1230.03] | 0.98× [0.97–0.99] | 2104.01 → 2104.01 |
+
+`WireEncodeProbe` includes equality with the reference bytes and release on every accepted message. Short ASCII and bilingual writes measured 3.56× [3.43–3.73] and 3.55× [3.44–3.64]. Bilingual allocation was 1048 → 136 B/op. Large ASCII measured 1.47× [1.47–1.47], and text containing quotes and newlines measured 1.00× [0.99–1.00]. The largest mean increase was 1.6% for `audio-640`. Both probes exclude the socket, application processing and peer.
+
+```sh
+git worktree add --detach reports/local/text-read-base f5d83b7a9d5ff8ddef97bf06a310527fbc7e2dfc
+(cd reports/local/text-read-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in text-read text-write; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/text-read-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/plain-text-read-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/plain-text-write-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
