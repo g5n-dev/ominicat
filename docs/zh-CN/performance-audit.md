@@ -2071,6 +2071,29 @@ python3 scripts/paired_workload.py reports/local/split.json --base reports/local
 python3 scripts/paired_workload.py reports/performance-audit/channel-split-2026-12-30/paired.json
 ```
 
+## Studio 静态文件交付
+
+基线 `2d5312d`（A）每次 GET 都会打开打包资源，将 UTF-8 字节解码为 Java 字符串后再编码。B 仅复用三个固定文件的字节，每个响应仍拥有独立读指针和引用计数的只读缓冲。读取失败会在后续请求重试。三个文件都访问后，每个类加载器保留有效载荷 185659 字节。HTTP 响应继续指定 `no-store`。
+
+[进程摘要及制品指纹](../../reports/performance-audit/studio-assets-2026-12-30/paired.json)覆盖两份服务端 JAR、内容相同的文件以及同一个 `AssetRoundTrip` 夹具。每个文件单独建立 HTTP 回环连接，验证状态、长度、媒体类型、缓存策略、防嗅探响应头及每个字节。`page` 顺序请求 HTML、CSS、JavaScript。计时包含本地客户端与服务端，排除浏览器执行、绘制以及公网延迟。
+
+在 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上固定 512 MiB 堆，每项 12 个独立 JVM（ABBA、BAAB、ABBA）。各预热 256 次并测量 512 次。耗时与 CPU 单位为每次事务微秒。A、B 列为六个进程均值的平均值及范围，A/B 为三个区组比值的均值及范围。箭头比较各进程分位数、全线程分配量及进程 CPU 等指标的均值。最后一列为客户端加载比对文件之后首次预热的耗时，单位毫秒。
+
+| 场景 | 正文总字节 | A 微秒 | B 微秒 | A/B | P50 微秒 | P99 微秒 | CPU 微秒 | KiB/op | 首次毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `index` | 19188 | 411.89 [403.35–415.15] | 274.66 [271.89–278.47] | 1.50 [1.47–1.51] | 400.78 → 251.25 | 592.71 → 491.33 | 1039.09 → 774.93 | 294.34 → 53.97 | 31.98 → 30.07 |
+| `style` | 56050 | 465.72 [463.27–467.45] | 298.44 [293.44–309.62] | 1.56 [1.54–1.58] | 456.72 → 282.74 | 701.65 → 494.33 | 1079.79 → 822.32 | 595.98 → 54.09 | 32.99 → 30.51 |
+| `script` | 110421 | 707.74 [700.73–716.25] | 307.51 [301.26–311.88] | 2.30 [2.27–2.33] | 684.33 → 289.49 | 1019.40 → 519.38 | 1313.02 → 821.76 | 1439.61 → 54.26 | 39.37 → 30.47 |
+| `page` | 185659 | 1349.77 [1294.99–1370.27] | 599.96 [578.09–618.69] | 2.25 [2.22–2.30] | 1317.92 → 584.85 | 1976.19 → 872.96 | 4078.24 → 2408.19 | 2328.66 → 161.03 | 44.74 → 35.00 |
+
+```sh
+git worktree add --detach reports/local/assets-base 2d5312dab8a33d76882e23d1e4a5181c314ececa
+(cd reports/local/assets-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/assets.json --base reports/local/assets-base --collect assets
+python3 scripts/paired_transport.py reports/performance-audit/studio-assets-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

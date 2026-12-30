@@ -13,6 +13,7 @@ from paired_workload import ROOT, SERVER, HEAP, environment, parse_json, privacy
 
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
+WEB = 'ominicat-server/src/main/resources/web/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
     'wildcard': dict(fixture='ListenerLifecycle', warmup=64, samples=192,
@@ -55,6 +56,11 @@ WORKLOADS = {
                      helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
                      classes=['SessionRoundTrip$CountingFactory.class', 'SessionRoundTrip$CountingFactory$1.class',
                               'RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
+    'assets': dict(fixture='AssetRoundTrip', warmup=256, samples=512,
+                   cases={'index': 1, 'style': 1, 'script': 1, 'page': 3},
+                   shared=[WEB + name for name in ('index.html', 'console.css', 'console.js')],
+                   added=[TRANSPORT + 'StudioAsset.java'], helpers=[],
+                   classes=['AssetRoundTrip$Request.class']),
 }
 MATRIX = {'variants': ('A', 'B')}
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,

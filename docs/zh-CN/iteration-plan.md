@@ -418,6 +418,12 @@ python3 scripts/verify_turn.py /path/to/chromium
 python3 scripts/verify_interrupt.py /path/to/chromium
 ```
 
+## Studio 静态文件交付
+
+[Studio 静态文件交付](performance-audit.md#studio-静态文件交付)将资源加载从 HTTP 处理器分离，只共享不可变内容，响应独立释放。48 个独立 JVM 中，脚本单次 GET 提速 2.30×，三次顺序 GET 合计提速 2.25×，事务分配量降低 93.1%。首次访问后每个类加载器为三个文件保留有效载荷 185659 字节。动态接口不使用此缓存。
+
+Java 17 覆盖率与 SBOM 通过 701 项测试和 512 个压力种子。Java 21 通过 42 项专项测试。已检查并发读取、独立释放和响应逐字节一致性。
+
 ## 就绪队列
 
 ### 时间与注释语义
