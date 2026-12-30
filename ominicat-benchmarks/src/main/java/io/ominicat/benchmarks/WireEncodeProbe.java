@@ -25,7 +25,8 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WireEncodeProbe {
     @Param({"text", "bilingual", "unicode", "audio-640", "audio-32k", "image-64k", "envelope", "reject-64k", "transcript", "reject-text",
-            "ascii-64k", "cjk-64k", "text-envelope", "reject-utf8"})
+            "ascii-64k", "cjk-64k", "text-envelope", "reject-utf8", "prose-64k", "capital-64k", "latin-64k",
+            "mixed-64k", "emoji-64k", "escape-last"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
     private Frame frame;
@@ -63,6 +64,12 @@ public class WireEncodeProbe {
             case "reject-text" -> new Frame.Text("x".repeat(65536));
             case "ascii-64k" -> new Frame.Text("x".repeat(65_536));
             case "cjk-64k" -> new Frame.Text("中文".repeat(10_922));
+            case "prose-64k" -> new Frame.Text("Your order 274 is ready. We can arrange pickup tomorrow at 9:15. ".repeat(1024));
+            case "capital-64k" -> new Frame.Text("ABC12345".repeat(8192));
+            case "latin-64k" -> new Frame.Text("café naïf ".repeat(5461));
+            case "mixed-64k" -> new Frame.Text("Order 274 已签收。🧾 ".repeat(2340));
+            case "emoji-64k" -> new Frame.Text("🧾".repeat(16_384));
+            case "escape-last" -> new Frame.Text("a".repeat(65_535) + "\n");
             case "text-envelope" -> new FrameEnvelope(new Frame.Text("turn-1"), "a", "s", "t", "c", "", 1, 2, 3);
             case "reject-utf8" -> new Frame.Text("语言".repeat(256));
             case "bilingual" -> new Frame.Text("Ready 准备好了 🌏");

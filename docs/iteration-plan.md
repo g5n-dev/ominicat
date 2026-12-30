@@ -383,6 +383,10 @@ Java 17 coverage and SBOM passed 688 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 696 tests and 512 stress seeds. Java 21 passed 88 focused tests.
 
+## Counting text output bytes
+
+[Counting text output bytes](performance-audit.md#counting-text-output-bytes) separates JSON escape checks from multibyte counting. Tests compare the exact and one-byte-short UTF-8 limits across the entire character range, including all paired surrogates in groups and each unpaired code unit. Java 17 coverage and SBOM passed 697 tests with 512 stress seeds. Java 21 passed 90 targeted tests. Across 180 JMH forks the Chinese body measured 1.27× [1.27–1.27] (47.83 → 37.67 µs), English prose 1.15× [1.15–1.16] and a rejected UTF-8 value 2.01× [2.00–2.01]. The largest increase was 0.8% for `audio-640`.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -226,6 +226,14 @@ WORKLOADS['delivery-asr'] = dict(fixture='TranscriptionUploadProbe', method='sub
                                  scenarios=['post-short', 'post-long'],
                                  shared=[*WORKLOADS['upload']['shared'], BODY + 'PcmUtterance.java',
                                          BODY + 'PublisherInputStream.java', BODY + 'BodyDeadline.java'])
+WORKLOADS['text-count'] = dict(
+    fixture='WireEncodeProbe', method='message', parameter='scenario',
+    scenarios=['text', 'bilingual', 'unicode', 'ascii-64k', 'cjk-64k', 'prose-64k', 'capital-64k',
+               'latin-64k', 'mixed-64k', 'emoji-64k', 'escape-last', 'reject-utf8',
+               'text-envelope', 'transcript', 'audio-640'],
+    variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'PlainText.java',
+    shared=[TRANSPORT + 'OutboundFrames.java', TRANSPORT + 'FrameCodec.java', CORE + 'Frame.java'])
+
 # Separate the warmup sensitivity of all three synchronous session depths.
 WORKLOADS['routing-steady'] = dict(WORKLOADS['routing'], warmup_iterations=16,
                                    scenarios=['raw-session-1', 'raw-session-4', 'raw-session-16'])
