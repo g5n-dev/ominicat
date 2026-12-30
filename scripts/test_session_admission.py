@@ -65,6 +65,37 @@ class AdmissionEvidenceTest(unittest.TestCase):
                         'fixtureSourceSha256', 'blocks', 'forkOrder'):
                 self.assertEqual(paired[key], longer[key])
 
+    def test_inbox_comparison_shares_code_with_the_routing_control(self):
+        folder = probe.ROOT / 'reports/performance-audit/session-input-2026-12-30'
+
+        def read(name):
+            return probe.parse_json(name, probe.privacy_check(name, (folder / name).read_bytes()))
+
+        timed = read('admission.json')
+        control = read('paired.json')
+        with redirect_stdout(StringIO()):
+            probe.summarize(timed)
+        self.assertEqual('inbox', control['workload'])
+        self.assertEqual(timed['probeSha256'], control['hashes']['probe'])
+        for side in 'AB':
+            self.assertEqual(timed['variants'][side]['PipelineSession.java'],
+                             control['hashes']['variants'][side]['sources'][probe.SESSION])
+
+        virtual = read('inbox21.json')
+        cumulative = read('dispatch21.json')
+        original = folder.parent / 'worker-waits-2026-12-30/java21.json'
+        earlier = probe.parse_json('java21.json', probe.privacy_check('java21.json', original.read_bytes()))
+        with redirect_stdout(StringIO()):
+            probe.summarize(virtual, 21)
+            probe.summarize(cumulative, 21)
+        for data in (virtual, cumulative):
+            for key in ('probeSha256', 'fixtureSourceSha256', 'scenarios', 'blocks', 'forkOrder'):
+                self.assertEqual(timed[key], data[key])
+            self.assertEqual(timed['variants']['B'], data['variants']['B'])
+        self.assertEqual(timed['variants']['A'], virtual['variants']['A'])
+        self.assertEqual(earlier['variants']['A'], cumulative['variants']['A'])
+        self.assertEqual(earlier['fixtureSourceSha256'], cumulative['fixtureSourceSha256'])
+
     def test_published_pairs_reproduce_from_all_forks(self):
         path = probe.ROOT / 'reports/performance-audit/session-admission-2026-12-29/paired.json'
         data = probe.parse_json(path.name, probe.privacy_check(path.name, path.read_bytes()))

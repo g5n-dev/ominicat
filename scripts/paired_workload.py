@@ -148,6 +148,11 @@ WORKLOADS = {
 # Repeat all steady direct controls with longer warmup on the construction builds.
 WORKLOADS['builder-steady'] = dict(WORKLOADS['builder'], warmup_iterations=16,
                                   scenarios=['steady-1', 'steady-4', 'steady-16'])
+# Repeat the first seven routing cases with the private generation-aware FIFO.
+WORKLOADS['inbox'] = dict(WORKLOADS['routing'], scenarios=WORKLOADS['routing']['scenarios'][:7],
+                          source=CORE + 'PipelineSession.java', added=[CORE + 'SessionQueue.java'],
+                          shared=[CORE + name + '.java' for name in (
+                              'Pipeline', 'EnvelopeProcessor', 'Frame', 'WorkerThreads', 'SynchronousSink')])
 # Separate the warmup sensitivity of all three synchronous session depths.
 WORKLOADS['routing-steady'] = dict(WORKLOADS['routing'], warmup_iterations=16,
                                    scenarios=['raw-session-1', 'raw-session-4', 'raw-session-16'])
