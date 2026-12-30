@@ -312,8 +312,8 @@ def locking():
     p.text(80, 834, 'Synchronous stage sinks accept output only on their invocation thread.', 18, BLUE)
 
     p.text(56, 903, 'SEPARATE LOCK SCOPES', 13, MUTED, 700, spacing=1.5)
-    p.node(56, 926, 420, 185, 'Registry monitor',
-           ('create(): factory code inside', 'describe(): callback outside', 'Creation is separate from dispatch.'), AMBER, 23, 17)
+    p.node(56, 926, 420, 185, 'Registry locks',
+           ('No plugin code under map lock', 'Legacy type / create serialized', 'Concurrent creation requires opt-in.'), AMBER, 23, 17)
     p.node(510, 926, 420, 185, 'Observation monitors',
            ('EnvelopeStream → ObservedEmitter', 'Then Ls for callback admission', 'Journal encodes outside its lock.'), BLUE, 23, 17)
     p.node(964, 926, 420, 185, 'HTTP / transport',

@@ -3,12 +3,12 @@ package io.ominicat.providers;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.nio.ByteBuffer;
 import java.util.Map;
 
 /** Turn-buffered text to 24 kHz mono PCM; emits after TURN_END or END. */
-public final class SpeechFactory implements ProcessorFactory {
+public final class SpeechFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "openai-speech"; }
     @Override public Processor create(Map<String, String> options) {
         Options.allowedHttp(options, "voice", "maxTextChars");

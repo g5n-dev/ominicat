@@ -600,6 +600,33 @@ python3 scripts/paired_transport.py reports/local/assembly.json --base reports/l
 python3 scripts/paired_transport.py reports/performance-audit/session-assembly-2026-12-29/paired.json
 ```
 
+## Plugin creation under contention
+
+`RegistryCreateProbe` calls `PluginRegistry.create`, checks the returned implementation and closes each processor. The three cases use a synthetic legacy factory, the standard echo and an evaluator with 32 required phrases. Single calls run on the benchmark thread. The corresponding `-8` cases each submit eight tasks to one shared worker pool and wait for all results. Each task creates 256 cheap processors or 8 evaluators. Batch times and allocation include scheduling and teardown of every created processor. An extra sixth measurement per fork includes worker teardown and is archived separately.
+
+Baseline `39df0f9` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/plugin-creation-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `legacy` | 11.97 [11.75–12.08] | 10.80 [10.68–10.86] | 1.11× [1.10–1.11] | 56.00 → 0.00 |
+| `echo` | 13.86 [13.64–14.05] | 8.98 [8.91–9.03] | 1.54× [1.54–1.55] | 80.00 → 40.00 |
+| `policies` | 8765.12 [8647.72–8880.77] | 8819.85 [8683.22–9236.64] | 0.99× [0.98–1.00] | 48077.44 → 48032.10 |
+| `legacy-8` | 141789.18 [140126.81–143847.21] | 65769.23 [64742.47–66951.80] | 2.16× [2.12–2.19] | 115613.91 → 1368.37 |
+| `echo-8` | 164945.53 [159418.45–169981.40] | 35802.07 [35619.51–36451.48] | 4.61× [4.55–4.70] | 164761.75 → 82716.95 |
+| `policies-8` | 746883.08 [740366.21–753287.88] | 191687.42 [187819.94–202315.99] | 3.90× [3.82–3.97] | 3079656.16 → 3076640.47 |
+
+Successful lookups go straight to the concurrent map. Insertion, listing and a second lookup on misses use its private monitor. Legacy callbacks keep per-registry serialization. The ten bundled factories explicitly allow concurrent creation. This affects stage setup, outside frame dispatch. With one caller the legacy, echo and policy cases measured 1.11× [1.10–1.11], 1.54× [1.54–1.55] and 0.99× [0.98–1.00]. With eight workers the corresponding ratios were 2.16× [2.12–2.19], 4.61× [4.55–4.70] and 3.90× [3.82–3.97]. A shared registry still serializes legacy calls. Results depend on factory work and contention. Hits use the concurrent map directly. Separate JFR runs for `policies-8` included startup, two 1 s warmups and three 1 s measurements with the same non-forked probe. Among the leading CPU frames, `Pattern` compilation methods accounted for at least 167 and 308 samples. The two runs recorded 62 and 236 GC pauses totaling 46.97 and 154.03 ms. The faster side processed more batches in the same time.
+
+[The first variant](../reports/performance-audit/plugin-creation-2026-12-30/monitor.json) used the same baseline, fixture sources and settings, with a monitor on every lookup. The single legacy result was 0.85× [0.84–0.85]. With eight workers, echo was 1.49× [1.47–1.50] and legacy was 1.11× [1.06–1.17]. Both experiments compare with the original registry. Their ratios do not compound. Single echo creation allocated 24 bytes in the first variant and 40 in the selected one, versus 80 at baseline. The selected version favors concurrent lookup.
+
+```sh
+git worktree add --detach reports/local/registry-base 39df0f926d23754a9f4a59b00d886fa4f5bed2bd
+(cd reports/local/registry-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/registry.json --base reports/local/registry-base --collect registry
+python3 scripts/paired_workload.py reports/performance-audit/plugin-creation-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

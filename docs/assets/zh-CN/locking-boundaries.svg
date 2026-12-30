@@ -84,10 +84,10 @@
 <text x="56" y="903" font-size="13" font-weight="700" fill="#9badc2" letter-spacing="1.5" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">独立的锁范围</text>
 <rect x="56" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <rect x="56" y="944" width="3" height="149" rx="1.5" fill="#e9b96e" />
-<text x="78" y="960" font-size="23" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">注册表监视器</text>
-<text x="78" y="989" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">create()：锁内执行工厂代码</text>
-<text x="78" y="1014" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">describe()：锁外执行回调</text>
-<text x="78" y="1039" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">创建与帧分发相互独立。</text>
+<text x="78" y="960" font-size="23" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">注册表锁</text>
+<text x="78" y="989" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">映射表锁内不执行插件代码</text>
+<text x="78" y="1014" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">旧工厂 type / create 串行执行</text>
+<text x="78" y="1039" font-size="17" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">工厂需显式声明支持并发创建。</text>
 <rect x="510" y="926" width="420" height="185" rx="15" fill="#111d2e" stroke="#2a3f53" stroke-width="1.2" />
 <rect x="510" y="944" width="3" height="149" rx="1.5" fill="#76adf7" />
 <text x="532" y="960" font-size="23" font-weight="700" fill="#e4edf8" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">观测监视器</text>
@@ -106,4 +106,4 @@
 <text x="56" y="1265" font-size="14" font-weight="400" fill="#9badc2" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">04 / 各锁独立界定范围；回调接纳不等于输出送达</text>
 <text x="1384" y="1265" font-size="14" font-weight="400" fill="#9badc2" text-anchor="end" font-family="Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif" style=";font-family:Noto Sans CJK SC,Hiragino Sans GB,Microsoft YaHei,sans-serif">源码：PipelineSession · Pipeline · 适配器</text>
 </g>
-<metadata id="ominicat-locale-source">{"geometrySha256": "02f84e9388b69bb96842b44fffac013cc8bcd7656b3002848dd7b9955de3aeb2", "language": "zh-CN", "recoveredGlyphLabels": 0, "sha256": "9d14c42ae9247ad6f8d9539ccfcf0bd7fde57cc7dc039c126949b3728b7b76c9", "source": "docs/assets/locking-boundaries.svg"}</metadata></svg>
+<metadata id="ominicat-locale-source">{"geometrySha256": "02f84e9388b69bb96842b44fffac013cc8bcd7656b3002848dd7b9955de3aeb2", "language": "zh-CN", "recoveredGlyphLabels": 0, "sha256": "37984609404f9b6d80318394327918b1f69da9809453c8a06fbd9f29afb0df7f", "source": "docs/assets/locking-boundaries.svg"}</metadata></svg>

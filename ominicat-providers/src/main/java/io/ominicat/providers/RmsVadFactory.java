@@ -3,12 +3,12 @@ package io.ominicat.providers;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.nio.ByteBuffer;
 import java.util.Map;
 
 /** Deterministic energy detector; intentionally not a neural voice activity detector. */
-public final class RmsVadFactory implements ProcessorFactory {
+public final class RmsVadFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "rms-vad"; }
     @Override public Processor create(Map<String, String> options) {
         Options.allowed(options, "threshold", "silenceMillis");

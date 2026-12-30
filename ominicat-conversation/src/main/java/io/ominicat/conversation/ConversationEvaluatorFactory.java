@@ -1,7 +1,7 @@
 package io.ominicat.conversation;
 
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Configurable factory for literal policies over speaker-attributed transcripts. */
-public final class ConversationEvaluatorFactory implements ProcessorFactory {
+public final class ConversationEvaluatorFactory implements ConcurrentProcessorFactory {
     private static final Set<String> OPTIONS = Set.of("speaker", "requiredPhrases", "prohibitedPhrases",
             "minimumQuestionRatio", "maxTurns", "maxTextChars", "evaluateOnTurnEnd", "policyVersion");
 

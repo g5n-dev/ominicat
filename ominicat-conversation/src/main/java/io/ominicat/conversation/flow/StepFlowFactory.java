@@ -1,14 +1,14 @@
 package io.ominicat.conversation.flow;
 
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /** A small declarative sequential flow; programmatic definitions support conditional branches. */
-public final class StepFlowFactory implements ProcessorFactory {
+public final class StepFlowFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "step-flow"; }
     @Override public Processor create(Map<String, String> options) {
         String[] ids = options.getOrDefault("steps", "start,end").split(",", -1);

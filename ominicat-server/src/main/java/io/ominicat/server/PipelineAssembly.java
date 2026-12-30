@@ -33,7 +33,7 @@ final class PipelineAssembly {
             for (int index = 0; index < stages.size(); index++) {
                 if (stopped.getAsBoolean()) throw new CancellationException("session closed during initialization");
                 RuntimeConfig.Stage stage = stages.get(index);
-                Processor processor = plugins.create(stage.type(), stage.options());
+                Processor processor = plugins.createInterruptibly(stage.type(), stage.options());
                 processors.add(processor);
                 Processor decorated = EnvelopeProcessor.wrap(processor);
                 builder.add(activity == null ? decorated : activity.wrap(decorated, index, stage.type()));
@@ -42,6 +42,10 @@ final class PipelineAssembly {
         } catch (Throwable failure) {
             // Partial construction can also stop because close() interrupted a factory.
             boolean interrupted = Thread.interrupted();
+            if (failure instanceof InterruptedException) {
+                interrupted = true;
+                failure = new CancellationException("interrupted during initialization").initCause(failure);
+            }
             for (int index = processors.size() - 1; index >= 0; index--) {
                 Processor processor = processors.get(index);
                 try { processor.close(); }

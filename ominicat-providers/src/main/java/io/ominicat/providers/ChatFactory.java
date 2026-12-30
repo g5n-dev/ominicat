@@ -4,14 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
-import io.ominicat.core.spi.ProcessorFactory;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.io.IOException;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
 /** Streaming compatible Chat Completions adapter. Each input is a stateless request. */
-public final class ChatFactory implements ProcessorFactory {
+public final class ChatFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "openai-chat"; }
     @Override public Processor create(Map<String, String> options) {
         Options.allowedHttp(options, "systemPrompt", "imagePrompt", "maxOutputTokens", "maxInputChars");

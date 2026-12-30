@@ -3,6 +3,7 @@ package io.ominicat.providers;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
+import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import io.ominicat.core.spi.DescribedProcessorFactory;
 import io.ominicat.core.spi.ProcessorDescription;
 import java.io.ByteArrayOutputStream;
@@ -16,7 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Bounded, track-isolated PCM utterances using the compatible multipart file API. */
-public final class TranscriptionFactory implements DescribedProcessorFactory {
+public final class TranscriptionFactory implements DescribedProcessorFactory, ConcurrentProcessorFactory {
     /** Adapter buffers PCM until an explicit utterance boundary, then requests a final transcript. */
     public static final String UTTERANCE_FINALS = "io.ominicat.transcription.utterance-finals.v1";
     /**
