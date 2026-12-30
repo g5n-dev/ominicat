@@ -41,6 +41,34 @@ class AdmissionEvidenceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.summarize(data, feature)
 
+    def test_one_slot_handoff_replays_use_the_same_candidate_and_probe(self):
+        folder = probe.ROOT / 'reports/performance-audit/worker-handoff-2026-12-30'
+
+        def read(name, java, cases=probe.SCENARIOS):
+            data = probe.parse_json(name, probe.privacy_check(name, (folder / name).read_bytes()))
+            with redirect_stdout(StringIO()):
+                probe.summarize(data, java, cases=cases)
+            return data
+
+        fixed = read('java17.json', 17)
+        for java in (17, 21):
+            for matrix in [read(f'java{java}.json', java), read(f'long{java}.json', java, probe.HANDOFF)]:
+                for key in ('baseCommit', 'probeSha256', 'fixtureSourceSha256', 'variants'):
+                    self.assertEqual(fixed[key], matrix[key])
+        cumulative = read('combined21.json', 21)
+        earlier = read('../session-input-2026-12-30/dispatch21.json', 21)
+        for key in ('baseCommit', 'scenarios', 'fixtureSourceSha256', 'settings'):
+            self.assertEqual(earlier[key], cumulative[key])
+        self.assertEqual(earlier['variants']['A'], cumulative['variants']['A'])
+        self.assertEqual(fixed['probeSha256'], cumulative['probeSha256'])
+        self.assertEqual(fixed['variants']['B'], cumulative['variants']['B'])
+        long = read('long21.json', 21, probe.HANDOFF)
+        with self.assertRaises(ValueError):
+            probe.summarize(long, 21, cases=probe.SUSTAINED)
+        long['rows'].pop()
+        with self.assertRaisesRegex(ValueError, 'expected all 36 forks'):
+            probe.summarize(long, 21, cases=probe.HANDOFF)
+
     def test_worker_comparisons_use_identical_builds_across_runtimes(self):
         root = probe.ROOT / 'reports/performance-audit'
 

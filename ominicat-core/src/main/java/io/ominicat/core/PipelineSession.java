@@ -31,6 +31,8 @@ public final class PipelineSession implements AutoCloseable {
     private final ReentrantLock lock = new ReentrantLock();
     private boolean waitingForWork;
     private Condition workerHandoff;
+    // Includes producers signalled for space until they reacquire this lock.
+    private int waitingForCapacity;
     private final Condition capacityAvailable = lock.newCondition();
     private final SessionQueue queue;
     // Created on the first async registration. Accessed under the session lock.
@@ -157,7 +159,9 @@ public final class PipelineSession implements AutoCloseable {
             // direct wait. From now on, let the worker rejoin the lock queue
             // instead of waking it while a producer still holds the lock.
             if (workerHandoff == null) workerHandoff = lock.newCondition();
-            capacityAvailable.awaitNanos(remaining);
+            waitingForCapacity++;
+            try { capacityAvailable.awaitNanos(remaining); }
+            finally { waitingForCapacity--; }
         }
     }
 
@@ -487,6 +491,14 @@ public final class PipelineSession implements AutoCloseable {
         }
     }
 
+    // Give a producer one chance to refill the empty queue before parking.
+    // Yield is only a hint. The normal locked checks and wait still follow it.
+    private void yieldToProducer() {
+        lock.unlock();
+        try { Thread.yield(); }
+        finally { lock.lock(); }
+    }
+
     private boolean takeLocked(Dispatch input) {
         while (queue.isEmpty() && !interruptPending
                 && (state == State.OPEN || (state == State.DRAINING && hasOperationsLocked()))) {
@@ -501,7 +513,7 @@ public final class PipelineSession implements AutoCloseable {
         }
         if (queue.isEmpty()) return false;
         queue.remove(input);
-        capacityAvailable.signal();
+        if (waitingForCapacity != 0) capacityAvailable.signal();
         return true;
     }
 
@@ -550,6 +562,9 @@ public final class PipelineSession implements AutoCloseable {
                     // Take the next item under the accounting lock, but never
                     // retain its failure across an idle wait.
                     error = null;
+                    if (waitingForCapacity > 0 && queue.isEmpty() && !interruptPending && state == State.OPEN) {
+                        yieldToProducer();
+                    }
                     ready = takeLocked(pending);
                 } finally { lock.unlock(); }
             }
