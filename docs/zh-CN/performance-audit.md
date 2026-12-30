@@ -675,6 +675,43 @@ python3 scripts/paired_workload.py reports/local/deadline.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/body-deadline-2026-12-30/paired.json
 ```
 
+## 异步句柄所有权
+
+`HandleRetirementProbe` 在持久会话中注册 1、64 或 512 个活动操作。注册完成后，调用者按固定种子的随机顺序或逆序完成整批操作。夹具核对容量恢复、过期输出拒绝和最终输入计数。耗时和分配量包含整批操作及工作线程交接。
+
+基线 `d930174`（A）和候选版（B）共用[第一组夹具](../../reports/performance-audit/async-retirement-2026-12-30/paired.json)和[第二组夹具](../../reports/performance-audit/async-releases-2026-12-30/paired.json)，分别加载各自的服务端 JAR。两份归档均含各次测量、源码和制品的 SHA-256 指纹。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、固定 512 MiB 堆，单调用线程，开启 GC 分析。每个 JVM 预热 3 × 500 ms，再测量 5 × 500 ms。有工作线程的夹具单独归档包含收尾的第 6 轮。耗时为每侧 6 个 JVM 均值的平均值和范围，A/B 为 3 个区组比值的平均值与范围（ABBA、BAAB、ABBA）。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `random-1` | 6661.10 [6507.94–6749.39] | 6770.57 [6533.94–6916.49] | 0.98× [0.97–1.00] | 232.07 → 192.07 |
+| `random-64` | 31112.31 [30207.59–32016.74] | 18683.34 [18419.75–18899.41] | 1.67× [1.63–1.71] | 12096.50 → 8257.04 |
+| `random-512` | 193520.60 [192480.12–195305.11] | 107987.64 [103371.91–118363.40] | 1.79× [1.72–1.84] | 98434.73 → 65813.61 |
+| `reverse-512` | 194702.33 [190892.22–197538.28] | 104786.16 [103137.16–106591.60] | 1.86× [1.84–1.87] | 98444.41 → 65689.08 |
+
+随机完成按批次从小到大依次测得 0.98× [0.97–1.00]、1.67× [1.63–1.71] 和 1.79× [1.72–1.84]。逆序完成测得 1.86× [1.84–1.87]。最小和最大随机批次的分配量为 232 → 192 B/op 和 98435 → 65814 B/op。单个完成操作的均值增加 0.11 微秒。第二组复用 `ResetCycleProbe`，在 0 至 64 个活动操作下核对注册、打断、取消次数、处理器重置及过期输出拒绝。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6583.35 [6424.20–6822.08] | 6590.47 [6383.62–6784.41] | 1.00× [0.98–1.02] | 69.65 → 80.32 |
+| `1` | 12529.05 [12374.23–12670.94] | 13099.99 [12773.06–13453.61] | 0.96× [0.93–0.98] | 368.41 → 296.34 |
+| `4` | 12401.35 [12254.66–12593.42] | 11878.39 [11801.49–11948.81] | 1.04× [1.04–1.05] | 992.38 → 736.37 |
+| `64` | 35080.74 [34511.67–35400.72] | 24104.00 [23019.45–25906.14] | 1.46× [1.40–1.50] | 13505.86 → 8356.34 |
+
+0、1、4、64 个活动操作的重置比值依次为 1.00× [0.98–1.02]、0.96× [0.93–0.98]、1.04× [1.04–1.05]、1.46× [1.40–1.50]。64 个句柄重置时分配量为 13506 → 8356 B/op。单操作均值增加 0.57 微秒，少分配 72 字节。无活动操作的对照组耗时接近，平均多分配 11 字节。会话按需创建有序句柄链表，每次退出都断开双向链接并清除动作，缓存回调无法沿链接保留相邻句柄。已排队的释放动作由会话持有。专项测试在替换工作开始后占住会话锁，迟到的完成、失败、状态查询和输出请求均无需等待这把锁。上表测量普通操作周期，没有人为占锁。
+
+独立 JFR 诊断使用 2 × 1 秒预热和 3 × 1 秒测量。512 个操作两侧的 CPU 采样都以 `LockSupport.unpark` 为首。64 个操作重置时，集合节点和弱引用退出分配采样前三。随机完成的全程 GC 次数为 9 → 11，暂停合计 10.52 → 11.62 毫秒；重置分别为 6 → 7 和 7.43 → 9.09 毫秒。固定时长的录制包含的操作次数不同。
+
+```sh
+git worktree add --detach reports/local/retirement-base d930174158aeca9ff70e9af419e0c0dc0f70d2ff
+(cd reports/local/retirement-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in retirement cancel-cycle; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/retirement-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/async-retirement-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/async-releases-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

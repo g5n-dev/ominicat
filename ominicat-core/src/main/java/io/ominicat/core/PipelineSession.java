@@ -4,8 +4,6 @@ import java.time.Duration;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.Objects;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -33,8 +31,8 @@ public final class PipelineSession implements AutoCloseable {
     private final Condition workAvailable = lock.newCondition();
     private final Condition capacityAvailable = lock.newCondition();
     private final ArrayDeque<Pending> queue = new ArrayDeque<>();
-    private final Set<Handle> asyncHandles = new LinkedHashSet<>();
-    private final ArrayDeque<AutoCloseable> cancellations = new ArrayDeque<>();
+    // Created on the first async registration. Accessed under the session lock.
+    private AsyncHandles operations;
     private final CompletableFuture<Void> completion = new CompletableFuture<>();
     private final Thread worker;
     // Only the worker reads and writes this dispatch scope.
@@ -262,11 +260,8 @@ public final class PipelineSession implements AutoCloseable {
         lock.lock();
         try {
             if (frameGeneration != generation || state == State.CANCELLED || state == State.FAILED) return;
-            if (asyncHandles.size() == capacity) {
-                throw new RejectedExecutionException("maximum live async operations reached: " + capacity);
-            }
-            handle = new Handle(this, frameGeneration, nextStage);
-            asyncHandles.add(handle);
+            if (operations == null) operations = new AsyncHandles(this);
+            handle = operations.register(frameGeneration, nextStage);
         } finally { lock.unlock(); }
         try { processor.processAsync(frame, handle); }
         finally {
@@ -276,16 +271,12 @@ public final class PipelineSession implements AutoCloseable {
         }
     }
 
+    private boolean hasOperationsLocked() {
+        return operations != null && !operations.isEmpty();
+    }
+
     private void cancelHandlesLocked() {
-        for (Handle handle : asyncHandles) {
-            handle.cancelledHandle = true;
-            handle.done = true;
-            if (handle.cancellation != null) {
-                cancellations.addLast(handle.cancellation);
-                handle.cancellation = null;
-            }
-        }
-        asyncHandles.clear();
+        if (operations != null) operations.cancelAll();
     }
 
     private void failLocked(Throwable failure) {
@@ -305,7 +296,7 @@ public final class PipelineSession implements AutoCloseable {
             AutoCloseable action;
             lock.lock();
             try {
-                action = cancellations.pollFirst();
+                action = operations == null ? null : operations.pollRelease();
                 runningCancellation = action != null;
                 // Isolate the next action or reset from a stale interrupt.
                 Thread.interrupted();
@@ -328,19 +319,82 @@ public final class PipelineSession implements AutoCloseable {
         } finally { lock.unlock(); }
     }
 
+    /**
+     * Session-lock protected membership. Each live handle is its own list node.
+     * This preserves registration order for cancellation and allows constant-time
+     * retirement in any order. Releases run outside the lock on the worker.
+     */
+    private static final class AsyncHandles {
+        private final WeakReference<PipelineSession> owner;
+        private final int capacity;
+        private final ArrayDeque<AutoCloseable> releases = new ArrayDeque<>();
+        private Handle first;
+        private Handle last;
+        private int size;
+
+        AsyncHandles(PipelineSession session) {
+            owner = new WeakReference<>(session);
+            capacity = session.capacity;
+        }
+
+        Handle register(long generation, int nextStage) {
+            if (size == capacity) {
+                throw new RejectedExecutionException("maximum live async operations reached: " + capacity);
+            }
+            Handle handle = new Handle(owner, generation, nextStage);
+            handle.previous = last;
+            if (last == null) first = handle;
+            else last.next = handle;
+            last = handle;
+            size++;
+            return handle;
+        }
+
+        boolean isEmpty() { return first == null; }
+
+        AutoCloseable pollRelease() { return releases.pollFirst(); }
+
+        void deferRelease(AutoCloseable action) { releases.addLast(action); }
+
+        void retire(Handle handle, Outcome outcome) {
+            handle.cancellation = null;
+            // No retired callback may retain a neighbour or its cancellation action.
+            if (handle.previous == null) first = handle.next;
+            else handle.previous.next = handle.next;
+            if (handle.next == null) last = handle.previous;
+            else handle.next.previous = handle.previous;
+            handle.previous = null;
+            handle.next = null;
+            size--;
+            // Publish a final outcome only after removing all strong links.
+            handle.outcome = outcome;
+        }
+
+        void cancelAll() {
+            while (first != null) {
+                if (first.cancellation != null) deferRelease(first.cancellation);
+                retire(first, Outcome.CANCELLED);
+            }
+        }
+    }
+
+    private enum Outcome { ACTIVE, COMPLETED, CANCELLED }
+
     private static final class Handle implements AsyncEmitter {
         // Provider SDKs may cache callbacks after completion. A retired callback must
         // not keep the session, output sink, processor graph, or media payloads alive.
         private final WeakReference<PipelineSession> owner;
         private final long frameGeneration;
         private final int nextStage;
-        private boolean done;
-        private volatile boolean cancelledHandle;
+        private Handle previous;
+        private Handle next;
+        private volatile Outcome outcome = Outcome.ACTIVE;
         private boolean registrationOpen = true;
         private AutoCloseable cancellation;
         private boolean cancellationRegistered;
-        private Handle(PipelineSession owner, long frameGeneration, int nextStage) {
-            this.owner = new WeakReference<>(owner);
+        private Handle(WeakReference<PipelineSession> owner, long frameGeneration, int nextStage) {
+            // Only this weak link is shared. A retired emitter must not retain AsyncHandles.
+            this.owner = owner;
             this.frameGeneration = frameGeneration;
             this.nextStage = nextStage;
         }
@@ -348,9 +402,10 @@ public final class PipelineSession implements AutoCloseable {
             Objects.requireNonNull(frame, "frame");
             PipelineSession session = owner.get();
             if (session == null) return false;
+            if (outcome != Outcome.ACTIVE) return session.reject();
             session.lock.lock();
             try {
-                if (done || frameGeneration != session.generation || (session.state != State.OPEN && session.state != State.DRAINING)
+                if (outcome != Outcome.ACTIVE || frameGeneration != session.generation || (session.state != State.OPEN && session.state != State.DRAINING)
                         || session.queue.size() == session.capacity) return session.reject();
                 session.enqueue(frame, nextStage);
                 return true;
@@ -358,23 +413,21 @@ public final class PipelineSession implements AutoCloseable {
         }
         @Override public void complete() {
             PipelineSession session = owner.get();
-            if (session == null) return;
+            if (session == null || outcome != Outcome.ACTIVE) return;
             session.lock.lock();
             try {
-                if (done) return;
-                done = true;
-                cancellation = null;
-                session.asyncHandles.remove(this);
-                if (session.state == State.DRAINING && session.asyncHandles.isEmpty()) session.workAvailable.signal();
+                if (outcome != Outcome.ACTIVE) return;
+                session.operations.retire(this, Outcome.COMPLETED);
+                if (session.state == State.DRAINING && session.operations.isEmpty()) session.workAvailable.signal();
             } finally { session.lock.unlock(); }
         }
         @Override public void fail(Throwable failure) {
             Objects.requireNonNull(failure, "failure");
             PipelineSession session = owner.get();
-            if (session == null) return;
+            if (session == null || outcome != Outcome.ACTIVE) return;
             session.lock.lock();
             try {
-                if (done || frameGeneration != session.generation || (session.state != State.OPEN && session.state != State.DRAINING)) return;
+                if (outcome != Outcome.ACTIVE || frameGeneration != session.generation || (session.state != State.OPEN && session.state != State.DRAINING)) return;
                 session.failLocked(failure);
             } finally { session.lock.unlock(); }
         }
@@ -391,19 +444,20 @@ public final class PipelineSession implements AutoCloseable {
                 cancellationRegistered = true;
                 // Invalidation marks every live handle under this lock. A retired
                 // handle can also have an older generation after normal completion.
-                if (cancelledHandle) session.cancellations.addLast(action);
-                else if (!done) cancellation = action;
+                if (outcome == Outcome.CANCELLED) session.operations.deferRelease(action);
+                else if (outcome == Outcome.ACTIVE) cancellation = action;
             } finally { session.lock.unlock(); }
         }
         @Override public boolean isCancelled() {
+            Outcome observed = outcome;
+            if (observed != Outcome.ACTIVE) return observed == Outcome.CANCELLED;
             PipelineSession session = owner.get();
-            if (session == null) return cancelledHandle;
+            if (session == null) return outcome == Outcome.CANCELLED;
+            // Synchronize with invalidation in progress. Every live handle is
+            // retired before the generation change releases the lock.
             session.lock.lock();
-            try {
-                // Completion wins permanently when it happens before invalidation.
-                return cancelledHandle || (!done && (frameGeneration != session.generation
-                        || session.state == State.CANCELLED || session.state == State.FAILED));
-            } finally { session.lock.unlock(); }
+            try { return outcome == Outcome.CANCELLED; }
+            finally { session.lock.unlock(); }
         }
     }
 
@@ -411,7 +465,7 @@ public final class PipelineSession implements AutoCloseable {
         lock.lockInterruptibly();
         try {
             while (queue.isEmpty() && !interruptPending
-                    && (state == State.OPEN || (state == State.DRAINING && !asyncHandles.isEmpty()))) workAvailable.await();
+                    && (state == State.OPEN || (state == State.DRAINING && hasOperationsLocked()))) workAvailable.await();
             if (state == State.CANCELLED || state == State.FAILED) return null;
             if (interruptPending) {
                 interruptPending = false;
