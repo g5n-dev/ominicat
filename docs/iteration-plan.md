@@ -285,6 +285,12 @@ The cumulative [reset comparison](performance-audit.md#rechecking-single-operati
 
 Java 17 coverage and SBOM passed 634 tests with 512 stress seeds. Java 21 passed 86 focused tests. Checks include retained invalid handles, asynchronous reentry, interrupt during dispatch, close, stale output and weak references. Java 17 also passed `-Xint` checks for reset priority, spurious wakes, final callback release, sink retirement and idle frame collection.
 
+## Worker waits across runtimes
+
+[Worker waits across runtimes](performance-audit.md#worker-waits-across-runtimes) checks the runtime version, worker types and artifacts on both sides. With 16 producers and 64 slots, Java 17 measured 1.19× [1.18–1.22] and Java 21 measured 1.12× [1.10–1.15]. With one slot, Java 21 throughput fell to 0.94× [0.91–0.97]. Recheck that case when changing queue storage. The longer Java 17 run did not reproduce the earlier P99 increase with 384 writers.
+
+Java 17 coverage and SBOM passed 634 tests and 512 stress seeds. Java 21 passed 61 targeted tests. Replays check matching runtime flags, artifacts and all 192 forks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

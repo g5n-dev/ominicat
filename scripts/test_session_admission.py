@@ -22,6 +22,49 @@ def synthetic_pairs():
 
 
 class AdmissionEvidenceTest(unittest.TestCase):
+    def test_virtual_threads_require_matching_flags_banner_and_requested_runtime(self):
+        with self.assertRaises(ValueError):
+            probe.settings(19)
+        for feature in (21, 25):
+            data = synthetic_pairs()
+            data['host']['jvm'] = [f'openjdk version "{feature}.0.1"']
+            with self.assertRaises(ValueError):
+                probe.summarize(data)
+            with self.assertRaises(ValueError):
+                probe.summarize(data, feature)
+            data['settings'] = [*probe.SETTINGS, f'-Dominicat.admission.java={feature}']
+            with redirect_stdout(StringIO()):
+                probe.summarize(data, feature)
+            with self.assertRaises(ValueError):
+                probe.summarize(data)
+            data['host']['jvm'] = ['openjdk version "17.0.21"']
+            with self.assertRaises(ValueError):
+                probe.summarize(data, feature)
+
+    def test_worker_comparisons_use_identical_builds_across_runtimes(self):
+        root = probe.ROOT / 'reports/performance-audit'
+
+        def read(path, feature, cases=probe.SCENARIOS):
+            data = probe.parse_json(path.name, probe.privacy_check(path.name, path.read_bytes()))
+            with redirect_stdout(StringIO()):
+                probe.summarize(data, feature, cases=cases)
+            return data
+
+        original = read(root / 'session-routing-2026-12-30/admission.json', 17)
+        current = [read(root / f'worker-waits-2026-12-30/java{feature}.json', feature) for feature in (17, 21)]
+        for key in ('baseCommit', 'variants', 'entry', 'blocks', 'forkOrder', 'scenarios', 'columns'):
+            for replay in current:
+                self.assertEqual(original[key], replay[key])
+        for key in ('fixtureSourceSha256', 'probeSha256'):
+            self.assertEqual(current[0][key], current[1][key])
+        for key in ('cpu', 'processors', 'os', 'arch'):
+            self.assertEqual(current[0]['host'][key], current[1]['host'][key])
+        for feature, paired in zip((17, 21), current, strict=True):
+            longer = read(root / f'worker-waits-2026-12-30/long{feature}.json', feature, probe.SUSTAINED)
+            for key in ('baseCommit', 'host', 'settings', 'entry', 'columns', 'variants', 'probeSha256',
+                        'fixtureSourceSha256', 'blocks', 'forkOrder'):
+                self.assertEqual(paired[key], longer[key])
+
     def test_published_pairs_reproduce_from_all_forks(self):
         path = probe.ROOT / 'reports/performance-audit/session-admission-2026-12-29/paired.json'
         data = probe.parse_json(path.name, probe.privacy_check(path.name, path.read_bytes()))

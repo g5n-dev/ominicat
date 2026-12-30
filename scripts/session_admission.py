@@ -19,6 +19,7 @@ PROBE = ROOT / 'ominicat-benchmarks/target/ominicat-benchmarks.jar'
 SOURCE = ROOT / 'ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/SessionAdmissionProbe.java'
 ENTRY = 'io.ominicat.benchmarks.SessionAdmissionProbe'
 SETTINGS = ['-Xms512m', '-Xmx512m']
+RUNTIMES = (17, 21, 25)
 SCENARIOS = [[1, 1, 20000, 60000], [1, 64, 100000, 500000], [16, 64, 16000, 32000],
              [16, 1, 1024, 2048], [128, 1, 64, 128], [384, 1, 32, 64]]
 # Repeat the heaviest one-slot cases after a longer startup at each level of contention.
@@ -45,22 +46,32 @@ def fingerprints(roots):
                           for side, root in roots.items()})
 
 
-def collect(base, *, cases=SCENARIOS):
+def settings(feature):
+    if feature not in RUNTIMES:
+        raise ValueError('unsupported measurement runtime')
+    return SETTINGS if feature == 17 else [*SETTINGS, f'-Dominicat.admission.java={feature}']
+
+
+def matches_runtime(banner, feature):
+    return re.match(rf'(?:openjdk|java) version "{feature}[."]', banner)
+
+
+def collect(base, feature=17, *, cases=SCENARIOS):
     roots = {'A': base, 'B': ROOT}
     hashes = fingerprints(roots)
     jvm = subprocess.check_output(['java', '-version'], text=True, stderr=subprocess.STDOUT).strip().splitlines()
-    if len(jvm) != 3 or not re.match(r'(?:openjdk|java) version "17[."]', jvm[0]):
-        raise ValueError('expected a clean Java 17 version banner')
+    if len(jvm) != 3 or not matches_runtime(jvm[0], feature):
+        raise ValueError(f'expected a clean Java {feature} version banner')
     cpu = platform.processor() or platform.machine()
     if platform.system() == 'Darwin':
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
     host = dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
-    report = dict(**hashes, host=host, settings=SETTINGS, entry=ENTRY, columns=COLUMNS,
+    report = dict(**hashes, host=host, settings=settings(feature), entry=ENTRY, columns=COLUMNS,
                   scenarios=cases, blocks=3, forkOrder=ORDER, rows=[])
     for block, fork, side, scenario in schedule(cases):
         core = hashes['variants'][side]['coreJarSha256']
         probe = hashes['probeSha256']
-        command = ['java', *SETTINGS, '-Dominicat.directState.coreSha256=' + core,
+        command = ['java', *report['settings'], '-Dominicat.directState.coreSha256=' + core,
                    '-Dominicat.directState.probeSha256=' + probe, '-cp',
                    os.pathsep.join((str(roots[side] / CORE), str(PROBE))), ENTRY, *map(str, scenario)]
         print('Block', block, 'fork', fork, side, scenario, flush=True)
@@ -73,12 +84,12 @@ def collect(base, *, cases=SCENARIOS):
     return report
 
 
-def summarize(data, *, cases=SCENARIOS):
+def summarize(data, feature=17, *, cases=SCENARIOS):
     if (data['entry'], data['settings'], data['scenarios'], data['columns'], data['blocks'], data['forkOrder']) != (
-            ENTRY, SETTINGS, cases, COLUMNS, 3, ORDER):
+            ENTRY, settings(feature), cases, COLUMNS, 3, ORDER):
         raise ValueError('unexpected workload')
     if (not re.fullmatch('[0-9a-f]{40}', data['baseCommit']) or not data['host']['jvm']
-            or not re.match(r'(?:openjdk|java) version "17[."]', data['host']['jvm'][0])):
+            or not matches_runtime(data['host']['jvm'][0], feature)):
         raise ValueError('missing baseline or runtime')
     hashes = [data['probeSha256'], data['fixtureSourceSha256']]
     for side in 'AB':
@@ -118,13 +129,15 @@ if __name__ == '__main__':
     parser.add_argument('--collect', type=Path, metavar='BASELINE', help='run fresh forks with a built baseline checkout')
     parser.add_argument('--sustained', action='store_true',
                         help='repeat the two most contended one-slot cases with more frames per writer')
+    parser.add_argument('--java', type=int, choices=RUNTIMES, default=17,
+                        help='require this Java version for collection or replay (default 17)')
     args = parser.parse_args()
     cases = SUSTAINED if args.sustained else SCENARIOS
     if args.collect and args.file.exists():
         parser.error('refusing to overwrite existing results')
-    content = ((json.dumps(collect(args.collect.resolve(), cases=cases), indent=2) + '\n').encode()
+    content = ((json.dumps(collect(args.collect.resolve(), args.java, cases=cases), indent=2) + '\n').encode()
                if args.collect else args.file.read_bytes())
-    summarize(parse_json('admission', privacy_check('admission', content)), cases=cases)
+    summarize(parse_json('admission', privacy_check('admission', content)), args.java, cases=cases)
     if args.collect:
         with args.file.open('xb') as destination:
             destination.write(content)

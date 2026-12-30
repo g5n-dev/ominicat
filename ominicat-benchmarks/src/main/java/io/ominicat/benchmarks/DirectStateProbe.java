@@ -69,9 +69,15 @@ public class DirectStateProbe {
     }
 
     static void verifyConfiguredOrigins() throws Exception {
+        verifyConfiguredOrigins(17);
+    }
+
+    static void verifyConfiguredOrigins(int feature) throws Exception {
         String coreHash = requireHash(System.getProperty(CORE_PROPERTY));
         String probeHash = requireHash(System.getProperty(PROBE_PROPERTY));
-        if (Runtime.version().feature() != 17) throw new IllegalStateException("direct-state measurements require Java 17");
+        if (Runtime.version().feature() != feature) {
+            throw new IllegalStateException("measurement requires Java " + feature);
+        }
         Path core = jarOrigin(Pipeline.class);
         Path probe = jarOrigin(DirectStateProbe.class);
         if (core.equals(probe)) throw new IllegalStateException("runtime core must precede the separate shared probe JAR");
