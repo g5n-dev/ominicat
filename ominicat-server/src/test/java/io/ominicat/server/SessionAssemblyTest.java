@@ -36,6 +36,9 @@ class SessionAssemblyTest {
         var factory = new BlockedFactory();
         try (var server = server(factory, 1, 0)) {
             try (var socket = factory.open(server)) {
+                var close = socket.read();
+                assertEquals(8, close.opcode());
+                assertEquals(1009, close.closeCode());
                 await(() -> server.resources().activeSessions() == 0);
                 assertHeld(server, factory);
                 try (var another = new RawWebSocketClient(server.port())) { assertEquals(503, another.status); }

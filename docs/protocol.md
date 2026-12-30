@@ -139,4 +139,6 @@ Outgoing JSON messages are individually limited to `maxFrameBytes`. Pending data
 | Missing/invalid configured bearer token | HTTP `401` |
 | Unrelated browser origin | HTTP `403` |
 
+An inbound ping restarts the idle clock. Output alone cannot keep a session alive. On expiry before upgrade the listener closes TCP. After upgrade the server requests an ordered `1009` close and retains the two-second force-close limit for a stalled peer.
+
 Authentication is described in [configuration](configuration.md). `/health` returns `{"status":"up"}`. `/metrics` exports aggregate counters and gauges for raw connections, active sockets, retained admission, live pipeline workers and pending output payload bytes, without conversation content or per-session labels. The read-only [`/api/runtime`](studio.md) supplies the Studio overview/debugger with an allowlisted configuration blueprint and JVM/aggregate gauges; it introduces no new frame types. Optional `/ws?observe=1` connections expose bounded stage events through `/api/activity`; ordinary connections remain unobserved. This is an operator journal, not a task commit or durable delivery protocol. Admission is released only after the socket closes and the worker completes cleanup. There is no durable delivery, retransmission, session resumption or exactly-once guarantee in this transport.

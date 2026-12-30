@@ -46,7 +46,7 @@ Limits are per session and do not establish a machine-wide memory budget. Media 
 
 Pong and data output share that finite budget. Output pressure cancels processing immediately, and a socket with an unflushable close frame is forcibly closed after two seconds. A plugin that ignores interruption keeps its admission slot until cleanup completes, so reconnecting cannot create unlimited orphan workers. Transport shutdown cannot forcibly kill arbitrary Java code; retained worker/admission gauges remain visible.
 
-`idleTimeoutSeconds` measures inbound activity. A long-running request with no incoming traffic can exceed this timeout; send WebSocket pings or increase the value when needed.
+`idleTimeoutSeconds` measures inbound activity. Each ping restarts the clock. Outbound traffic alone does not extend the deadline. For long-running requests, send periodic WebSocket pings or increase the timeout. On expiry before upgrade the listener closes TCP. After upgrade the server requests an ordered `1009` close and retains the two-second force-close limit for a stalled peer.
 
 Set `initializationTimeoutSeconds` to limit how long a new WebSocket can wait for its processors, including waits for a legacy factory. The timer spans all stages and stops once assembly succeeds. Renewing socket activity or interrupting a turn leaves this deadline unchanged. If `end` is accepted during setup, the drain deadline can also expire. The first expiry requests cancellation and a `1011` close. Startup preflight before binding is independent. The existing Java constructors still default to disabled. Code using record patterns must account for the new component.
 

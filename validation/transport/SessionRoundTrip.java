@@ -27,7 +27,8 @@ public final class SessionRoundTrip {
         };
         var stage = new RuntimeConfig.Stage("test-echo", Map.of());
         var config = new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 15, null, Collections.nCopies(stages, stage));
-        if (args.length == 2 && args[1].equals("drain")) {
+        boolean extended = args.length == 2 && args[1].equals("drain-tail");
+        if (extended || (args.length == 2 && args[1].equals("drain"))) {
             config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
                     config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
                     config.maxConnections(), 10);
@@ -43,7 +44,7 @@ public final class SessionRoundTrip {
         var plugins = new PluginRegistry();
         plugins.register(factory);
         try (var server = new OminiCatServer(config, plugins).start()) {
-            TransportTrial.run(scenario, 4, WARMUP, SAMPLES, index -> {
+            TransportTrial.run(scenario, 4, extended ? 512 : WARMUP, extended ? 4096 : SAMPLES, index -> {
                 long first;
                 try (var socket = new RawWebSocketClient(server.port())) {
                     check(socket.status == 101);

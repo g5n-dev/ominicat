@@ -979,6 +979,111 @@ python3 scripts/paired_workload.py reports/local/result-codec.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/result-encoding-2026-12-30/paired.json
 ```
 
+## 空闲超时的连接关闭
+
+[套接字实测](../../ominicat-server/src/test/java/io/ominicat/server/InboundIdleTest.java)复现三个底层连接先于 WebSocket 关闭帧断开的场景。心跳停止、仅有出站进度、工厂阻塞时，客户端都在读到 `1009` 前收到 EOF。最终的 `InboundTimeout` 沿用 Netty 读定时器，只报告一次超时。HTTP 直接关闭，WebSocket 则按顺序关闭并保留两秒强制关闭时限。测试还要求仅计一次失败、资源归零且释放后可以重连。
+
+[正常交互](../../reports/performance-audit/ordered-idle-2026-12-30/paired.json)用 48 个独立 JVM 比较 `6823c48` 与最终处理器。每个会话都验证升级、匹配的心跳回应、文本回显、`end`、`1000`、每个阶段只关闭一次和资源归还。单阶段、四阶段、十六阶段透传帧，`delay` 在一个工厂里等待 5 毫秒。各用例 12 个 JVM，每进程预热 64 次，测量 192 个会话。末两行分别是十六阶段的[长测 1](../../reports/performance-audit/ordered-idle-tail-2026-12-30/paired.json)和[长测 2](../../reports/performance-audit/ordered-idle-tail-repeat-2026-12-30/paired.json)，每个 JVM 预热 512 次，测量 4096 个会话。三轮使用同样的制品，在 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、固定 512 MiB 堆上运行，`drainTimeoutSeconds: 10`。计时含 TCP 连接。A/B 为三个配对区组（ABBA、BAAB、ABBA）比值的均值及范围。箭头比较每侧六个进程均值。P99 按各进程分位数取平均。CPU 和分配量包含两端。各行独立对比。
+
+| 场景／轮次 | 完整 A/B | 均值 微秒 | P99 微秒 | 心跳 微秒 | 心跳 P99 微秒 | CPU 微秒 | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 1.00 [0.98–1.02] | 809.66 → 812.00 | 1455.69 → 1633.08 | 537.61 → 539.71 | 873.85 → 977.33 | 2059.75 → 2033.32 | 45.73 → 45.78 |
+| `four` | 1.01 [0.99–1.03] | 821.21 → 812.27 | 1459.61 → 1621.13 | 549.56 → 542.82 | 1094.53 → 1296.40 | 2084.08 → 2004.12 | 46.88 → 46.91 |
+| `sixteen` | 0.99 [0.98–1.00] | 818.40 → 829.73 | 1377.86 → 1920.50 | 543.48 → 552.91 | 946.07 → 1514.19 | 2151.48 → 2151.36 | 51.62 → 51.66 |
+| `delay` | 1.00 [0.99–1.02] | 8779.51 → 8761.57 | 11240.11 → 11878.90 | 1260.12 → 1232.39 | 3750.71 → 4259.00 | 4722.43 → 4737.85 | 45.71 → 45.71 |
+| 1 | 0.99 [0.99–1.00] | 316.75 → 318.85 | 567.36 → 567.33 | 226.05 → 228.42 | 390.49 → 388.28 | 935.19 → 924.09 | 50.53 → 50.53 |
+| 2 | 0.99 [0.99–0.99] | 319.32 → 321.40 | 571.78 → 594.69 | 228.36 → 229.65 | 387.33 → 400.66 | 926.17 → 918.46 | 50.51 → 50.52 |
+
+首轮四种短测的完整交互 P99 均有升高。使用相同设置和 JAR，[另启 48 个 JVM 复测](../../reports/performance-audit/ordered-idle-repeat-2026-12-30/paired.json)。十六阶段完整交互 P99 均值首轮为 1377.86 → 1920.50 微秒，复测为 1786.03 → 1690.87 微秒。每个 JVM 只有 192 个样本，第二慢的一次决定 P99。上方长测使用不同的预热和测量次数。
+
+| 场景／轮次 | 完整 A/B | 均值 微秒 | P99 微秒 | 心跳 微秒 | 心跳 P99 微秒 | CPU 微秒 | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 0.98 [0.97–0.98] | 800.33 → 819.69 | 1443.48 → 1442.70 | 530.26 → 545.32 | 891.43 → 1005.72 | 1971.01 → 2065.31 | 45.75 → 45.78 |
+| `four` | 0.99 [0.96–1.02] | 816.05 → 822.31 | 1546.95 → 1519.73 | 545.28 → 547.81 | 1132.45 → 1041.65 | 2082.88 → 2042.42 | 46.86 → 46.88 |
+| `sixteen` | 1.00 [0.99–1.01] | 832.81 → 828.95 | 1786.03 → 1690.87 | 554.86 → 549.12 | 1465.47 → 1082.20 | 2187.20 → 2157.73 | 51.65 → 51.63 |
+| `delay` | 1.01 [1.00–1.02] | 8836.65 → 8747.97 | 12231.83 → 10712.39 | 1264.70 → 1226.43 | 3368.98 → 3087.08 | 4837.54 → 4811.56 | 45.70 → 45.71 |
+
+两次长测的完整交互 P99 分别为 567.36 → 567.33 微秒和 571.78 → 594.69 微秒，第二次尾延迟升高。该处理器修复到期关闭帧交付，正常流量未显示加速。
+
+```sh
+git worktree add --detach reports/local/idle-base 6823c4850ef6188fb6e32abb26c623ab65b91fe7
+(cd reports/local/idle-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/ordered-idle.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/ordered-idle-repeat.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-repeat-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/ordered-tail-1.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-tail-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/ordered-tail-2.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-tail-repeat-2026-12-30/paired.json
+```
+
+### 早期空闲事件方案
+
+第一版分别在两种协议处理器中接收空闲事件，修复了相同故障。两次短测都观察到首次心跳的尾延迟升高，两次长测的平均 P99 也偏高。以下记录属于该版。复测时复用上方的基线副本，在单独检出的报告版本上应用这份[补丁](../../reports/performance-audit/inbound-idle-2026-12-30/event-trial.patch)。仅两次短测需要使用 `6823c48` 的 `SessionRoundTrip.java` 和 `scripts/paired_transport.py` 来匹配原夹具指纹。
+
+[48 个进程的摘要与制品指纹](../../reports/performance-audit/inbound-idle-2026-12-30/paired.json)对比基线 `6823c48`（A）与采用新入站空闲处理器的版本（B），两者均开启 `drainTimeoutSeconds: 10`。每次 `SessionRoundTrip` 新建 TCP 连接、升级到 WebSocket、验证心跳及其回应、文本回显、`end`、关闭码 `1000`，检查资源计数归零和每个处理器恰好关闭一次。检查资源时每次间隔 25 微秒。数字场景名表示透传阶段数。`delay` 场景有一个工厂休眠 5 毫秒。第一张表为完整调用，第二张表计至验证首个心跳回应，均包含建连。
+
+该实验测量空闲时限未触发的正常流量。另以真实本机套接字验证一秒空闲时限。原处理器报告超时后立即关闭 TCP，按序入队的关闭帧尚未写出，三个客户端直接读到 EOF。改用读空闲事件后，由升级后的传输层负责关闭。入站心跳续期，单纯出站数据不能续期。测试覆盖仅一次 `1009`、失败计数、重连、工厂阻塞期间的工作线程释放及普通 HTTP 连接清理。
+
+在 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上固定 512 MiB 堆，每次只运行一个会话。每项 12 个独立 JVM（ABBA、BAAB、ABBA），各预热 64 次并测量 192 次。耗时与 CPU 单位为每次交互微秒。A、B 列为六个进程均值的平均值及范围，A/B 为三个区组比值的均值及范围。箭头比较各进程分位数、两端全线程分配量及进程 CPU 等指标的均值。冷启动列为服务端启动后首次预热的耗时，单位毫秒。
+
+| 场景 | 完整 A 微秒 | 完整 B 微秒 | A/B | P50 微秒 | P99 微秒 | CPU 微秒 | KiB/op | 冷启动毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 824.86 [808.95–835.83] | 828.58 [822.34–845.32] | 1.00 [0.98–1.00] | 790.31 → 795.60 | 1519.17 → 1585.40 | 2128.87 → 2117.73 | 45.76 → 45.76 | 52.74 → 52.90 |
+| `four` | 829.12 [822.33–837.21] | 814.32 [790.81–842.75] | 1.02 [1.01–1.03] | 800.72 → 786.97 | 1711.71 → 1481.97 | 2102.06 → 2041.17 | 46.89 → 46.90 | 53.24 → 52.54 |
+| `sixteen` | 828.04 [816.37–839.81] | 819.37 [807.41–833.96] | 1.01 [1.00–1.02] | 805.02 → 794.35 | 1679.78 → 1701.97 | 2118.82 → 2151.30 | 51.63 → 51.63 | 52.48 → 52.22 |
+| `delay` | 8745.95 [8609.71–8881.93] | 8752.41 [8609.63–8913.86] | 1.00 [0.99–1.01] | 8718.47 → 8721.75 | 11696.42 → 11523.99 | 4749.33 → 4732.77 | 45.70 → 45.72 | 55.50 → 55.81 |
+
+| 场景 | 心跳 A 微秒 | 心跳 B 微秒 | A/B | P99 微秒 |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 550.62 [535.39–559.13] | 553.05 [546.80–563.68] | 1.00 [0.98–1.00] | 1016.22 → 1084.15 |
+| `four` | 554.94 [547.76–562.95] | 540.57 [513.72–566.30] | 1.03 [1.02–1.04] | 1116.22 → 1017.08 |
+| `sixteen` | 546.60 [537.51–561.88] | 542.95 [535.37–554.96] | 1.01 [1.00–1.01] | 1036.20 → 1240.92 |
+| `delay` | 1229.90 [1163.08–1286.33] | 1223.46 [1168.82–1285.05] | 1.01 [0.94–1.06] | 3860.58 → 3143.59 |
+
+单阶段、十六阶段和工厂延迟场景的完整交互分别测得 1.00×、1.01× 和 1.00×。十六阶段各进程的 P99 均值为 1679.78 → 1701.97 微秒。对照同时包含两端，范围限于本机回环。
+
+首轮十六阶段首次心跳的 P99 升高（1036.20 → 1240.92 微秒）。使用相同制品和设置，另启 48 个 JVM [完整复测](../../reports/performance-audit/inbound-idle-repeat-2026-12-30/paired.json)，该指标为 1016.32 → 1307.36 微秒。每个进程只有 192 次观测，个别延迟会影响 P99。两轮均计入客户端与服务端。
+
+| 场景 | 完整 A/B | 均值 微秒 | P99 微秒 | 心跳 P99 微秒 | CPU 微秒 | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 1.00 [0.99–1.03] | 811.95 → 808.52 | 1500.40 → 1446.85 | 994.03 → 1016.15 | 2056.34 → 1986.94 | 45.75 → 45.75 |
+| `four` | 0.99 [0.97–1.01] | 819.92 → 827.13 | 1587.36 → 1621.93 | 1222.59 → 1177.61 | 2053.00 → 2068.49 | 46.92 → 46.91 |
+| `sixteen` | 1.00 [0.98–1.01] | 826.16 → 829.80 | 1617.08 → 1737.92 | 1016.32 → 1307.36 | 2144.57 → 2170.63 | 51.64 → 51.63 |
+| `delay` | 1.00 [0.99–1.00] | 8788.17 → 8804.89 | 12166.49 → 12361.06 | 3282.51 → 4064.30 | 4907.68 → 4785.43 | 45.69 → 45.70 |
+
+两次短测中，候选版每轮六个进程各有一个的首次心跳 P99 超过 2.5 毫秒。使用同两份服务端 JAR 和全部交互校验，针对十六阶段进行[长测](../../reports/performance-audit/inbound-idle-tail-2026-12-30/paired.json)和[独立复测](../../reports/performance-audit/inbound-idle-tail-repeat-2026-12-30/paired.json)，每轮另启 12 个 JVM，每个进程预热 512 次，测量 4096 个会话。下表 P99 为各进程分位数的平均值。范围表示六个进程的观测值和三个配对区组比值。增加预热和样本数后绝对耗时发生变化，应在每轮内部比较 A 和 B。
+
+| 轮次 | 指标 | A | B | A/B |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 心跳均值 微秒 | 227.94 [221.86–234.19] | 229.00 [224.45–240.45] | 1.00 [0.99–1.01] |
+| 1 | 心跳 P99 微秒 | 386.19 [367.54–427.46] | 396.05 [364.50–458.92] | 0.98 [0.95–1.00] |
+| 1 | 完整均值 微秒 | 318.74 [311.56–327.29] | 321.77 [315.44–344.79] | 0.99 [0.98–1.00] |
+| 1 | 完整 P99 微秒 | 561.40 [531.88–612.67] | 583.02 [549.58–705.25] | 0.96 [0.93–0.98] |
+| 1 | CPU 微秒 | 916.11 [897.57–942.93] | 958.09 [879.91–1005.20] | 0.96 [0.93–0.98] |
+| 1 | KiB/op | 50.50 [50.49–50.52] | 50.51 [50.49–50.56] | 1.00 [1.00–1.00] |
+| 2 | 心跳均值 微秒 | 227.18 [223.19–231.24] | 231.75 [225.40–243.83] | 0.98 [0.96–0.99] |
+| 2 | 心跳 P99 微秒 | 387.65 [374.08–404.12] | 441.17 [378.12–652.71] | 0.89 [0.75–0.97] |
+| 2 | 完整均值 微秒 | 319.14 [314.96–322.25] | 324.96 [317.05–341.49] | 0.98 [0.96–0.99] |
+| 2 | 完整 P99 微秒 | 573.06 [551.96–602.67] | 714.12 [571.29–1352.71] | 0.85 [0.60–0.99] |
+| 2 | CPU 微秒 | 942.05 [901.88–983.54] | 935.88 [915.52–957.02] | 1.01 [1.00–1.02] |
+| 2 | KiB/op | 50.50 [50.48–50.52] | 50.51 [50.49–50.52] | 1.00 [1.00–1.00] |
+
+```sh
+git apply reports/performance-audit/inbound-idle-2026-12-30/event-trial.patch
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/idle.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/idle-repeat.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-repeat-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/idle-tail.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-tail-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/idle-tail-repeat.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-tail-repeat-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

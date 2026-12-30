@@ -31,6 +31,7 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
 import io.netty.handler.codec.http.websocketx.WebSocketServerHandshaker;
 import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory;
+import io.netty.handler.timeout.ReadTimeoutException;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.util.concurrent.GlobalEventExecutor;
 import io.ominicat.core.Frame;
@@ -118,7 +119,7 @@ public final class OminiCatServer implements AutoCloseable {
                             }
                             channel.closeFuture().addListener(ignored -> openConnections.decrementAndGet());
                             connections.add(channel);
-                            channel.pipeline().addLast(new ReadTimeoutHandler(config.idleTimeoutSeconds()));
+                            channel.pipeline().addLast(new InboundTimeout(config.idleTimeoutSeconds()));
                             channel.pipeline().addLast(new HttpServerCodec());
                             channel.pipeline().addLast(new HttpObjectAggregator(16_384));
                             channel.pipeline().addLast(new HttpHandler());
@@ -261,6 +262,19 @@ public final class OminiCatServer implements AutoCloseable {
                 + "\n# TYPE ominicat_frames_rejected_total counter\nominicat_frames_rejected_total " + rejected.sum()
                 + "\n# TYPE ominicat_session_failures_total counter\nominicat_session_failures_total " + failures.sum()
                 + "\n# TYPE ominicat_bytes_out_total counter\nominicat_bytes_out_total " + bytesOut.sum() + "\n";
+    }
+
+    /** Let HTTP close directly and let WebSocket flush its ordered close frame. */
+    private static final class InboundTimeout extends ReadTimeoutHandler {
+        private boolean reported;
+
+        InboundTimeout(int seconds) { super(seconds); }
+
+        @Override protected void readTimedOut(ChannelHandlerContext context) {
+            if (reported) return;
+            reported = true;
+            context.fireExceptionCaught(ReadTimeoutException.INSTANCE);
+        }
     }
 
     private final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
@@ -635,9 +649,11 @@ public final class OminiCatServer implements AutoCloseable {
             terminate(1013, "Output capacity reached");
         }
 
-        private void failPipeline(String reason) {
-            // Completion and drain expiry may race. Only the winning close is counted.
-            if (beginClose(new CloseWebSocketFrame(1011, reason))) failures.increment();
+        private void failPipeline(String reason) { failConnection(1011, reason); }
+
+        private void failConnection(int status, String reason) {
+            // Completion and deadlines may race. Only the winning close is counted.
+            if (beginClose(new CloseWebSocketFrame(status, reason))) failures.increment();
         }
 
         private void terminate(int status, String reason) {
@@ -696,9 +712,14 @@ public final class OminiCatServer implements AutoCloseable {
         }
 
         @Override public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
-            failures.increment();
-            if (channel == null) context.close();
-            else terminate(1009, "Invalid, oversized, or idle connection");
+            if (channel == null) {
+                failures.increment();
+                context.close();
+            } else if (cause instanceof ReadTimeoutException) {
+                failConnection(1009, "Idle connection");
+            } else {
+                failConnection(1009, "Invalid or oversized input");
+            }
         }
     }
 

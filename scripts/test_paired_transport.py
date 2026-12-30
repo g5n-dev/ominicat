@@ -29,15 +29,36 @@ class TransportEvidenceTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     trial.summarize(variant)
 
-    def test_drain_recheck_holds_settings_and_all_artifacts_constant(self):
-        def matrix(suffix):
-            folder = trial.ROOT / 'reports/performance-audit' / f'drain-completion{suffix}-2026-12-30'
-            path = folder / 'paired.json'
-            data = trial.parse_json(path.name, trial.privacy_check(path.name, path.read_bytes()))
-            with redirect_stdout(StringIO()):
-                trial.summarize(data)
-            self.assertEqual('drain-late', data['workload'])
-            data.pop('rows')
-            return data
+    def matrix_metadata(self, label, workload='drain-late'):
+        path = trial.ROOT / 'reports/performance-audit' / (label + '-2026-12-30') / 'paired.json'
+        data = trial.parse_json(path.name, trial.privacy_check(path.name, path.read_bytes()))
+        with redirect_stdout(StringIO()):
+            trial.summarize(data)
+        self.assertEqual(workload, data['workload'])
+        data.pop('rows')
+        return data
 
-        self.assertEqual(matrix(''), matrix('-repeat'))
+    def test_close_rechecks_hold_settings_and_all_artifacts_constant(self):
+        for label in ('drain-completion', 'inbound-idle', 'inbound-idle-tail', 'ordered-idle', 'ordered-idle-tail'):
+            with self.subTest(label=label):
+                name = 'idle-tail' if label.endswith('-tail') else 'drain-late'
+                self.assertEqual(self.matrix_metadata(label, name), self.matrix_metadata(label + '-repeat', name))
+
+    def test_idle_trials_share_the_baseline_and_hold_both_builds_through_long_measurement(self):
+        event = self.matrix_metadata('inbound-idle')
+        selected = self.matrix_metadata('ordered-idle')
+        self.assertEqual(event['hashes']['A'], selected['hashes']['A'])
+        self.assertNotEqual(event['hashes']['B'][trial.SERVER], selected['hashes']['B'][trial.SERVER])
+        for label, data in [('inbound-idle', event), ('ordered-idle', selected)]:
+            with self.subTest(label=label):
+                extended = self.matrix_metadata(label + '-tail', 'idle-tail')
+                self.assertEqual(data['host'], extended['host'])
+                self.assertEqual(data['javaArgs'], extended['javaArgs'])
+                for side in 'AB':
+                    self.assertEqual(data['hashes'][side], extended['hashes'][side])
+                a, b = (data['hashes'][side] for side in 'AB')
+                self.assertEqual({trial.SERVER, trial.TRANSPORT + 'OminiCatServer.java'},
+                                 {name for name in a if a[name] != b[name]})
+                if label == 'ordered-idle':
+                    self.assertEqual(data['hashes']['fixture'], extended['hashes']['fixture'])
+                    self.assertEqual(data['compiled'], extended['compiled'])
