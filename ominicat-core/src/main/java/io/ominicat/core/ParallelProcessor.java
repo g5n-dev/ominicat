@@ -14,6 +14,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -22,8 +23,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * bound. A branch failure or deadline cancels sibling tasks. Cancellation remains
  * cooperative, so stages must honor interruption. Per-branch locks serialize
  * process, interruption reset, and cleanup even when a stage stops slowly. Branches
- * use the synchronous Processor contract; callback-based AsyncProcessor branches
- * must be composed as independent sessions instead.
+ * reset before reuse after a fork timeout. Recovery and processing share the
+ * next call's deadline. Branches use the synchronous Processor contract.
+ * Callback-based AsyncProcessor branches need independent sessions.
  */
 public final class ParallelProcessor implements Processor {
     /** A named, privately owned processor instance. */
@@ -44,6 +46,8 @@ public final class ParallelProcessor implements Processor {
     private final int maximumFrames;
     private final WorkerThreads.TaskExecutor executor;
     private final AtomicBoolean closed = new AtomicBoolean();
+    // A reset that began earlier must never acknowledge a later timeout.
+    private final AtomicReference<Object> pendingReset = new AtomicReference<>();
 
     /**
      * @param branches ordered branches (1..64); names and processor identities must be unique
@@ -86,6 +90,32 @@ public final class ParallelProcessor implements Processor {
         Objects.requireNonNull(next, "next");
         if (closed.get()) throw new IllegalStateException("parallel processor is closed");
         long started = System.nanoTime();
+        Object reset = pendingReset.get();
+        List<BranchTask> tasks;
+        try {
+            if (reset != null) {
+                // The expired caller never waits for cleanup. Finish every reset
+                // before any sibling can consume a frame from the replacement turn.
+                fork(null, started);
+                pendingReset.compareAndSet(reset, null);
+            }
+            tasks = fork(frame, started);
+        } catch (TimeoutException timeout) {
+            pendingReset.set(new Object());
+            throw timeout;
+        }
+        // Downstream waits have their own policy and cannot invalidate a successful fork.
+        for (int i = 0; i < tasks.size(); i++) {
+            for (Frame emitted : tasks.get(i).get()) {
+                if (closed.get()) throw new CancellationException("parallel processor closed during join");
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException("parallel join interrupted");
+                next.accept(emitted);
+            }
+        }
+    }
+
+    // A null frame is an internal reset pass. Public input is always non-null.
+    private List<BranchTask> fork(Frame frame, long started) throws Exception {
         var completed = new ArrayBlockingQueue<BranchTask>(branches.size());
         var tasks = new ArrayList<BranchTask>(branches.size());
         try {
@@ -103,15 +133,10 @@ public final class ParallelProcessor implements Processor {
                 try { finished.get(); }
                 catch (ExecutionException failure) { throw branchFailure(failure.getCause()); }
             }
-            for (BranchTask task : tasks) {
-                for (Frame emitted : task.get()) {
-                    if (closed.get()) throw new CancellationException("parallel processor closed during join");
-                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException("parallel join interrupted");
-                    next.accept(emitted);
-                }
-            }
-        } finally {
+            return tasks;
+        } catch (Exception | Error failure) {
             for (BranchTask task : tasks) if (task.cancel(true)) executor.removeQueued(task);
+            throw failure;
         }
     }
 
@@ -149,6 +174,10 @@ public final class ParallelProcessor implements Processor {
         try {
             remaining(started);
             if (closed.get()) throw new CancellationException("parallel processor closed");
+            if (frame == null) {
+                owned.branch().processor().onInterrupt();
+                return EMPTY;
+            }
             List<Frame> output = new ArrayList<>();
             SynchronousSink invocation = new SynchronousSink(emitted -> {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException("branch interrupted");
@@ -173,16 +202,19 @@ public final class ParallelProcessor implements Processor {
     }
 
     @Override public void onInterrupt() throws Exception {
+        if (closed.get()) return;
+        Object reset = pendingReset.get();
         Throwable failure = null;
         for (Owned owned : branches) {
             owned.lock().lockInterruptibly();
-            try { owned.branch().processor().onInterrupt(); }
+            try { if (!closed.get()) owned.branch().processor().onInterrupt(); }
             catch (Throwable error) {
                 if (failure == null) failure = error;
                 else if (failure != error) failure.addSuppressed(error);
             } finally { owned.lock().unlock(); }
         }
         if (failure != null) throw branchFailure(failure);
+        if (reset != null) pendingReset.compareAndSet(reset, null);
     }
 
     @Override public void close() throws Exception {
