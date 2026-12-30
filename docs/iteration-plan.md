@@ -267,6 +267,12 @@ Two socket regressions reproduced late output and a false graceful close with a 
 
 [Exact UTF-8 output buffers](performance-audit.md#exact-utf-8-output-buffers) reuse the byte count for admission and encoding. Tests vary all 65536 UTF-16 code units adjacent to surrogate halves, check Netty reference bytes, exact capacity, one-byte rejection and release. Java 17 coverage and SBOM passed 620 tests and 512 stress seeds. Java 21 passed 87 focused tests. Across 96 JMH forks, mixed Unicode measured 1.33× [1.28–1.39]. Long ASCII text measured 1.17× [1.17–1.17], allocating 577 → 321 KiB/op.
 
+## Bundled result encoding
+
+[Bundled result encoding](performance-audit.md#bundled-result-encoding) selects two exact record types at the codec boundary. Plugin names never select the optimization. Across 72 JMH forks the 66-rule report measured 2.91× with 86 → 27 KiB/op. The independent plugin control measured 0.99× [0.97–1.00].
+
+Java 17 coverage and SBOM passed 622 tests and 512 stress seeds. Java 21 passed 68 focused tests. Byte comparisons cover Unicode, malformed surrogate pairs, escaping, nullable scores, extreme times, envelopes, same-named third-party results, exact limits and one-byte overflow.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

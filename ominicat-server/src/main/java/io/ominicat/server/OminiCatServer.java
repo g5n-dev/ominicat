@@ -63,7 +63,7 @@ public final class OminiCatServer implements AutoCloseable {
     private final RuntimeConfig config;
     private final PipelineAssembly pipelines;
     private final byte[] token;
-    private final FrameCodec codec = new FrameCodec();
+    private final FrameCodec codec = BundledFrames.codec();
     private final RuntimeSnapshot runtimeSnapshot;
     private final ActivityJournal activityJournal = new ActivityJournal();
     private final NioEventLoopGroup acceptors;
