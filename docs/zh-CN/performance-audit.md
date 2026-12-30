@@ -1718,6 +1718,44 @@ python3 scripts/paired_transport.py reports/performance-audit/reset-deadline-202
 python3 scripts/paired_workload.py reports/performance-audit/reset-overhead-2026-12-30/paired.json
 ```
 
+## 同步子处理器的调用作用域
+
+降级、信封和并行组合的同步子调用及清理由 `SynchronousSink` 统一负责。合法线程发起的输出即使下游抛错也算已尝试，跨线程拒绝不计入。备用处理器开始之前，两个引用都已清空。降级路径由此移除记录输出尝试所需的捕获闭包和单元素数组。
+
+基线 `d4450a0`（A）和候选版（B）共用[第一组夹具](../../reports/performance-audit/composite-calls-2026-12-30/paired.json)和[第二组夹具](../../reports/performance-audit/branch-calls-2026-12-30/paired.json)，分别加载各自的服务端 JAR。两份归档均含各次测量、源码和制品的 SHA-256 指纹。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、固定 512 MiB 堆，单调用线程，开启 GC 分析。每个 JVM 预热 3 × 500 ms，再测量 5 × 500 ms。有工作线程的夹具单独归档包含收尾的第 6 轮。耗时为每侧 6 个 JVM 均值的平均值和范围，A/B 为 3 个区组比值的平均值与范围（ABBA、BAAB、ABBA）。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `single` | 4.08 [4.07–4.09] | 1.79 [1.78–1.79] | 2.28× [2.28–2.29] | 48.00 → 0.00 |
+| `multi` | 4.12 [4.08–4.15] | 1.76 [1.74–1.76] | 2.35× [2.34–2.35] | 48.00 → 0.00 |
+| `silent` | 2.92 [2.89–2.98] | 1.17 [1.16–1.17] | 2.50× [2.48–2.54] | 48.00 → 0.00 |
+| `captured` | 7.26 [7.22–7.30] | 4.11 [4.03–4.16] | 1.77× [1.76–1.79] | 72.00 → 24.00 |
+| `timeout` | 9.88 [9.80–10.07] | 8.29 [8.24–8.31] | 1.19× [1.19–1.20] | 48.00 → 0.00 |
+| `new-timeout` | 656.38 [649.75–669.60] | 660.40 [651.75–678.84] | 0.99× [0.98–1.01] | 768.01 → 720.01 |
+| `envelope` | 20.12 [19.42–20.41] | 17.98 [16.81–18.42] | 1.12× [1.11–1.12] | 112.00 → 88.00 |
+| `raw` | 1.58 [1.57–1.58] | 1.64 [1.63–1.66] | 0.96× [0.96–0.96] | 0.00 → 0.00 |
+
+`CompositeCallProbe` 在每次调用中核对输出对象身份或完整信封及确切输出数量。主处理器交付一帧与八帧分别测得 2.28× [2.28–2.29] 和 2.35× [2.34–2.35]。保留最近接收器时测得 1.77× [1.76–1.79]，分配量为 72 → 24 B/op。复用 `TimeoutException` 单独测量转向备用处理器的开销（1.19× [1.19–1.20]），每次新建异常会包含栈捕获（0.99× [0.98–1.01]）。两种情况均无实际计时等待或提供方请求。用确定时钟及 ID 派生信封测得 1.12× [1.11–1.12]。下表 `ParallelJoinProbe` 对照包含分支调度、汇合和准确的有序输出校验。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 6842.75 [6807.07–6881.11] | 6836.35 [6737.68–6948.04] | 1.00× [0.99–1.01] | 416.54 → 416.38 |
+| `4-1` | 9696.36 [9625.17–9851.08] | 9560.15 [9385.39–9787.80] | 1.01× [1.01–1.02] | 975.99 → 879.58 |
+| `2-4096` | 42324.29 [42033.92–42857.01] | 39473.88 [39281.54–39665.81] | 1.07× [1.07–1.08] | 66485.87 → 66437.60 |
+
+四分支各输出一帧测得 1.01× [1.01–1.02]，两分支各输出 4096 帧为 1.07× [1.07–1.08]。均值最大增幅为 `raw` 的 4.0%。
+
+```sh
+git worktree add --detach reports/local/composite-base d4450a0680c03888af5e4dbc972768cf845d65ad
+(cd reports/local/composite-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in composite branch-call; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/composite-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/composite-calls-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/branch-calls-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

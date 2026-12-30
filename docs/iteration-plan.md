@@ -335,6 +335,12 @@ The [turn reset deadline](performance-audit.md#turn-reset-deadline) covers old w
 
 Java 17 coverage and SBOM passed 663 tests with 512 stress seeds. Java 21 passed 161 targeted tests and interpreted Java 17 passed 25. Across 60 transport and 48 JMH processes the timed one-stage cycle measured 1.00×, asynchronous cancellation 1.00×, and one action without a timer 1.00× [1.00–1.01].
 
+## Scoped calls to synchronous children
+
+[Scoped calls to synchronous children](performance-audit.md#scoped-calls-to-synchronous-children) share the call and retirement logic across three composites. Tests cover nesting, wrong-thread attempts, primary retirement before fallback and failures after delivery starts. Across 132 fresh JMH forks, retaining the last primary sink measured 1.77× [1.76–1.79] and 72 → 24 B/op. Failover with a new timeout exception measured 0.99× [0.98–1.01]. The largest mean increase was 4.0% for `raw`.
+
+Java 17 coverage and SBOM passed 667 tests and 512 stress seeds. Java 21 passed 55 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

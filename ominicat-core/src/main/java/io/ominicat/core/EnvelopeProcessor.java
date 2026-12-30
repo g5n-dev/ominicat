@@ -38,8 +38,7 @@ public final class EnvelopeProcessor implements Processor {
         SynchronousSink invocation = new SynchronousSink(frame instanceof FrameEnvelope envelope
                 ? output -> next.accept(envelope.derive(output, ids.get(), Math.max(envelope.emitTimeNanos(), clock.getAsLong())))
                 : next);
-        try { delegate.process(frame instanceof FrameEnvelope envelope ? envelope.frame() : frame, invocation); }
-        finally { invocation.invalidate(); }
+        invocation.invoke(delegate, frame instanceof FrameEnvelope envelope ? envelope.frame() : frame);
     }
     @Override public void onInterrupt() throws Exception { delegate.onInterrupt(); }
     @Override public void close() throws Exception { delegate.close(); }
