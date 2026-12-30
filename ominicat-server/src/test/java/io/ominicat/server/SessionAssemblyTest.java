@@ -1,0 +1,212 @@
+package io.ominicat.server;
+
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.jupiter.api.Assertions.*;
+
+import io.ominicat.core.Frame;
+import io.ominicat.core.FrameSink;
+import io.ominicat.core.Processor;
+import io.ominicat.core.WorkerThreads;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+@Timeout(15)
+class SessionAssemblyTest {
+    private static final String END = "{\"type\":\"end\"}";
+    private static final String INTERRUPT = "{\"type\":\"interrupt\"}";
+    private static final String OLD = "{\"type\":\"text\",\"text\":\"old\"}";
+    private static final String NEW = "{\"type\":\"text\",\"text\":\"new\"}";
+    private static final OminiCatServer.Resources EMPTY = new OminiCatServer.Resources(0, 0, 0, 0, 0);
+
+    @Test void idleTimeoutClosesTheSocketWithoutHidingAnUnfinishedFactory() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 1, 0)) {
+            try (var socket = factory.open(server)) {
+                await(() -> server.resources().activeSessions() == 0);
+                assertHeld(server, factory);
+                try (var another = new RawWebSocketClient(server.port())) { assertEquals(503, another.status); }
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+        }
+    }
+
+    @Test void acceptedEndCanExpireDuringAssemblyEvenWithAHeartbeat() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 10, 1)) {
+            try (var socket = factory.open(server)) {
+                socket.text(END);
+                heartbeat(socket);
+                var close = socket.read();
+                assertEquals(8, close.opcode());
+                assertEquals(1011, close.closeCode());
+                assertTrue(close.text().contains("Pipeline drain timed out"));
+                assertHeld(server, factory);
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+            assertTrue(factory.seen.isEmpty());
+        }
+    }
+
+    @Test void startupSharesFifoCapacityAndResetsBeforeDispatchingTheReplacementTurn() throws Exception {
+        var factory = new BlockedFactory();
+        try (var server = server(factory, 10, 0)) {
+            try (var socket = factory.open(server)) {
+                socket.text(OLD);
+                socket.text(OLD);
+                assertTrue(socket.read().text().contains("overloaded"));
+                socket.text(INTERRUPT);
+                assertEquals(INTERRUPT, socket.read().text());
+                socket.text(NEW);
+                heartbeat(socket);
+                assertEquals(0, factory.interrupts.get());
+                factory.release.countDown();
+                assertEquals(NEW, socket.read().text());
+                socket.text(END);
+                assertEquals(END, socket.read().text());
+                assertEquals(1000, socket.read().closeCode());
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+            assertEquals(List.of("reset", "new", "end"), factory.seen);
+            assertSame(factory.creator.get(), factory.owner.get());
+        }
+    }
+
+    @Test void serverShutdownDoesNotWaitForConstructionToCooperate() throws Exception {
+        var factory = new BlockedFactory();
+        var server = server(factory, 10, 0);
+        var stopped = new CountDownLatch(1);
+        try (var socket = factory.open(server)) {
+            Thread shutdown = WorkerThreads.start("assembly-shutdown-", () -> {
+                server.close();
+                stopped.countDown();
+            });
+            try {
+                assertTrue(stopped.await(3, SECONDS), "plugin creation blocked transport shutdown");
+                assertHeld(server, factory);
+            } finally {
+                factory.release.countDown();
+                shutdown.join(3000);
+            }
+            assertReleased(server, factory);
+        } finally { factory.release.countDown(); server.close(); }
+    }
+
+    @Test void closingBetweenStagesReleasesThePartialChainAndSkipsTheNextFactory() throws Exception {
+        var factory = new BlockedFactory();
+        var stage = new RuntimeConfig.Stage("adversarial-test", Map.of());
+        var config = new RuntimeConfig("127.0.0.1", 0, 1, 1, 4096, 10, null, List.of(stage, stage));
+        factory.preflight = 2;
+        try (var server = ServerAdversarialTest.server(config, factory).start()) {
+            try (var socket = factory.open(server)) {
+                socket.frame(8, new byte[]{3, (byte) 232});
+                assertEquals(1000, socket.read().closeCode());
+                assertHeld(server, factory);
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+            assertEquals(3, factory.calls.get());
+        }
+    }
+
+    @Test void failedConstructionClosesCompletedStagesInReverseWithoutPublishingTheFailure() throws Exception {
+        var seen = new CopyOnWriteArrayList<Integer>();
+        var invocation = new AtomicInteger();
+        RuntimeConfig.Stage stage = new RuntimeConfig.Stage("adversarial-test", Map.of());
+        var config = new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 10, null, List.of(stage, stage, stage));
+        try (var server = ServerAdversarialTest.server(config, () -> {
+            int id = invocation.incrementAndGet();
+            if (id == 6) throw new IllegalArgumentException("private input");
+            return new Processor() {
+                @Override public void process(Frame frame, FrameSink next) { fail(); }
+                @Override public void close() { seen.add(id); }
+            };
+        }).start(); var socket = new RawWebSocketClient(server.port())) {
+            var close = socket.read();
+            assertEquals(1011, close.closeCode());
+            assertTrue(close.text().endsWith("Pipeline initialization failed"));
+            assertFalse(close.text().contains("private input"));
+            await(() -> server.resources().equals(EMPTY));
+            assertEquals(List.of(3, 2, 1, 5, 4), seen);
+        }
+    }
+
+    private static OminiCatServer server(BlockedFactory factory, int idle, int drain) throws InterruptedException {
+        var config = new RuntimeConfig("127.0.0.1", 0, 1, 1, 4096, idle, null,
+                List.of(new RuntimeConfig.Stage("adversarial-test", Map.of())), 8, drain);
+        return ServerAdversarialTest.server(config, factory).start();
+    }
+
+    private static void heartbeat(RawWebSocketClient socket) throws Exception {
+        socket.frame(9, new byte[]{7});
+        var pong = socket.read();
+        assertEquals(10, pong.opcode());
+        assertArrayEquals(new byte[]{7}, pong.payload());
+    }
+
+    private static void assertHeld(OminiCatServer server, BlockedFactory factory) throws InterruptedException {
+        await(() -> server.resources().connections() == 0 && server.resources().activeSessions() == 0);
+        assertEquals(1, server.resources().admittedSessions());
+        assertEquals(1, server.resources().pipelineWorkers());
+        await(() -> factory.interrupts.get() > 0);
+        assertEquals(0, factory.closed.get());
+    }
+
+    private static void assertReleased(OminiCatServer server, BlockedFactory factory) throws InterruptedException {
+        await(() -> server.resources().equals(EMPTY));
+        assertEquals(1, factory.closed.get());
+    }
+
+    private static void await(BooleanSupplier condition) throws InterruptedException {
+        long started = System.nanoTime();
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() - started > SECONDS.toNanos(3)) fail("resource did not settle");
+            Thread.sleep(5);
+        }
+    }
+
+    private static final class BlockedFactory implements Supplier<Processor> {
+        private int preflight = 1;
+        private final AtomicInteger calls = new AtomicInteger(), interrupts = new AtomicInteger(), closed = new AtomicInteger();
+        private final AtomicReference<Thread> creator = new AtomicReference<>(), owner = new AtomicReference<>();
+        private final CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        private final List<String> seen = new CopyOnWriteArrayList<>();
+
+        RawWebSocketClient open(OminiCatServer server) throws Exception {
+            var socket = new RawWebSocketClient(server.port());
+            try {
+                assertEquals(101, socket.status);
+                assertTrue(entered.await(3, SECONDS));
+                return socket;
+            } catch (Throwable failure) {
+                socket.close();
+                throw failure;
+            }
+        }
+
+        @Override public Processor get() {
+            if (calls.incrementAndGet() <= preflight) return (input, next) -> next.accept(input);
+            creator.set(Thread.currentThread());
+            entered.countDown();
+            while (release.getCount() != 0) {
+                try { release.await(); }
+                catch (InterruptedException ignored) { interrupts.incrementAndGet(); }
+            }
+            return new Processor() {
+                @Override public void onInterrupt() { seen.add("reset"); }
+                @Override public void process(Frame input, FrameSink next) throws Exception {
+                    owner.set(Thread.currentThread());
+                    seen.add(input instanceof Frame.Text text ? text.text() : "end");
+                    next.accept(input);
+                }
+                @Override public void close() { closed.incrementAndGet(); }
+            };
+        }
+    }
+}

@@ -36,10 +36,7 @@ import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.util.concurrent.GlobalEventExecutor;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
-import io.ominicat.core.EnvelopeProcessor;
-import io.ominicat.core.Pipeline;
 import io.ominicat.core.PipelineSession;
-import io.ominicat.core.Processor;
 import io.ominicat.core.SessionOptions;
 import io.ominicat.core.spi.PluginRegistry;
 import java.io.IOException;
@@ -47,7 +44,6 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
@@ -66,7 +62,7 @@ import java.util.concurrent.TimeUnit;
 public final class OminiCatServer implements AutoCloseable {
     private static final int CLOSE_TIMEOUT_SECONDS = 2;
     private final RuntimeConfig config;
-    private final PluginRegistry plugins;
+    private final PipelineAssembly pipelines;
     private final byte[] token;
     private final FrameCodec codec = new FrameCodec();
     private final RuntimeSnapshot runtimeSnapshot;
@@ -91,12 +87,7 @@ public final class OminiCatServer implements AutoCloseable {
 
     public OminiCatServer(RuntimeConfig config, PluginRegistry plugins) {
         this.config = Objects.requireNonNull(config, "config");
-        this.plugins = Objects.requireNonNull(plugins, "plugins");
-        for (RuntimeConfig.Stage stage : config.stages()) {
-            if (!plugins.types().contains(stage.type())) {
-                throw new IllegalArgumentException("Unknown processor type '" + stage.type() + "'; installed: " + plugins.types());
-            }
-        }
+        pipelines = new PipelineAssembly(config.stages(), plugins);
         if (config.tokenEnv() == null) {
             token = null;
         } else {
@@ -113,7 +104,7 @@ public final class OminiCatServer implements AutoCloseable {
     public OminiCatServer start() throws InterruptedException {
         if (closed.get() || !started.compareAndSet(false, true)) throw new IllegalStateException("Server is single-use");
         try {
-            preflight();
+            pipelines.preflight();
             listener = new ServerBootstrap().group(acceptors, ioWorkers).channel(NioServerSocketChannel.class)
                     .option(ChannelOption.SO_BACKLOG, 256)
                     .childOption(ChannelOption.TCP_NODELAY, true)
@@ -187,72 +178,6 @@ public final class OminiCatServer implements AutoCloseable {
         connections.close().awaitUninterruptibly();
         acceptors.shutdownGracefully(0, 5, java.util.concurrent.TimeUnit.SECONDS).awaitUninterruptibly();
         ioWorkers.shutdownGracefully(0, 5, java.util.concurrent.TimeUnit.SECONDS).awaitUninterruptibly();
-    }
-
-    private PipelineSession session(io.ominicat.core.FrameSink output, ActivitySession activity) {
-        List<Processor> processors = new ArrayList<>();
-        try {
-            var builder = Pipeline.builder();
-            for (int index = 0; index < config.stages().size(); index++) {
-                RuntimeConfig.Stage stage = config.stages().get(index);
-                Processor processor = plugins.create(stage.type(), stage.options());
-                processors.add(processor);
-                Processor decorated = EnvelopeProcessor.wrap(processor);
-                builder.add(activity == null ? decorated : activity.wrap(decorated, index, stage.type()));
-            }
-            return builder.build().openSession(new SessionOptions(config.queueCapacity()), output);
-        } catch (Throwable failure) {
-            for (int index = processors.size() - 1; index >= 0; index--) {
-                Processor processor = processors.get(index);
-                try { processor.close(); }
-                catch (Throwable cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
-            }
-            if (failure instanceof Error error) throw error;
-            if (failure instanceof RuntimeException runtime) throw runtime;
-            throw new IllegalStateException("Processor initialization failed", failure);
-        }
-    }
-
-    private void preflight() {
-        List<Processor> instances = new ArrayList<>();
-        List<Throwable> problems = new ArrayList<>();
-        int rejectedStage = -1;
-        int stageIndex = 0;
-        try {
-            for (RuntimeConfig.Stage stage : config.stages()) {
-                instances.add(plugins.create(stage.type(), stage.options()));
-                stageIndex++;
-            }
-        } catch (Throwable rejected) {
-            problems.add(rejected);
-            rejectedStage = stageIndex;
-        } finally {
-            for (int index = instances.size() - 1; index >= 0; index--) {
-                try { instances.get(index).close(); }
-                catch (Throwable cleanupFailure) {
-                    if (cleanupFailure instanceof InterruptedException) Thread.currentThread().interrupt();
-                    problems.add(cleanupFailure);
-                    if (rejectedStage < 0) rejectedStage = index;
-                }
-            }
-        }
-        for (Throwable problem : problems) {
-            if (problem instanceof Error fatal) {
-                for (Throwable other : problems) if (other != fatal) fatal.addSuppressed(other);
-                throw fatal;
-            }
-        }
-        if (!problems.isEmpty()) throw configurationError(rejectedStage);
-    }
-
-    private IllegalArgumentException configurationError(int index) {
-        RuntimeConfig.Stage stage = config.stages().get(index);
-        List<String> keys = stage.options().keySet().stream()
-                .filter(key -> key.matches("[A-Za-z][A-Za-z0-9._-]{0,127}")).sorted().toList();
-        // Factory exceptions can contain option or credential values; do not attach their causes.
-        return new IllegalArgumentException("Configuration rejected by stage #" + (index + 1)
-                + " ('" + stage.type() + "'); option keys: " + keys
-                + ". Check required options, numeric limits and referenced environment variables.");
     }
 
     private boolean authorized(FullHttpRequest request) {
@@ -462,6 +387,7 @@ public final class OminiCatServer implements AutoCloseable {
         private volatile ScheduledFuture<?> closeDeadline;
         // Only the channel event loop arms or disarms the graceful-drain deadline.
         private ScheduledFuture<?> drainDeadline;
+        private volatile boolean initialized;
         private volatile boolean endAccepted;
         private volatile boolean cancellationRequested;
 
@@ -470,26 +396,34 @@ public final class OminiCatServer implements AutoCloseable {
         private void open(Channel connection) {
             channel = connection;
             if (terminating.get() || !connection.isActive()) return;
+            pipelineWorkers.incrementAndGet();
             try {
-                pipeline = session(this::sendOutput, activity);
-                pipelineWorkers.incrementAndGet();
-                pipeline.completion().whenComplete((ignored, failure) -> {
-                    pipelineWorkers.decrementAndGet();
-                    workerComplete.set(true);
-                    if (activity != null) activity.record("session_settled", failure != null
-                            && !(cancellationRequested && cancellationOnly(failure)) ? "failed"
-                            : endAccepted && !cancellationRequested ? "drained" : "closed_or_cancelled");
-                    releaseAdmission();
-                    if (terminating.get()) return;
-                    if (failure != null) failPipeline("Processor failed");
-                    else terminate(1000, "Pipeline complete");
-                });
+                pipeline = PipelineSession.openOnWorker(() -> {
+                    var chain = pipelines.create(activity, terminating::get);
+                    initialized = true;
+                    return chain;
+                }, new SessionOptions(config.queueCapacity()), this::sendOutput);
             } catch (Throwable failure) {
-                if (activity != null) activity.record("session_settled", "initialization_failed");
-                workerComplete.set(true);
-                releaseAdmission();
-                failPipeline("Pipeline initialization failed");
+                settled(failure);
+                return;
             }
+            pipeline.completion().whenComplete((ignored, failure) -> settled(failure));
+        }
+
+        private void settled(Throwable failure) {
+            pipelineWorkers.decrementAndGet();
+            workerComplete.set(true);
+            if (activity != null) {
+                String outcome;
+                if (!initialized && !cancellationRequested) outcome = "initialization_failed";
+                else if (failure != null && !(cancellationRequested && cancellationOnly(failure))) outcome = "failed";
+                else outcome = endAccepted && !cancellationRequested ? "drained" : "closed_or_cancelled";
+                activity.record("session_settled", outcome);
+            }
+            releaseAdmission();
+            if (terminating.get()) return;
+            if (failure != null) failPipeline(initialized ? "Processor failed" : "Pipeline initialization failed");
+            else terminate(1000, "Pipeline complete");
         }
 
         @Override protected void channelRead0(ChannelHandlerContext context, WebSocketFrame incoming) {

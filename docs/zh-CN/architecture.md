@@ -33,7 +33,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 [配对结构实验报告](reports/performance-audit/direct-state-2026-11-02/README.md) 记录了这项取舍。在采用预建处理器桩的四阶段构造 fixture 中，管线构建的分配增加约 **136 B/op**；构建管线并进行首次直接调用的合计分配增加约 **32 B/op**。这些是在已预热 JVM 中测得的新管线成本，不是 JVM 冷启动延迟，也不是存活堆统计。评估实测稳态直接分发收益时，需要同时考虑新增的组装工作。这些不同的 fixture 无法给出精确的盈亏平衡调用次数，直接路径收益也不能证明默认会话执行变快。
 
-独立服务器使用 Netty NIO 事件循环处理传输。帧解码和连接／阶段组装发生在 I/O 回调中；正常处理器执行与输出编码发生在会话工作线程上，之后交由 Netty 写出。这是处理边界，不表示所有昂贵操作都已移出事件循环。
+Netty NIO 事件循环负责连接建立、帧解码和传输计时。升级后，服务端通过 `PipelineSession.openOnWorker` 在同一个会话工作线程上创建处理器、派发帧、编码输出并清理资源。`PipelineAssembly` 负责组装过程，失败时逆序关闭已创建的阶段。移交成功后由会话独占管线。Java 调用方仍可在已经构建好的管线上调用 `openSession`。
 
 源码：[Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[PipelineSession](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[服务器回调与输出](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)。
 
@@ -93,7 +93,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | --- | --- | --- |
 | 普通 `Frame.Control(END)` | 应用载荷，没有隐含的内核状态变更。服务器在接纳 END 命令后，另行调用 `finish()`。 | 标记可能在更早的异步调用发出最终续接前经过下游，并不是排空屏障。 |
 | `finish()` | `OPEN` → `DRAINING`。关闭外部入口；活跃 emitter 仍可在容量允许时加入续接。 | 工作线程等待 FIFO 为空且没有活跃句柄后，再执行清理。永不结束的回调可能阻止排空；插件需要有限截止时间。 |
-| `interrupt()` | 仅在 `OPEN` 生效：推进 generation、清空排队工作、使句柄失效并中断工作线程；入口保持开放。 | 工作线程先执行取消动作，再按阶段顺序执行 `onInterrupt()` 重置，随后恢复处理工作。当前 generation 的取消／重置若失败，则进入 `FAILED` 并清理；重置会在首个抛错钩子处停止，不再续接工作。多次请求可以合并成一次重置，不保证每次请求都对应一次钩子调用。 |
+| `interrupt()` | 仅在 `OPEN` 生效：推进 generation、清空排队工作、使句柄失效并中断处理。构造期间只安排重置，入口保持开放。 | 工作线程先执行取消动作，再按阶段顺序执行 `onInterrupt()` 重置，随后恢复处理工作。当前 generation 的取消／重置若失败，则进入 `FAILED` 并清理；重置会在首个抛错钩子处停止，不再续接工作。多次请求可以合并成一次重置，不保证每次请求都对应一次钩子调用。 |
 | `close()` | `OPEN` 或 `DRAINING` → `CANCELLED`：关闭入口、清空排队工作、使句柄失效并中断工作线程。 | 不等待合作式清理即返回。完成 future 报告取消及保留的清理错误。 |
 | 当前 generation 的处理器异常或活跃 `AsyncEmitter.fail()` | 会话进入 `FAILED`，推进 generation，取消待处理与活跃工作。 | 取消动作与阶段逆序清理均先于异常完成；清理错误会附加保留。 |
 

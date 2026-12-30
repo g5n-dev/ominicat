@@ -47,6 +47,8 @@ stages:
 
 The registry rejects duplicate plugin names. Factories must create fresh processor state per session, reject unknown/invalid options and release resources in `close()`. The server performs create/close preflight before binding. Avoid network requests during construction; perform owned I/O during processing/startup callbacks instead.
 
+Before binding, preflight runs synchronously. After upgrade, a fresh session worker invokes the factories. Give each blocking operation its own deadline. A turn `interrupt` clears queued input and schedules a reset before replacement input runs, allowing the session factory to finish. Session cancellation interrupts construction and checks for closure between stages. A factory that throws must release resources it has acquired. The server closes previously returned processors in reverse order. A factory that ignores cancellation retains admission until cleanup finishes.
+
 ## Optional capability declarations
 
 I1a adds the optional `DescribedProcessorFactory` interface; existing `ProcessorFactory` implementations and ServiceLoader registrations remain valid. Implement `describe(options)` to return an immutable `ProcessorDescription` for the supplied configuration. `PluginRegistry.describe(type, options)` does not call `create`; `requireDeclaredCapabilities(type, options, required)` rejects both known unsupported and unknown requirements. These are explicit binding-time operations, not per-frame checks.

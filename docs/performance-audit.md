@@ -568,6 +568,38 @@ python3 scripts/paired_workload.py reports/local/response.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/buffered-response-2026-12-29/paired.json
 ```
 
+## Session construction and transport timers
+
+On `4a3342e` (A) factories ran on the Netty event loop after upgrade. Four of five initial socket tests failed with a blocked factory. Idle timeout, ping, drain timeout, reset during startup and transport shutdown must be able to progress. B moves construction onto the existing owner worker and uses the same bounded queue from the start. No extra executor or staging buffer is required. Both versions preflight synchronously before bind. The registry still serializes factory calls in this comparison.
+
+The [measurements and hashes](../reports/performance-audit/session-assembly-2026-12-29/paired.json) cover the two packaged server JARs and a common `SessionRoundTrip` client. Every operation opens TCP, checks HTTP upgrade and a tagged pong, checks the precise text and `end` echoes and close `1000`, then checks all server gauges returned to zero and each created stage closed exactly once. Release polling parks for 25 µs between checks. `one`, `four` and `sixteen` count identity stages. `delay` adds one synthetic 5 ms sleep to construction of a single stage. The first table covers that entire exchange. The second stops at the verified pong, including connection setup.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server startup.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 769.12 [753.79–785.36] | 779.94 [739.10–822.45] | 0.99 [0.95–1.04] | 735.18 → 749.24 | 1408.78 → 1416.57 | 1974.48 → 2021.11 | 46.17 → 46.18 | 53.90 → 52.70 |
+| `four` | 789.23 [747.91–857.07] | 781.55 [749.19–822.74] | 1.01 [0.95–1.07] | 736.15 → 743.43 | 1993.83 → 1422.83 | 2017.15 → 1997.65 | 47.53 → 47.56 | 53.64 → 53.48 |
+| `sixteen` | 766.53 [732.32–795.26] | 783.51 [745.61–814.09] | 0.98 [0.96–1.00] | 737.53 → 751.69 | 1469.71 → 1671.90 | 2174.19 → 2160.45 | 53.48 → 53.34 | 54.07 → 53.34 |
+| `delay` | 8737.21 [8649.77–8840.83] | 8814.93 [8735.30–8869.66] | 0.99 [0.99–0.99] | 8827.64 → 8752.68 | 13605.13 → 12038.01 | 4631.46 → 4517.81 | 46.18 → 46.10 | 61.46 → 55.38 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 486.73 [464.96–511.21] | 498.38 [448.60–535.92] | 0.98 [0.90–1.07] | 993.31 → 955.85 |
+| `four` | 499.42 [464.53–547.69] | 498.41 [463.36–543.38] | 1.00 [0.91–1.07] | 1341.71 → 972.50 |
+| `sixteen` | 480.42 [450.30–517.85] | 501.44 [460.70–533.53] | 0.96 [0.91–1.00] | 1061.37 → 1199.15 |
+| `delay` | 8184.89 [8070.85–8298.52] | 1177.02 [1105.88–1214.21] | 6.96 [6.82–7.09] | 12507.06 → 3546.36 |
+
+With the synthetic delay the first heartbeat improved 6.96×. The full exchange still waits for construction and took 78 µs longer on average. For sixteen cheap stages the full mean rose 17 µs and P99 rose 202 µs. The change keeps the event loop responsive to timers and control frames. No general throughput gain follows from these results. Separate JFR runs of the entire sixteen-stage process yielded only 7 and 6 CPU samples, too few for attribution. Byte arrays led sampled allocations in both. There were 3 and 2 GC pauses totaling 14.30 and 3.48 ms, including startup.
+
+```sh
+git worktree add --detach reports/local/assembly-base 4a3342e2de3c5106be9d1d5297dfe484a9e2bfcd
+(cd reports/local/assembly-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/assembly.json --base reports/local/assembly-base --collect assembly
+python3 scripts/paired_transport.py reports/performance-audit/session-assembly-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
