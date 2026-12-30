@@ -126,7 +126,7 @@ Audio and image outputs can fail early when the base64 payload alone exceeds the
 
 Invalid JSON, unknown types and invalid modality fields return `invalid_frame` with a sanitized message. Each valid decoded incoming message increments the inbound frame counter, including controls and messages rejected for queue pressure. Rejections have a separate counter.
 
-Outgoing JSON messages are individually limited to `maxFrameBytes`. Pending data and Pong payloads share a budget of at most four times that configured size, in addition to Netty writability checks. Pressure cancels processing immediately and forces a stalled socket closed after a two-second deadline. This payload budget excludes frame headers and total JVM allocations. A slow consumer must read frames promptly.
+Outgoing JSON messages are individually limited to `maxFrameBytes`. When converting a JSON string to UTF-8 for WebSocket output, the server replaces each unpaired UTF-16 surrogate with `?`. A following character, including a valid surrogate pair, is encoded separately. Pending data and Pong payloads share a budget of at most four times that configured size, in addition to Netty writability checks. Pressure cancels processing immediately and forces a stalled socket closed after a two-second deadline. This payload budget excludes frame headers and total JVM allocations. A slow consumer must read frames promptly.
 
 | Outcome | Code / status |
 | --- | --- |

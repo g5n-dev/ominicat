@@ -90,7 +90,7 @@ class OutboundFramesTest {
         }
     }
 
-    @Test void exactAllocationMatchesNettyForUtf16BoundariesAndLargePayloads() {
+    @Test void exactAllocationPreservesUtf8AcrossAllSurrogateBoundariesAndLargePayloads() {
         // First check the sizing invariant, including malformed pairs.
         for (int i = 0; i <= Character.MAX_VALUE; i++) {
             String value = "a\ud800" + (char) i + "\udfff" + (char) i;
@@ -101,15 +101,18 @@ class OutboundFramesTest {
     }
 
     private static void checkText(String message) {
+        byte[] expected = message.getBytes(StandardCharsets.UTF_8);
+        int size = expected.length;
         var reference = new TextWebSocketFrame(message);
         try {
-            int size = reference.content().readableBytes();
-            assertEquals(size, io.netty.buffer.ByteBufUtil.utf8Bytes(message));
+            // Netty sizing remains a lower bound for lone surrogate cases.
+            assertEquals(reference.content().readableBytes(), io.netty.buffer.ByteBufUtil.utf8Bytes(message));
+            assertTrue(reference.content().readableBytes() <= size);
             assertNull(OutboundFrames.text(message, size - 1));
             var exact = OutboundFrames.text(message, size);
             assertNotNull(exact);
             try {
-                assertEquals(reference.content(), exact.content());
+                assertArrayEquals(expected, io.netty.buffer.ByteBufUtil.getBytes(exact.content()));
                 assertEquals(size, exact.content().capacity());
                 assertEquals(size, exact.content().maxCapacity());
             } finally { assertTrue(exact.release()); }

@@ -325,6 +325,10 @@ Java 17 coverage and SBOM passed 647 tests and 512 stress seeds. Java 21 passed 
 
 The [contention test](../ominicat-core/src/test/java/io/ominicat/core/TimedHandoffTest.java) checks ordered delivery, an idle reset and replacement input after a timed capacity rejection. Java 17 coverage and SBOM passed 648 tests with 512 stress seeds. Java 21 passed 101 targeted tests. Java 17 also passed 23 tests in interpreted mode.
 
+## UTF-8 at surrogate boundaries
+
+[UTF-8 at surrogate boundaries](performance-audit.md#utf-8-at-surrogate-boundaries) covers a confirmed JSON failure on a real WebSocket. The tests compare 65536 adjacent code units with the JDK, check full wire limits, audio metadata, transcripts, envelope fields and the following turn. Java 17 coverage and SBOM passed 650 tests with 512 seeds. Java 21 passed 74 targeted tests. Across 96 JMH forks, mixed Unicode measured 1.10× [1.06–1.14]. Long ASCII text measured 1.00× [1.00–1.01], allocating 321 → 321 KiB/op. The largest mean increase was 14.7% for `cjk-64k`.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
