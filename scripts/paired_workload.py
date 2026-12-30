@@ -25,6 +25,10 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'retirement': dict(fixture='HandleRetirementProbe', method='retire', parameter='scenario', worker_teardown=True,
+                       scenarios=['random-1', 'random-64', 'random-512', 'reverse-512'],
+                       variants={'A': None, 'B': None}, source=CORE + 'PipelineSession.java',
+                       shared=[CORE + file for file in ('Pipeline.java', 'WorkerThreads.java', 'AsyncEmitter.java')]),
     'deadline': dict(fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario', worker_teardown=True,
                      scenarios=['chat-1', 'chat-128', 'chat-128-idle', 'speech-640', 'speech-48000', 'speech-48000-idle'],
                      variants={'A': None, 'B': None}, source=BODY + 'CompatibleClient.java',

@@ -675,6 +675,43 @@ python3 scripts/paired_workload.py reports/local/deadline.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/body-deadline-2026-12-30/paired.json
 ```
 
+## Asynchronous handle ownership
+
+`HandleRetirementProbe` fills a persistent session with 1, 64 or 512 live operations. The caller completes the batch in seeded random or reverse order after registration. It checks that capacity recovers, retired output is rejected and the final counts include every input. Times and bytes cover a whole batch, including worker handoff.
+
+Baseline `d930174` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/async-retirement-2026-12-30/paired.json) and [second fixture](../reports/performance-audit/async-releases-2026-12-30/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `random-1` | 6661.10 [6507.94–6749.39] | 6770.57 [6533.94–6916.49] | 0.98× [0.97–1.00] | 232.07 → 192.07 |
+| `random-64` | 31112.31 [30207.59–32016.74] | 18683.34 [18419.75–18899.41] | 1.67× [1.63–1.71] | 12096.50 → 8257.04 |
+| `random-512` | 193520.60 [192480.12–195305.11] | 107987.64 [103371.91–118363.40] | 1.79× [1.72–1.84] | 98434.73 → 65813.61 |
+| `reverse-512` | 194702.33 [190892.22–197538.28] | 104786.16 [103137.16–106591.60] | 1.86× [1.84–1.87] | 98444.41 → 65689.08 |
+
+Random completion in increasing batch sizes measured 0.98× [0.97–1.00], 1.67× [1.63–1.71] and 1.79× [1.72–1.84]. Reverse completion measured 1.86× [1.84–1.87]. Allocation for the smallest and largest random batches was 232 → 192 B/op and 98435 → 65814 B/op. One completion cost 0.11 µs more on average. The second comparison reuses `ResetCycleProbe`. It checks registration, interruption, cancellation counts, processor reset and stale rejection with 0 through 64 live operations.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6583.35 [6424.20–6822.08] | 6590.47 [6383.62–6784.41] | 1.00× [0.98–1.02] | 69.65 → 80.32 |
+| `1` | 12529.05 [12374.23–12670.94] | 13099.99 [12773.06–13453.61] | 0.96× [0.93–0.98] | 368.41 → 296.34 |
+| `4` | 12401.35 [12254.66–12593.42] | 11878.39 [11801.49–11948.81] | 1.04× [1.04–1.05] | 992.38 → 736.37 |
+| `64` | 35080.74 [34511.67–35400.72] | 24104.00 [23019.45–25906.14] | 1.46× [1.40–1.50] | 13505.86 → 8356.34 |
+
+With 0, 1, 4 and 64 operations, reset ratios were 1.00× [0.98–1.02], 0.96× [0.93–0.98], 1.04× [1.04–1.05] and 1.46× [1.40–1.50]. A 64-handle reset allocated 13506 → 8356 B/op. One live operation cost 0.57 µs more in the mean with 72 fewer bytes. The control without operations had similar timing with 11 extra bytes on average. The session creates the ordered handle list only when needed. Every retirement drops both links and the action, so a cached callback cannot reach neighbouring handles. Queued releases are owned by the session. A separate test holds the session lock after replacement work starts. Late completion, failure, status and emission attempts no longer wait for that lock. The timing above measures ordinary cycles without an artificially held lock.
+
+In separate JFR diagnostics (2 × 1 s warmup and 3 × 1 s measurement), `LockSupport.unpark` led CPU samples on both 512-operation runs. Set entries and weak references left the top three sampled allocation sites on the 64-operation reset. Full recording GC counts and summed pauses were 9 → 11 and 10.52 → 11.62 ms on random completion, 6 → 7 and 7.43 → 9.09 ms on reset. Fixed-time recordings cover different numbers of operations.
+
+```sh
+git worktree add --detach reports/local/retirement-base d930174158aeca9ff70e9af419e0c0dc0f70d2ff
+(cd reports/local/retirement-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in retirement cancel-cycle; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/retirement-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/async-retirement-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/async-releases-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

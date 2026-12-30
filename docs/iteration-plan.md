@@ -201,6 +201,12 @@ A Java pipeline that sent an `INTERRUPT` frame directly could retain stale promp
 
 Java 17 coverage and SBOM passed 578 tests and 512 stress seeds. Java 21 passed 73 focused tests. [Prompt reset checks](../ominicat-conversation/src/test/java/io/ominicat/conversation/PromptResetTest.java) exercise all speakers, repeated controls, causation, duplicate IDs, downstream failure, evaluator state and closure.
 
+## Asynchronous handle ownership
+
+[Asynchronous handle ownership](performance-audit.md#asynchronous-handle-ownership) replaces per-handle weak references and set entries with one weak owner per session and an ordered list of live handles. Random removal, capacity refill, release order, peer isolation, retired calls during contention and retained references are checked alongside the existing races. Across 96 JMH forks, 512 random completions measured 1.79× with 98435 → 65814 B/op. Resetting 64 operations measured 1.46× with 13506 → 8356 B/op. A single reset took 4.6% longer on average. Recheck this case when changing session dispatch.
+
+Java 17 coverage and SBOM passed 581 tests and 512 stress seeds. Java 21 passed 78 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -252,9 +252,25 @@ class PairedWorkloadTest(unittest.TestCase):
         self.assertEqual(first['fixture'], second['fixture'])
         self.assertNotEqual(first['variants']['B'], second['variants']['B'])
 
+    def test_completing_and_cancelling_live_handles_use_the_same_two_artifacts(self):
+        def read(label):
+            path = workload.ROOT / f'reports/performance-audit/{label}-2026-12-30/paired.json'
+            return workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))
+
+        finished = read('async-retirement')
+        cancelled = read('async-releases')
+        self.assertEqual('cancel-cycle', cancelled['workload'])
+        self.assertEqual(read('cancellation-reset')['hashes']['fixture'], cancelled['hashes']['fixture'])
+        for key in ('probe', 'variants'):
+            self.assertEqual(finished['hashes'][key], cancelled['hashes'][key])
+        with redirect_stdout(StringIO()):
+            workload.summarize(cancelled)
+        self.assertEqual({'0', '1', '4', '64'}, cancelled['rows'][0]['cases'].keys())
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'retirement': ('async-retirement-2026-12-30', 4),
             'deadline': ('body-deadline-2026-12-30', 6),
             'cancel-cycle': ('cancellation-reset-2026-12-30', 4),
             'registry': ('plugin-creation-2026-12-30', 6),
