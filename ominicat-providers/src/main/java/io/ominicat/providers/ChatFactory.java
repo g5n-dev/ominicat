@@ -5,8 +5,7 @@ import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.io.IOException;
-import java.util.Base64;
-import java.util.List;
+import java.net.http.HttpRequest.BodyPublisher;
 import java.util.Map;
 
 /** Streaming compatible Chat Completions adapter. Each input is a stateless request. */
@@ -17,25 +16,23 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
         CompatibleClient client = new CompatibleClient(options);
         int maxTokens = Options.integer(options, "maxOutputTokens", 1024, 1, 16384);
         int maxInputChars = Options.integer(options, "maxInputChars", 65536, 1, 1_000_000);
+        ChatRequest request = new ChatRequest(client.model, maxTokens,
+                options.getOrDefault("systemPrompt", "Be concise and helpful."),
+                options.getOrDefault("imagePrompt", "Describe this image."));
         return (frame, next) -> {
-            Object content;
+            BodyPublisher body;
             if (frame instanceof Frame.Text text) {
                 if (text.text().length() > maxInputChars) throw new IllegalArgumentException("text exceeds maxInputChars");
-                content = text.text();
+                body = request.text(text.text());
             } else if (frame instanceof Frame.Transcript transcript) {
                 if (!transcript.finalResult()) { next.accept(frame); return; }
                 if (transcript.text().length() > maxInputChars) throw new IllegalArgumentException("transcript exceeds maxInputChars");
-                content = transcript.text();
+                body = request.text(transcript.text());
             } else if (frame instanceof Frame.Image image) {
                 if (image.data().remaining() > client.maxBytes) throw new IllegalArgumentException("image exceeds byte budget");
-                byte[] bytes = new byte[image.data().remaining()]; image.data().get(bytes);
-                content = List.of(Map.of("type", "text", "text", options.getOrDefault("imagePrompt", "Describe this image.")),
-                        Map.of("type", "image_url", "image_url", Map.of("url", "data:" + image.mimeType() + ";base64," + Base64.getEncoder().encodeToString(bytes))));
+                body = request.image(image);
             } else { next.accept(frame); return; }
-            Map<String, Object> request = Map.of("model", client.model, "stream", true, "max_completion_tokens", maxTokens,
-                    "messages", List.of(Map.of("role", "system", "content", options.getOrDefault("systemPrompt", "Be concise and helpful.")),
-                            Map.of("role", "user", "content", content)));
-            try (CompatibleClient.Response response = client.post("/chat/completions", request)) {
+            try (CompatibleClient.Response response = client.post("/chat/completions", body, "application/json")) {
                 readStream(response, next);
             }
             next.accept(new Frame.Control(Frame.Signal.TURN_END));

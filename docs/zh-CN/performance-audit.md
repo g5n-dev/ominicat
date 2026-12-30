@@ -1756,6 +1756,34 @@ python3 scripts/paired_workload.py reports/performance-audit/composite-calls-202
 python3 scripts/paired_workload.py reports/performance-audit/branch-calls-2026-12-30/paired.json
 ```
 
+## 聊天请求编码
+
+`ChatUploadProbe` 在每个场景中交替使用两个输入。每次直接调用处理器，经本机 HTTP 发送请求并读取合成 SSE 响应，逐一检查文本和轮次边界。对端在计时前将两份请求解析为 JSON，与独立构造的对象比对。随后检查每份请求的全部字节、长度、方法和内容类型。`first` 每次处理短文本都新建并关闭聊天处理器，连接池共享。其余场景复用配置好的处理器。长文本分别为 65536 个 ASCII 字符，以及重复 8192 次中文、表情和换行后再加一位数字。合成图像大小为 96 字节、64 KiB 和 1 MiB。分配量含两端。计时不含会话调度、外部网络及推理。
+
+基线 `8a2af20`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/chat-upload-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 130423.41 [125074.78–134516.15] | 128877.74 [126680.31–131399.41] | 1.01× [1.00–1.04] | 72686.34 → 72430.02 |
+| `first` | 130384.58 [126433.92–133989.11] | 132661.06 [130617.58–134200.46] | 0.98× [0.97–0.99] | 74130.62 → 77586.67 |
+| `text-64k` | 204028.23 [198519.24–206425.24] | 202981.99 [200752.83–205787.61] | 1.01× [0.99–1.02] | 259016.80 → 258668.09 |
+| `text-cjk` | 281551.45 [274975.67–286258.46] | 281540.47 [279157.00–285817.59] | 1.00× [0.98–1.01] | 537602.02 → 537513.50 |
+| `image-96` | 128922.36 [126625.03–130485.69] | 129557.92 [124282.45–132749.01] | 1.00× [0.99–1.01] | 74618.21 → 74249.77 |
+| `image-64k` | 245522.29 [241784.10–248999.82] | 167243.66 [164219.53–169724.63] | 1.47× [1.46–1.48] | 650183.71 → 315506.18 |
+| `image-1m` | 2611041.88 [2583627.49–2633843.70] | 1485101.78 [1460935.87–1525772.27] | 1.76× [1.74–1.77] | 9478764.58 → 3939500.18 |
+
+`ChatRequest` 只保留不可变配置，包括系统消息与预编码的图像请求前缀。文本请求交给 Jackson 一次性写出，避免再复制一份需要转义的长提示。图像请求前缀中的配置字符串也由 Jackson 转义。图像数据地址使用已校验的 ASCII 媒体类型和基本 Base64 编码，省去中间编码字符串及地址字符串。HTTP 客户端用 `BodyPublishers.concat` 将前缀、编码字节与后缀作为一份已知长度的请求发送。需求控制、取消与重新订阅交由 JDK 处理。
+
+`ChatUploadRecoveryTest` 另用本机 HTTP 对端，在读取 32 KiB 请求后暂停 4 MiB 图像的上传。打断会话后，新文本请求在旧处理器解除阻塞前收到自己的回复与 `TURN_END`。最终计数为取消一次、处理一次、零失败。短文本复用与新建处理器分别为 1.01× [1.00–1.04] 和 0.98× [0.97–0.99]，新建时分配量为 74131 → 77587 B/op。长 ASCII 和多语言请求为 1.01× [0.99–1.02] 和 1.00× [0.98–1.01]。三种图像按大小依次为 1.00× [0.99–1.01]、1.47× [1.46–1.48] 和 1.76× [1.74–1.77]。后两种分配量为 650184 → 315506 B/op 和 9478765 → 3939500 B/op。
+
+```sh
+git worktree add --detach reports/local/chat-upload-base 8a2af20a8a5a55a173ef97db95fabf6c834561e8
+(cd reports/local/chat-upload-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/chat-upload.json --base reports/local/chat-upload-base --collect chat-upload
+python3 scripts/paired_workload.py reports/performance-audit/chat-upload-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

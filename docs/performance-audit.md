@@ -1756,6 +1756,34 @@ python3 scripts/paired_workload.py reports/performance-audit/composite-calls-202
 python3 scripts/paired_workload.py reports/performance-audit/branch-calls-2026-12-30/paired.json
 ```
 
+## Chat request encoding
+
+`ChatUploadProbe` alternates two inputs per scenario. Each direct processor call posts to a synthetic HTTP server on loopback, reads an SSE reply and checks the exact text and turn boundary. The peer decodes both initial requests as JSON against independently assembled objects outside timing. Every subsequent request must match its own validated bytes, length, method and content type. `first` includes creating and closing a fresh chat processor for each short prompt, with a shared connection pool. Other scenarios reuse a configured processor. The long inputs contain 65536 ASCII characters or 8192 repetitions of Chinese text, an emoji and a newline plus one digit. Images contain 96 bytes, 64 KiB and 1 MiB of synthetic data. Allocation includes both peers. Timing excludes session scheduling, external networks and inference.
+
+Baseline `8a2af20` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/chat-upload-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 130423.41 [125074.78–134516.15] | 128877.74 [126680.31–131399.41] | 1.01× [1.00–1.04] | 72686.34 → 72430.02 |
+| `first` | 130384.58 [126433.92–133989.11] | 132661.06 [130617.58–134200.46] | 0.98× [0.97–0.99] | 74130.62 → 77586.67 |
+| `text-64k` | 204028.23 [198519.24–206425.24] | 202981.99 [200752.83–205787.61] | 1.01× [0.99–1.02] | 259016.80 → 258668.09 |
+| `text-cjk` | 281551.45 [274975.67–286258.46] | 281540.47 [279157.00–285817.59] | 1.00× [0.98–1.01] | 537602.02 → 537513.50 |
+| `image-96` | 128922.36 [126625.03–130485.69] | 129557.92 [124282.45–132749.01] | 1.00× [0.99–1.01] | 74618.21 → 74249.77 |
+| `image-64k` | 245522.29 [241784.10–248999.82] | 167243.66 [164219.53–169724.63] | 1.47× [1.46–1.48] | 650183.71 → 315506.18 |
+| `image-1m` | 2611041.88 [2583627.49–2633843.70] | 1485101.78 [1460935.87–1525772.27] | 1.76× [1.74–1.77] | 9478764.58 → 3939500.18 |
+
+`ChatRequest` retains only immutable configuration, including the system message and a pre-encoded image prefix. Jackson writes each text request in one pass. This avoids a second copy of long escaped prompts. Jackson also quotes every configured string in the image prefix. The image data URL uses the validated ASCII media type and basic Base64 without a separate encoded string and concatenated URL. The HTTP client uses `BodyPublishers.concat` to send the prefix, encoded bytes and suffix as one request with known length. The JDK owns demand, cancellation and repeat subscriptions.
+
+`ChatUploadRecoveryTest` uses a separate loopback HTTP peer. It pauses the upload of a 4 MiB image after reading 32 KiB of the request. A session interrupt allows a new text request to complete with its own reply and `TURN_END` before the old handler is released. Counts end at one cancellation, one processed input and zero failures. Reused and fresh short-text processors measured 1.01× [1.00–1.04] and 0.98× [0.97–0.99]. The fresh case allocated 74131 → 77587 B/op. Long ASCII and multilingual requests measured 1.01× [0.99–1.02] and 1.00× [0.98–1.01]. Images, in increasing order, measured 1.00× [0.99–1.01], 1.47× [1.46–1.48] and 1.76× [1.74–1.77]. The two larger cases allocated 650184 → 315506 B/op and 9478765 → 3939500 B/op.
+
+```sh
+git worktree add --detach reports/local/chat-upload-base 8a2af20a8a5a55a173ef97db95fabf6c834561e8
+(cd reports/local/chat-upload-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/chat-upload.json --base reports/local/chat-upload-base --collect chat-upload
+python3 scripts/paired_workload.py reports/performance-audit/chat-upload-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

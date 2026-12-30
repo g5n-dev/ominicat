@@ -60,6 +60,12 @@ WORKLOADS = {
                             'transcript', 'reject-text'],
                  variants={'A': 'legacy', 'B': 'encoded'}, source=TRANSPORT + 'FrameCodec.java',
                  shared=[TRANSPORT + 'OminiCatServer.java', CORE + 'Frame.java'], extra=TRANSPORT + 'OutboundFrames.java'),
+    'chat-upload': dict(fixture='ChatUploadProbe', method='exchange', parameter='scenario', worker_teardown=True,
+                        scenarios=['text', 'first', 'text-64k', 'text-cjk', 'image-96', 'image-64k', 'image-1m'],
+                        variants={'A': None, 'B': None}, source=BODY + 'ChatFactory.java',
+                        shared=[CORE + 'Frame.java', *[BODY + name + '.java' for name in (
+                            'CompatibleClient', 'ChatDelta', 'SseLines', 'PublisherInputStream', 'BodyDeadline')]],
+                        extra=BODY + 'ChatRequest.java'),
     'upload': dict(fixture='TranscriptionUploadProbe', worker_teardown=True, method='submit', parameter='scenario',
                    scenarios=['append-tiny', 'append-640', 'append-large', 'post-short', 'post-long', 'post-limit'],
                    variants={'A': None, 'B': None}, source=BODY + 'TranscriptionFactory.java',
