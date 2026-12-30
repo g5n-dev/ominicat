@@ -2010,6 +2010,40 @@ python3 scripts/paired_workload.py reports/performance-audit/body-delivery-2026-
 python3 scripts/paired_workload.py reports/performance-audit/transcript-delivery-2026-12-30/paired.json
 ```
 
+## Counting text output bytes
+
+`WireEncodeProbe` prepares and releases one WebSocket output, checking every accepted message against the reference bytes. The long groups carry approximately 64 KiB each. They distinguish repeated lowercase ASCII from actual words, spaces, numbers and uppercase characters. Other controls exercise two-, three- and four-byte UTF-8, mixed text, an escape at the very end, and a value beyond the exact 1024-byte limit. No socket or user-facing latency is measured.
+
+Baseline `832df2e` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/text-count-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 56.07 [53.43–58.39] | 52.49 [47.97–57.57] | 1.07× [1.01–1.13] | 128.00 → 128.00 |
+| `bilingual` | 60.96 [60.34–61.46] | 58.48 [57.93–59.69] | 1.04× [1.03–1.05] | 136.00 → 136.00 |
+| `unicode` | 3252.05 [3205.09–3345.43] | 3275.01 [3234.83–3313.92] | 0.99× [0.98–1.01] | 5288.04 → 5288.04 |
+| `ascii-64k` | 67654.09 [67470.14–67905.44] | 58630.71 [58151.12–58977.11] | 1.15× [1.15–1.16] | 65656.80 → 65656.69 |
+| `cjk-64k` | 47834.00 [47746.68–47933.95] | 37670.20 [37444.41–37830.58] | 1.27× [1.27–1.27] | 65648.56 → 65648.44 |
+| `prose-64k` | 68784.16 [68699.44–68994.95] | 59563.52 [59100.85–60154.78] | 1.15× [1.15–1.16] | 66680.81 → 66680.70 |
+| `capital-64k` | 67654.56 [67580.55–67803.05] | 58472.01 [58179.10–58707.74] | 1.16× [1.15–1.16] | 65656.80 → 65656.69 |
+| `latin-64k` | 72258.39 [71097.60–74204.32] | 67399.33 [64572.74–76240.54] | 1.07× [1.03–1.12] | 65648.85 → 65648.79 |
+| `mixed-64k` | 85022.41 [84412.94–85439.78] | 77648.29 [75858.71–83071.02] | 1.10× [1.06–1.11] | 63297.00 → 63296.91 |
+| `emoji-64k` | 59672.19 [59393.08–59882.95] | 52529.10 [52268.17–52729.73] | 1.14× [1.13–1.14] | 65656.70 → 65656.62 |
+| `escape-last` | 140016.83 [139278.17–141818.72] | 131091.37 [129912.48–132115.01] | 1.07× [1.06–1.08] | 328809.64 → 328805.54 |
+| `reject-utf8` | 241.36 [240.76–241.91] | 120.31 [119.90–120.88] | 2.01× [2.00–2.01] | 0.00 → 0.00 |
+| `text-envelope` | 595.21 [583.13–606.00] | 590.81 [584.85–595.32] | 1.01× [1.00–1.02] | 2024.01 → 2024.01 |
+| `transcript` | 551.04 [529.21–559.33] | 539.09 [524.19–556.25] | 1.02× [0.99–1.05] | 1720.01 → 1720.01 |
+| `audio-640` | 1206.54 [1194.82–1213.23] | 1216.69 [1197.43–1232.39] | 0.99× [0.99–0.99] | 2104.01 → 2104.01 |
+
+`PlainText` checks for escapes only in the ASCII branch. The 128-entry table covers every ASCII character. A remaining byte count starts after reserving one byte per UTF-16 unit. The scan charges only the extra bytes. Paired surrogates still contribute four bytes and an unpaired surrogate still uses the replacement path. Short ASCII and bilingual text measured 1.07× [1.01–1.13] and 1.04× [1.03–1.05]. The repeated lowercase body measured 1.15× [1.15–1.16]. English prose and the uppercase and digit control measured 1.15× [1.15–1.16] and 1.16× [1.15–1.16]. Chinese text measured 1.27× [1.27–1.27] (47.83 → 37.67 µs) with 65649 → 65648 B/op. The Latin, mixed and emoji groups measured 1.07× [1.03–1.12], 1.10× [1.06–1.11] and 1.14× [1.13–1.14]. A final newline measured 1.07× [1.06–1.08]. Early rejection measured 2.01× [2.00–2.01]. The transcript control measured 1.02× [0.99–1.05]. The largest increase was 0.8% for `audio-640`. The Unicode escape control rose from 3252 to 3275 ns. Separate equal-duration JFR samples on the Chinese case put `utf8Length` at 159 of 365 CPU leaf samples before and 98 of 339 after. Byte arrays led allocation in both. GC pauses totaled 25.60 and 29.55 ms over different operation counts.
+
+```sh
+git worktree add --detach reports/local/text-count-base 832df2eb7b5e6f8a3d4cdea7da9801ed8475cb8f
+(cd reports/local/text-count-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/text-count.json --base reports/local/text-count-base --collect text-count
+python3 scripts/paired_workload.py reports/performance-audit/text-count-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

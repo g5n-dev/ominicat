@@ -46,6 +46,42 @@ class PlainTextTest {
         } finally { assertTrue(reference.release()); }
     }
 
+    @Test void jsonBodyAndWireLengthsAgreeWithUtf8AcrossTheCharacterRange() throws Exception {
+        int overhead = codec.encode(new Frame.Text("")).getBytes(StandardCharsets.UTF_8).length;
+        assertEquals(PlainText.OVERSIZE, PlainText.wireBytes("x", Integer.MIN_VALUE));
+        assertEquals(PlainText.OVERSIZE, PlainText.bodyBytes("x", Integer.MIN_VALUE));
+        for (int unit = 0; unit <= Character.MAX_VALUE; unit++) {
+            String value = Character.toString((char) unit);
+            if (Character.isSurrogate((char) unit)) {
+                assertEquals(PlainText.FALLBACK, PlainText.wireBytes(value, 4));
+                assertEquals(PlainText.FALLBACK, PlainText.bodyBytes(value, overhead + 4));
+            } else if (unit < 32 || unit == '"' || unit == '\\') {
+                assertEquals(1, PlainText.wireBytes(value, 1));
+                assertEquals(PlainText.FALLBACK, PlainText.bodyBytes(value, overhead + 1));
+            } else {
+                checkSize(value, overhead);
+            }
+        }
+
+        // Check all supplementary characters in groups, including the exact
+        // last pair of a full buffer and a limit one byte too small.
+        for (int high = Character.MIN_HIGH_SURROGATE; high <= Character.MAX_HIGH_SURROGATE; high++) {
+            var block = new StringBuilder(2048);
+            for (int low = Character.MIN_LOW_SURROGATE; low <= Character.MAX_LOW_SURROGATE; low++) {
+                block.append((char) high).append((char) low);
+            }
+            checkSize(block.toString(), overhead);
+        }
+    }
+
+    private static void checkSize(String value, int overhead) {
+        int bytes = value.getBytes(StandardCharsets.UTF_8).length;
+        assertEquals(bytes, PlainText.wireBytes(value, bytes));
+        assertEquals(bytes, PlainText.bodyBytes(value, overhead + bytes));
+        assertEquals(PlainText.OVERSIZE, PlainText.wireBytes(value, bytes - 1));
+        assertEquals(PlainText.OVERSIZE, PlainText.bodyBytes(value, overhead + bytes - 1));
+    }
+
     @Test void everyAdjacentBytePairAtEveryLaneMatchesScalarJsonRules() throws Exception {
         byte[] wire = codec.encode(new Frame.Text("a".repeat(17))).getBytes(StandardCharsets.UTF_8);
         int body = wire.length - 2 - 17;

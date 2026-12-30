@@ -20,6 +20,11 @@ final class PlainText {
     private static final long HIGH_BITS = 0x8080808080808080L;
     private static final long ONES = 0x0101010101010101L;
 
+    private static final boolean[] PLAIN_ASCII = new boolean[128];
+    static {
+        for (int i = 0; i < PLAIN_ASCII.length; i++) PLAIN_ASCII[i] = plain(i);
+    }
+
     private PlainText() {}
 
     // The parser must see every other spelling, including escapes and extra fields.
@@ -64,22 +69,24 @@ final class PlainText {
     // Count and validate in the same pass. Only a body written directly
     // between quotes needs the additional JSON check.
     private static int utf8Length(String value, int limit, boolean body) {
-        int bytes = value.length();
-        if (bytes > limit) return OVERSIZE;
+        // Reserve one byte for each UTF-16 unit and charge only the extra bytes below.
+        if (value.length() > limit) return OVERSIZE;
+        int remaining = limit - value.length();
         for (int i = 0; i < value.length(); i++) {
             char unit = value.charAt(i);
-            if (body && !plain(unit)) return FALLBACK;
-            if (unit < 0x80) continue;
+            if (unit < 0x80) {
+                if (body && !PLAIN_ASCII[unit]) return FALLBACK;
+                continue;
+            }
             if (Character.isSurrogate(unit)) {
                 if (!Character.isHighSurrogate(unit) || ++i == value.length()
                         || !Character.isLowSurrogate(value.charAt(i))) return FALLBACK;
             }
             // A pair adds two bytes to its two UTF-16 units.
-            int extra = unit < 0x800 ? 1 : 2;
-            if (extra > limit - bytes) return OVERSIZE;
-            bytes += extra;
+            remaining -= unit < 0x800 ? 1 : 2;
+            if (remaining < 0) return OVERSIZE;
         }
-        return bytes;
+        return limit - remaining;
     }
 
     static int wireBytes(String json, int limit) {
