@@ -12,7 +12,7 @@ Build an immutable server artifact, then compile the observers/drivers against i
 
 ```bash
 ./mvnw -pl ominicat-server -am clean package -DskipTests
-mkdir -p reports/local/deep/classes
+mkdir -p reports/local/deep/classes reports/local/deep/soak
 javac --release 17 -cp ominicat-server/target/ominicat-server.jar \
   -d reports/local/deep/classes validation/ValidationServer.java validation/Soak.java
 ```
@@ -20,9 +20,9 @@ javac --release 17 -cp ominicat-server/target/ominicat-server.jar \
 Run the server with constrained memory. The extra observer binds only to loopback; it is validation instrumentation outside the production distribution:
 
 ```bash
-java -Xms256m -Xmx256m -XX:MaxDirectMemorySize=128m -XX:NativeMemoryTracking=summary \
+java -Xms256m -Xmx256m -XX:MaxDirectMemorySize=128m -XX:NativeMemoryTracking=summary -Dio.netty.leakDetection.level=paranoid \
   -cp ominicat-server/target/ominicat-server.jar:reports/local/deep/classes \
-  ValidationServer validation/soak.yaml 18082
+  ValidationServer validation/soak.yaml 18082 > reports/local/deep/soak/server.log 2>&1
 ```
 
 In another terminal, run 60 seconds of warmup followed by 20 minutes of measured traffic:
@@ -39,6 +39,15 @@ Latency histograms are bounded:1µs buckets up to100ms, then1ms buckets, with ov
 The loopback observer records heap, direct buffers, Netty allocator memory, classes, platform threads, GC time, CPU and open file descriptors. Prometheus samples track active sockets, retained admission and live pipeline workers. On Java 17, session workers are platform threads and appear in this count. On Java 21+, session workers are virtual threads and are not included in the JDK platform-thread count. Full GC is requested once after warmup and once after draining to compare retained heap. Full-GC endpoints are validation-only. Persistent metrics, full-GC comparisons and post-drain class histograms complement one another; stable sampled memory alone does not prove absence of all leaks.
 
 `soak-criteria.json` records exploratory guardrails before the run. The driver requires every persistent client to sustain at least10 successful validated frames/s, zero unexpected failures, and complete active/admitted/worker/output drain. The final analyzer checks all frame types were exercised, histogram/type counters balance, full-GC heap growth (8MiB), direct reservation growth (4MiB), and descriptor/platform-thread growth (8 each). These thresholds are local investigation limits, not production promises.
+
+After the driver exits, stop the validation server and run the analyzer in a separate Python environment. Keep `server.log` local in the run directory. The analyzer looks for one `VALIDATION_READY` marker and counts `LEAK:` lines. A missing or ambiguous log leaves this check unknown and prevents a full pass. A zero count only covers warnings actually logged.
+
+The analyzer requires the specified client counts, at least the requested warmup and measurement durations, and a per-client minimum based on requested seconds. Persistent and churn counts must match their respective latency histograms. A smoke run cannot qualify a larger workload. The summary reports observed `heapMaxBytes`. Record the direct-memory limit with the server command.
+
+```bash
+python -m pip install -r validation/requirements.txt
+python validation/summarize.py reports/local/deep/soak reports/local/deep/analysis
+```
 
 Keep raw JFR, native-memory output and machine-specific logs under ignored `reports/local/`. Publish selected counters, workload, source/artifact hashes and actual failure counts. A 20-minute local run does not establish multi-day stability or a production SLA. The separate Java 17 compatibility regression uses 120 measured seconds and ten seconds of warmup; pass `validation/java17-soak-criteria.json` as the optional third analyzer argument instead of changing the historical 20-minute criteria.
 

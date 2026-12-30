@@ -12,7 +12,7 @@
 
 ```bash
 ./mvnw -pl ominicat-server -am clean package -DskipTests
-mkdir -p reports/local/deep/classes
+mkdir -p reports/local/deep/classes reports/local/deep/soak
 javac --release 17 -cp ominicat-server/target/ominicat-server.jar \
   -d reports/local/deep/classes validation/ValidationServer.java validation/Soak.java
 ```
@@ -20,9 +20,9 @@ javac --release 17 -cp ominicat-server/target/ominicat-server.jar \
 在受限内存下运行服务端。附加观测器只绑定回环地址，是生产发行包之外的验证插桩：
 
 ```bash
-java -Xms256m -Xmx256m -XX:MaxDirectMemorySize=128m -XX:NativeMemoryTracking=summary \
+java -Xms256m -Xmx256m -XX:MaxDirectMemorySize=128m -XX:NativeMemoryTracking=summary -Dio.netty.leakDetection.level=paranoid \
   -cp ominicat-server/target/ominicat-server.jar:reports/local/deep/classes \
-  ValidationServer validation/soak.yaml 18082
+  ValidationServer validation/soak.yaml 18082 > reports/local/deep/soak/server.log 2>&1
 ```
 
 在另一个终端中先预热 60 秒，再运行 20 分钟的测量流量：
@@ -39,6 +39,15 @@ java -Xmx512m -cp ominicat-server/target/ominicat-server.jar:reports/local/deep/
 回环观测器记录堆、直接缓冲区、Netty 分配器内存、类、平台线程、GC 时间、CPU 和打开的文件描述符。Prometheus 样本跟踪活动 socket、保留的准入槽位和存活管线工作线程。Java 17 的会话工作线程为平台线程，包含在此计数中；Java 21+ 的会话工作线程为虚拟线程，不包含在 JDK 平台线程计数中。预热后和排空后各请求一次 Full GC，以比较保留堆。Full-GC 端点只用于验证。持续指标、Full-GC 对比与排空后的类直方图相互补充；仅凭采样内存稳定，不能证明不存在任何泄漏。
 
 `soak-criteria.json` 在运行前记录探索性检查界限。驱动程序要求每个长连接客户端持续达到至少 10 个已成功校验帧/s、意外失败为零，且活动会话/准入/工作线程/输出全部排空。最终分析器检查所有帧类型都已覆盖、直方图/类型计数守恒，并检查 Full-GC 堆增长（8MiB）、直接内存预留增长（4MiB），以及描述符/平台线程增长（各 8）。这些阈值是本地调查界限，不是生产承诺。
+
+驱动程序退出后，停止验证服务器，在独立的 Python 环境中运行分析器。运行目录的 `server.log` 仅留本地。分析器要求一条 `VALIDATION_READY` 标记，并统计含 `LEAK:` 的行。日志缺失或无法确定唯一运行时，该项未知，整体验收不能通过。计数为零只覆盖实际写入日志的警告。
+
+分析器核对两类客户端数量、预热及测量时长下限，以及按请求秒数计算的每个客户端最低进度。长连接与短连接的计数必须分别匹配各自的延迟直方图。小规模冒烟测试不能证明大规模负载通过。摘要报告实测 `heapMaxBytes`，直接内存上限请随服务端命令记录。
+
+```bash
+python -m pip install -r validation/requirements.txt
+python validation/summarize.py reports/local/deep/soak reports/local/deep/analysis
+```
 
 原始 JFR、原生内存输出和特定机器日志应保留在被忽略的 `reports/local/` 下。发布选定计数、负载、源码/构件哈希和实际失败数。本地运行 20 分钟不能证明多日稳定性或生产 SLA。单独的 Java 17 兼容性回归测量 120 秒、预热十秒；应将 `validation/java17-soak-criteria.json` 作为分析器可选的第三个参数，而不是修改历史 20 分钟检查标准。
 
