@@ -424,6 +424,18 @@ python3 scripts/verify_interrupt.py /path/to/chromium
 
 Java 17 coverage and SBOM passed 701 tests and 512 stress seeds. Java 21 passed 42 focused tests. Concurrent reads, independent release and identical response bytes are checked.
 
+## Studio final drain and reconnection
+
+[Studio](studio.md) previously remained in its final wait indefinitely when a peer never closed. Handshake, interrupt acknowledgment and final drain now use the same monotonic timer implementation with separate lifetimes. Check both sends and incoming frames when the browser delays a callback.
+
+A real loopback WebSocket in Google Chrome 159.0.8154.113 on macOS arm64 reached close after 120.011 s from sending `end`. A synthetic HTTP peer held its SSE response open longer than the browser limit. All active, admitted, worker and pending byte gauges returned to zero before an explicit reconnection reused the single slot. Only one chat request reached the peer. Six new Node tests failed before the change. All 67 now pass, including late events, grace, explicit rejection, media release and stale timers. Java 17 coverage and SBOM verification ran 701 tests and the Java 21 selection ran 78. Browser interrupt and complete-turn checks passed. Server deadlines remain independent.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_drain.py /path/to/chromium
+```
+
 ## Ready queue
 
 ### Temporal and annotation semantics
