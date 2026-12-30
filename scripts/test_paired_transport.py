@@ -11,6 +11,7 @@ class TransportEvidenceTest(unittest.TestCase):
         archives = {'assembly': 'session-assembly-2026-12-29',
                     'drain-late': 'drain-completion-2026-12-30',
                     'reset-limit': 'reset-deadline-2026-12-30',
+                    'wildcard': 'wildcard-port-2026-12-30',
                     'startup': 'session-initialization-2026-12-30'}
         for workload, label in archives.items():
             path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'

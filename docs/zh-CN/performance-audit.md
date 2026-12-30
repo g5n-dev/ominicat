@@ -1812,6 +1812,33 @@ python3 scripts/paired_workload.py reports/local/media.json --base reports/local
 python3 scripts/paired_workload.py reports/performance-audit/media-snapshots-2026-12-30/paired.json
 ```
 
+## 通配地址的临时端口
+
+Java 21 整合测试中，通配地址的 `/health` 曾收到 `404`，预期监听器在此路径应答 `200`。未追踪当时的套接字。本机对照在 macOS 26.3 arm64 上复现了端口重叠。保持 48 个回环监听器开启，通配地址绑定端口零 20000 次，Java 17.0.21.1 和 21.0.13.1 各有 48 次选中已占用端口。先用未连接的套接字获取系统候选端口，再关闭地址复用并显式绑定端口，两次运行重叠数均为零。[可选检查](../../validation/transport/WildcardPortCheck.java)仅比较自己分配的端口号，不发请求。SHA-256 `6c7e9db988663af3ed68d30f0f637200b523482b42691e29a58a3a40950cf79b`。其他系统的分配结果可能不同。
+
+选择候选端口后仍可能被抢占。最终显式绑定成功才获得端口。遇到 `BindException` 时总共最多尝试 32 个候选端口。固定端口、指定接口和其他错误保留单次尝试行为。测试制造一次真实回环冲突，用受控失败覆盖两种通配地址及尝试上限。原有 HTTP 状态与 WebSocket 升级断言未更改。
+
+[ListenerLifecycle](../../reports/performance-audit/wildcard-port-2026-12-30/paired.json) 对比 `2078994`（A）与本次修改（B）。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定堆 512 MiB。每场景 12 个独立 JVM，顺序为 ABBA、BAAB、ABBA。每进程预热 64 次再测量 192 次。每次使用已准备的配置及注册表，新建并启动服务端、检查端口、关闭并验证资源释放。首个时间点为就绪，完整耗时包含关闭。没有客户端连接。每侧为六个 JVM 的均值及范围，就绪 A/B 为三个区组比值的均值及范围。CPU 与分配量覆盖测量期间的整个进程。
+
+| 地址 | 就绪 A µs | 就绪 B µs | 就绪 A/B | 完整 µs | CPU µs | KiB/次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `loopback` | 280.56 [277.17–284.70] | 278.15 [274.54–282.52] | 1.01 [1.00–1.02] | 592.69 → 590.30 | 1279.64 → 1282.24 | 120.33 → 120.30 |
+| `wildcard` | 324.72 [319.12–332.29] | 337.50 [329.45–342.08] | 0.96 [0.95–0.97] | 636.39 → 650.17 | 1313.39 → 1329.90 | 120.39 → 121.00 |
+
+```sh
+git worktree add --detach reports/local/binding-base 20789942b896c8537a294ad75de7ed1517956b4f
+(cd reports/local/binding-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/wildcard.json --base reports/local/binding-base --collect wildcard
+python3 scripts/paired_transport.py reports/performance-audit/wildcard-port-2026-12-30/paired.json
+jar=ominicat-server/target/ominicat-server.jar
+classes=reports/local/port-classes
+mkdir -p "$classes"
+javac --release 17 -d "$classes" -cp "$jar" validation/transport/WildcardPortCheck.java
+java -cp "$jar:$classes" io.ominicat.server.WildcardPortCheck
+"$JAVA21_HOME/bin/java" -cp "$jar:$classes" io.ominicat.server.WildcardPortCheck
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

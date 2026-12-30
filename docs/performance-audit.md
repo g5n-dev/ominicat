@@ -1812,6 +1812,33 @@ python3 scripts/paired_workload.py reports/local/media.json --base reports/local
 python3 scripts/paired_workload.py reports/performance-audit/media-snapshots-2026-12-30/paired.json
 ```
 
+## Ephemeral wildcard listeners
+
+The wildcard-host integration check once received `404` for `/health` during a Java 21 run. The listener expected to handle that request returns `200` on this path. The failing socket was not traced. A local control reproduced overlapping port assignments on macOS 26.3 arm64. With 48 loopback listeners held open, 20000 wildcard binds to port zero selected a held port 48 times on each of Java 17.0.21.1 and 21.0.13.1. Asking the OS for a candidate on an unconnected socket and binding the explicit port with address reuse disabled had zero overlaps on both runs. The [optional check](../validation/transport/WildcardPortCheck.java) compares only port numbers it allocated and never sends requests. SHA-256 `6c7e9db988663af3ed68d30f0f637200b523482b42691e29a58a3a40950cf79b`. Other OS allocators may give different counts.
+
+A conflicting bind can still race candidate selection. Only the explicit wildcard bind establishes ownership. The runtime tries at most 32 candidates on `BindException`. Fixed ports, specific interfaces and other failures keep single-attempt behavior. Tests force one real loopback conflict, exercise both wildcard families with controlled failures and check the attempt limit. Existing HTTP status and WebSocket upgrade assertions are unchanged.
+
+[ListenerLifecycle](../reports/performance-audit/wildcard-port-2026-12-30/paired.json) compares `2078994` (A) with this change (B) on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. Each case uses 12 fresh JVMs in ABBA, BAAB, ABBA order. Each JVM warms up 64 times and measures 192 cycles. One cycle constructs the server from a prepared config and registry, starts it, checks its port, closes it and verifies resource release. The first timestamp is readiness. Complete includes shutdown. No clients connect. Means and ranges cover six JVMs per side. Readiness A/B gives the mean and range of the three block ratios. CPU and allocation cover the process during measured cycles.
+
+| Host | Ready A µs | Ready B µs | Ready A/B | Complete µs | CPU µs | KiB/cycle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `loopback` | 280.56 [277.17–284.70] | 278.15 [274.54–282.52] | 1.01 [1.00–1.02] | 592.69 → 590.30 | 1279.64 → 1282.24 | 120.33 → 120.30 |
+| `wildcard` | 324.72 [319.12–332.29] | 337.50 [329.45–342.08] | 0.96 [0.95–0.97] | 636.39 → 650.17 | 1313.39 → 1329.90 | 120.39 → 121.00 |
+
+```sh
+git worktree add --detach reports/local/binding-base 20789942b896c8537a294ad75de7ed1517956b4f
+(cd reports/local/binding-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/wildcard.json --base reports/local/binding-base --collect wildcard
+python3 scripts/paired_transport.py reports/performance-audit/wildcard-port-2026-12-30/paired.json
+jar=ominicat-server/target/ominicat-server.jar
+classes=reports/local/port-classes
+mkdir -p "$classes"
+javac --release 17 -d "$classes" -cp "$jar" validation/transport/WildcardPortCheck.java
+java -cp "$jar:$classes" io.ominicat.server.WildcardPortCheck
+"$JAVA21_HOME/bin/java" -cp "$jar:$classes" io.ominicat.server.WildcardPortCheck
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

@@ -353,6 +353,10 @@ Java 17 coverage and SBOM passed 672 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 674 tests and 512 stress seeds. Java 21 passed 44 focused tests. Tests compare the accepted image type grammar with the original pattern at every UTF-16 code unit and check 600 heap and direct buffer slices, mutation, mark, position, byte order and read-only isolation. Paired Linux collection remains separate.
 
+## Ephemeral wildcard listeners
+
+[Ephemeral wildcard listeners](performance-audit.md#ephemeral-wildcard-listeners) now use explicit exclusive binds on OS-selected candidates. While 48 loopback sockets were listening, the former wildcard bind had 48 overlaps in 20000 attempts per JVM version and the new path had zero on this macOS host. Startup to readiness took 324.72 → 337.50 µs. Fixed-port and interface-specific listeners keep one bind. Java 17 coverage and SBOM passed 678 tests and 512 stress seeds. Java 21 passed 80 focused tests. The optional OS check ran on both versions. Port assignment remains platform-dependent.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

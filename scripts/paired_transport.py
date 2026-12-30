@@ -15,6 +15,10 @@ TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'wildcard': dict(fixture='ListenerLifecycle', warmup=64, samples=192,
+                     cases={'loopback': 2, 'wildcard': 2},
+                     shared=[TRANSPORT + 'PipelineAssembly.java', CORE + 'spi/PluginRegistry.java'],
+                     added=[TRANSPORT + 'ListenerBinding.java'], helpers=[], classes=[]),
     'reset-limit': dict(fixture='ResetRoundTrip', warmup=1024, samples=4096,
                         cases={'disabled': 2, 'one': 2, 'sixteen': 2, 'cancel': 2, 'repeated': 5},
                         candidate_args=['deadline'],
