@@ -38,6 +38,14 @@ java -jar ominicat-server/target/ominicat-server.jar --config config/voice.yaml
 
 普通验证命令运行本地夹具，不需要提供方凭据。其中 `ConfiguredVoicePipelineTest` 使用真实套接字与三个本地 HTTP 端点，验证 WAV 输入、提示内容、SSE 文本、PCM 输出、重复最终结果门控与清理。它不调用付费提供方，也不能认证真实麦克风和扬声器的听感。
 
+[VoiceRecoveryTest](../../ominicat-server/src/test/java/io/ominicat/server/VoiceRecoveryTest.java) 加载示例的五个阶段，将提供方目标替换为本机回环夹具，只允许一个会话。测试分别让旧的 ASR JSON、聊天 SSE、合成 PCM 响应保持打开，在各阶段验证用户打断和缩短至 500 毫秒的读取空闲时限。测试逐字节核对替换 WAV，检查提示隔离、合成输入和 PCM 输出，核对两个轮次边界，并等待所有会话计数归零后才释放旧对端。详见[语音示例的超时与重置](configuration.md#语音示例的超时与重置)。
+
+以下命令保留示例中的 10 秒空闲期限，提供方仍使用本地回环。每次关闭均须达到空闲时限，并在测试连接的读取超时前完成。输出为从发送音频到收到关闭帧的间隔，包含前序正常阶段的耗时。
+
+```bash
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=VoiceRecoveryTest -Dsurefire.failIfNoSpecifiedTests=false -Dominicat.testVoiceExampleTimeout=true test
+```
+
 ## 流式与中断在这里的具体含义
 
 ### 转写与轮次边界

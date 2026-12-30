@@ -59,7 +59,7 @@
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "5b69450a498b4813282f417a5bfb939d57127a74d0045f3c72f5a34bb8286552"
+      "source_sha256": "51ea79702aff9f50e99a184063ffba60c18033643a08bab83a72426c9d920daa"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "32fd6145ebdfe14362e291d51bffe739df1f0b2d5bb2217762c94dfc83da0263"
+      "source_sha256": "4ab26c29da3262bdcabf145a3ac13b43acb61bc96278eba3524d71749da3bf76"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -114,7 +114,7 @@
     {
       "source": "docs/scenario-coverage.md",
       "translation": "docs/zh-CN/scenario-coverage.md",
-      "source_sha256": "a8736f4fe5ed891bbc83132d8fcf0f7159d4b41c312d792fa8aa38a376f112b0"
+      "source_sha256": "8d12dd9ec7201f44b917b8f7998a40ab2a9c590dbb76337b68e2634644bae9bf"
     },
     {
       "source": "docs/studio.md",
