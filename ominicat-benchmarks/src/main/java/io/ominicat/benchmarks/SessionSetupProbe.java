@@ -35,15 +35,21 @@ public final class SessionSetupProbe implements FrameSink {
         }
     }
 
-    private static void group(com.sun.management.ThreadMXBean bean, int count, boolean report) throws Exception {
+    private Pipeline build() {
+        var builder = Pipeline.builder();
+        for (int j = 0; j < 4; j++) builder.add(new Stage(j));
+        return builder.build();
+    }
+
+    private static void group(com.sun.management.ThreadMXBean bean, int count, boolean report,
+                              boolean includeBuild) throws Exception {
         long opened = 0, bytes = 0, joined = 0;
         for (int i = 0; i < count; i++) {
             var probe = new SessionSetupProbe();
-            var builder = Pipeline.builder();
-            for (int j = 0; j < 4; j++) builder.add(probe.new Stage(j));
-            Pipeline pipeline = builder.build();
+            Pipeline pipeline = includeBuild ? null : probe.build();
             long before = bean.getCurrentThreadAllocatedBytes();
             long started = System.nanoTime();
+            if (includeBuild) pipeline = probe.build();
             try (PipelineSession session = pipeline.openSession(OPTIONS, probe)) {
                 opened += System.nanoTime() - started;
                 long after = bean.getCurrentThreadAllocatedBytes();
@@ -76,7 +82,9 @@ public final class SessionSetupProbe implements FrameSink {
         if (bean == null || !bean.isThreadAllocatedMemorySupported() || !bean.isThreadAllocatedMemoryEnabled()) {
             throw new IllegalStateException("caller allocation counter required");
         }
-        group(bean, 300, false);
-        for (int i = 0; i < 5; i++) group(bean, 100, true);
+        boolean includeBuild = args.length == 1 && "build".equals(args[0]);
+        if (!includeBuild && args.length != 0) throw new IllegalArgumentException("unexpected argument");
+        group(bean, 300, false, includeBuild);
+        for (int i = 0; i < 5; i++) group(bean, 100, true, includeBuild);
     }
 }

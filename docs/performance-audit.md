@@ -1342,6 +1342,68 @@ for v in 17 21; do
 done
 ```
 
+## Pipeline construction
+
+`PipelineBuildProbe` reuses fixed stage instances and starts each build with an empty builder. The number is the total stage count. `build` constructs a synchronous pipeline. `mixed` ends with one asynchronous stage. The probe checks the first and last build for order, output identity or early rejection of direct calls. `first` also dispatches once per construction. `steady` reuses an already built pipeline. Both dispatch cases check exact order and one output on every invocation. Timings exclude plugin factories and threads.
+
+Baseline `a752089` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/pipeline-build-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `build-1` | 42.16 [41.25–42.68] | 24.24 [23.82–24.85] | 1.74× [1.71–1.77] | 472.00 → 200.00 |
+| `build-4` | 103.93 [103.06–105.45] | 46.91 [46.78–47.05] | 2.22× [2.21–2.22] | 944.00 → 288.00 |
+| `build-16` | 490.25 [486.59–493.89] | 193.82 [190.22–196.41] | 2.53× [2.51–2.56] | 3048.01 → 856.00 |
+| `build-64` | 5161.16 [5091.82–5225.34] | 933.12 [898.29–1001.20] | 5.53× [5.40–5.73] | 11424.06 → 3072.01 |
+| `mixed-4` | 94.69 [93.86–95.85] | 56.45 [55.83–57.44] | 1.68× [1.66–1.70] | 840.00 → 160.00 |
+| `mixed-64` | 5297.43 [5120.03–5555.14] | 739.11 [730.25–744.62] | 7.17× [7.01–7.48] | 11144.06 → 1264.01 |
+| `first-4` | 122.73 [120.36–124.66] | 61.93 [59.74–71.69] | 1.99× [1.85–2.06] | 1040.00 → 384.00 |
+| `first-64` | 5408.69 [5377.47–5436.51] | 1203.50 [1149.72–1217.50] | 4.50× [4.44–4.59] | 12944.07 → 4608.01 |
+| `steady-1` | 4.86 [4.33–5.26] | 5.03 [4.46–6.67] | 0.98× [0.82–1.07] | 0.00 → 0.00 |
+| `steady-4` | 13.18 [13.08–13.30] | 13.15 [13.03–13.26] | 1.00× [1.00–1.01] | 96.00 → 96.00 |
+| `steady-16` | 52.99 [52.74–53.48] | 53.11 [52.74–53.66] | 1.00× [0.99–1.00] | 384.00 → 384.00 |
+
+The builder checks identity without allocating a stream for each stage and records asynchronous capability at append time. Each build takes a fresh processor snapshot together with the current capability. The existing direct plan stays in place. In exploratory runs, a replacement retaining only the first link slowed a single-stage loop. Identity checks are still linear per insertion. Four-stage construction measured 2.22× [2.21–2.22] with 944 → 288 B/op. At 64 stages synchronous and mixed builds measured 5.53× [5.40–5.73] and 7.17× [7.01–7.48]. The synchronous build allocated 11424 → 3072 B/op. A four-stage build including first use measured 1.99× [1.85–2.06], and steady reuse 1.00× [1.00–1.01].
+
+Separate `build-64` JFR runs include startup, two warmup seconds and three measured seconds in the same JVM. The leading sampled CPU leaf changed from `ReferencePipeline.forEachWithCancel` (246 samples) to `Builder.add` (165). The largest sampled allocation weight moved from the array list spliterator to `DirectStage`. The two fixed-duration recordings included 35 → 50 collections and 29.24 → 38.90 ms of summed GC pause time. The faster build also completed more work during recording. The paired table measures allocation per construction.
+
+```sh
+git worktree add --detach reports/local/builder-base a75208935740ed2d1d94ee69cbd4763a99906263
+(cd reports/local/builder-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/builder.json --base reports/local/builder-base --collect builder
+python3 scripts/paired_workload.py reports/performance-audit/pipeline-build-2026-12-30/paired.json
+```
+
+### Building a chain and opening its session
+
+The [setup control](../reports/performance-audit/pipeline-build-2026-12-30/setup.json) uses the same two JARs and 12 fresh JVMs in the same order, with 300 warmups and five groups of 100 sessions per JVM. The timed operation includes constructing a new four-stage chain and opening a session. `callerBytes` counts only the calling thread through open, excluding worker allocations. `openNs` measures both steps. `joinedNs` also includes one request, finish, exact output, close-order and counter checks, and joining the worker thread. Times are converted from ns to µs. The columns use the same six-process and three-block summaries as above.
+
+| Metric | A | B | A/B |
+| --- | ---: | ---: | ---: |
+| `callerBytes` | 2200.00 [2200.00–2200.00] | 1328.00 [1328.00–1328.00] | 1.66 [1.66–1.66] |
+| `openNs` | 34.26 [32.94–35.55] | 31.63 [30.72–32.49] | 1.08 [1.06–1.12] |
+| `joinedNs` | 64.98 [62.83–67.26] | 61.79 [60.04–63.22] | 1.05 [1.03–1.08] |
+
+```sh
+python3 scripts/paired_session_setup.py reports/local/builder-setup.json --paired reports/local/builder.json --base reports/local/builder-base
+python3 scripts/paired_session_setup.py reports/performance-audit/pipeline-build-2026-12-30/setup.json --paired reports/performance-audit/pipeline-build-2026-12-30/paired.json
+```
+
+### Direct calls after construction
+
+The first complete block of the short trial showed `steady-1` moving from 4.54 to 5.57 ns. A [separate run](../reports/performance-audit/pipeline-steady-2026-12-30/paired.json) repeated all three prebuilt cases on the same host and JARs in 36 new JVMs. Warmup was increased from 3 × 500 ms to 16 × 500 ms. The five measurements per fork remained the same length. With all short blocks the one-stage mean was 4.86 → 5.03 ns, compared to 4.90 → 5.84 ns with longer warmup. The change in direction between blocks makes the timing inconclusive. The timer for these controls excludes construction.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `steady-1` | 4.90 [4.32–5.29] | 5.84 [4.60–9.31] | 0.86× [0.70–1.07] | 0.00 → 0.00 |
+| `steady-4` | 13.21 [13.16–13.25] | 13.16 [13.06–13.26] | 1.00× [1.00–1.01] | 96.00 → 96.00 |
+| `steady-16` | 53.31 [52.83–53.68] | 53.29 [53.01–53.76] | 1.00× [0.99–1.01] | 384.00 → 384.00 |
+
+```sh
+python3 scripts/paired_workload.py reports/local/builder-steady.json --base reports/local/builder-base --collect builder-steady
+python3 scripts/paired_workload.py reports/performance-audit/pipeline-steady-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

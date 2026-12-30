@@ -17,9 +17,9 @@ public final class Pipeline {
     private final DirectStage[] directStages;
     private final AtomicBoolean claimed = new AtomicBoolean();
 
-    private Pipeline(List<Processor> processors) {
+    private Pipeline(List<Processor> processors, boolean hasAsync) {
         this.processors = processors.toArray(Processor[]::new);
-        this.hasAsync = processors.stream().anyMatch(AsyncProcessor.class::isInstance);
+        this.hasAsync = hasAsync;
         // Prebind only immutable topology; request state always belongs to a fresh invocation.
         this.directStages = hasAsync ? null : new DirectStage[this.processors.length];
         if (directStages != null) {
@@ -198,17 +198,21 @@ public final class Pipeline {
     /** Mutable builder; each build takes a snapshot of the current stage list. */
     public static final class Builder {
         private final List<Processor> processors = new ArrayList<>();
+        private boolean hasAsync;
         private Builder() { }
         /** Append a privately owned processor; duplicate identities in a chain are rejected. */
         public Builder add(Processor processor) {
             Objects.requireNonNull(processor, "processor");
-            if (processors.stream().anyMatch(existing -> existing == processor)) {
-                throw new IllegalArgumentException("each pipeline stage must own a distinct processor instance");
+            for (int i = 0; i < processors.size(); i++) {
+                if (processors.get(i) == processor) {
+                    throw new IllegalArgumentException("each pipeline stage must own a distinct processor instance");
+                }
             }
             processors.add(processor);
+            if (processor instanceof AsyncProcessor) hasAsync = true;
             return this;
         }
         /** Construct the chain. */
-        public Pipeline build() { return new Pipeline(processors); }
+        public Pipeline build() { return new Pipeline(processors, hasAsync); }
     }
 }
