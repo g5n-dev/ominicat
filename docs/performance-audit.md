@@ -786,12 +786,39 @@ python3 scripts/paired_workload.py reports/local/utterance.json --base reports/l
 python3 scripts/paired_workload.py reports/performance-audit/transcription-upload-2026-12-30/paired.json
 ```
 
+## Outbound media encoding
+
+`WireEncodeProbe` builds one outbound text WebSocket frame, applies the message byte limit, compares the full Netty buffer to a reference and releases it. Each side loads its own server codec and Netty implementation through method handles. Accepted payloads use the exact encoded size as the limit. The envelope carries 640 bytes of audio. The rejected cases use a 64 KiB image or 65536 ASCII characters at a 1024-byte limit. Inputs and reference messages are prepared outside timing. These are encoding costs, excluding the socket and network.
+
+Baseline `7c3b096` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/outbound-frames-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 201.21 [197.25–204.08] | 201.77 [198.76–203.42] | 1.00× [0.98–1.02] | 1088.00 → 1088.00 |
+| `unicode` | 4539.20 [4447.54–4657.30] | 4635.62 [4313.83–4766.16] | 0.98× [0.95–1.01] | 9400.05 → 9400.05 |
+| `audio-640` | 1725.37 [1693.50–1751.14] | 1202.66 [1185.07–1213.42] | 1.43× [1.42–1.46] | 9576.02 → 2104.01 |
+| `audio-32k` | 70926.82 [69567.84–72542.00] | 52121.65 [51841.19–52421.93] | 1.36× [1.35–1.39] | 471112.83 → 81049.77 |
+| `image-64k` | 169396.78 [167052.71–171126.53] | 111373.81 [106172.71–114701.37] | 1.52× [1.47–1.59] | 1159162.01 → 160419.58 |
+| `envelope` | 2164.92 [2129.03–2185.28] | 1538.25 [1528.47–1546.95] | 1.41× [1.40–1.41] | 10688.03 → 3048.02 |
+| `reject-64k` | 107751.16 [105927.46–108755.55] | 4.43 [4.42–4.44] | 24331.92× [24021.16–24538.20] | 547310.60 → 0.00 |
+| `transcript` | 613.32 [591.93–633.75] | 609.44 [583.40–645.43] | 1.01× [0.98–1.03] | 2760.01 → 2760.01 |
+| `reject-text` | 72883.79 [72232.01–73498.34] | 3.20 [3.16–3.24] | 22808.58× [22561.83–22991.16] | 263100.86 → 0.00 |
+
+The codec streams immutable buffer contents to the JSON writer. The adapter first checks the minimum base64 length, then wraps the exact UTF-8 array for media. Metadata with surrogate code units keeps the original text path to preserve Netty bytes. The transport still checks generation and reserves output under its ordering lock. Plain text and Unicode controls measured 1.00× [0.98–1.02] and 0.98× [0.95–1.01]. For accepted input the 640-byte audio, 32 KiB audio, 64 KiB image and wrapped audio cases measured 1.43× [1.42–1.46], 1.36× [1.35–1.39], 1.52× [1.47–1.59] and 1.41×. Image allocation changed by 1132 → 157 KiB/op. Early image rejection measured 24331.92× [24021.16–24538.20] with 547311 → 0 B/op. Early text rejection measured 22808.58×. Neither rejection ratio measures delivery.
+
+```sh
+git worktree add --detach reports/local/wire-base 7c3b0962a114a8f836a48ce71682248325c6d4a8
+(cd reports/local/wire-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/wire.json --base reports/local/wire-base --collect wire
+python3 scripts/paired_workload.py reports/performance-audit/outbound-frames-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
 | --- | --- | --- |
 | Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
-| Outbound wire representations | [Frame encoding](../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java) creates a JSON tree, Base64 data and a string before the [transport](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) measures UTF-8 bytes and creates the network frame. | Isolate text/audio/image encoding before trying an internal byte-oriented path. Preserve public encoding, Unicode, exact byte limits, ordering and buffer release. Keep immutable input snapshots. |
 | Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
 
 ## Acceptance and follow-up

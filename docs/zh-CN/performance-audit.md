@@ -786,12 +786,39 @@ python3 scripts/paired_workload.py reports/local/utterance.json --base reports/l
 python3 scripts/paired_workload.py reports/performance-audit/transcription-upload-2026-12-30/paired.json
 ```
 
+## 出站媒体编码
+
+`WireEncodeProbe` 创建一条出站文本 WebSocket 帧，应用消息字节上限，比对完整 Netty 缓冲区并释放它。两侧均通过方法句柄调用各自服务端的编解码器与 Netty 实现。通过的用例以实际编码长度为上限。信封携带 640 字节音频。拒绝用例包括 64 KiB 图像和 65536 个 ASCII 字符，消息上限为 1024 字节。输入及参照消息在计时外准备。测量只涵盖编码成本，不含套接字与网络。
+
+基线 `7c3b096`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/outbound-frames-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 201.21 [197.25–204.08] | 201.77 [198.76–203.42] | 1.00× [0.98–1.02] | 1088.00 → 1088.00 |
+| `unicode` | 4539.20 [4447.54–4657.30] | 4635.62 [4313.83–4766.16] | 0.98× [0.95–1.01] | 9400.05 → 9400.05 |
+| `audio-640` | 1725.37 [1693.50–1751.14] | 1202.66 [1185.07–1213.42] | 1.43× [1.42–1.46] | 9576.02 → 2104.01 |
+| `audio-32k` | 70926.82 [69567.84–72542.00] | 52121.65 [51841.19–52421.93] | 1.36× [1.35–1.39] | 471112.83 → 81049.77 |
+| `image-64k` | 169396.78 [167052.71–171126.53] | 111373.81 [106172.71–114701.37] | 1.52× [1.47–1.59] | 1159162.01 → 160419.58 |
+| `envelope` | 2164.92 [2129.03–2185.28] | 1538.25 [1528.47–1546.95] | 1.41× [1.40–1.41] | 10688.03 → 3048.02 |
+| `reject-64k` | 107751.16 [105927.46–108755.55] | 4.43 [4.42–4.44] | 24331.92× [24021.16–24538.20] | 547310.60 → 0.00 |
+| `transcript` | 613.32 [591.93–633.75] | 609.44 [583.40–645.43] | 1.01× [0.98–1.03] | 2760.01 → 2760.01 |
+| `reject-text` | 72883.79 [72232.01–73498.34] | 3.20 [3.16–3.24] | 22808.58× [22561.83–22991.16] | 263100.86 → 0.00 |
+
+编解码器将不可变缓冲区内容交给 JSON 写入器。适配器先检查 base64 最小长度，再将媒体的精确 UTF-8 数组包装为出站帧。含代理项的元数据沿用原文本路径，以保留 Netty 字节。传输层继续在负责排序的锁内核对代际并预留输出。普通文本和 Unicode 对照分别为 1.00× [0.98–1.02] 与 0.98× [0.95–1.01]。成功编码的 640 字节音频、32 KiB 音频、64 KiB 图像与带信封音频分别测得 1.43× [1.42–1.46]、1.36× [1.35–1.39]、1.52× [1.47–1.59] 和 1.41×。图像分配量为 1132 → 157 KiB/op。提前拒绝超限图像测得 24331.92× [24021.16–24538.20]，分配量为 547311 → 0 B/op。提前拒绝超限文本测得 22808.58×。两项拒绝路径的加速比都不代表交付速度。
+
+```sh
+git worktree add --detach reports/local/wire-base 7c3b0962a114a8f836a48ce71682248325c6d4a8
+(cd reports/local/wire-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/wire.json --base reports/local/wire-base --collect wire
+python3 scripts/paired_workload.py reports/performance-audit/outbound-frames-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
 | --- | --- | --- |
 | 会话／异步调用分配 | [会话派发](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)仍使用捕获的续接对象和作用域接收器。上方仅针对直接调用的表示变更没有改变该路径；单凭采样不能得到每操作分配量。 | 匹配的普通帧／信封外部回调探针，保留有界工作、取消、代次栅栏和引用释放，并采集配对耗时／分配证据。不能将直接调用结果扩展到这些路径；媒体构造也需要独立探针。 |
-| 出站线协议中间表示 | [帧编码](../../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java)创建 JSON 树、Base64 与字符串，随后[传输层](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)计算 UTF-8 字节并创建网络帧。 | 先隔离文本／音频／图像编码，再试内部字节输出路径。保留公开编码、Unicode、精确字节上限、顺序和缓冲释放；保留不可变输入快照。 |
 | 传输刷出合并 | [传输写入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)仍逐条刷出输出。 | 分别测量单条及突发流量。保持输出顺序和字节预留，检查单帧尾延迟。 |
 
 ## 验收与后续

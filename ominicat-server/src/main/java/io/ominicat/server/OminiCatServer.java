@@ -2,7 +2,6 @@ package io.ominicat.server;
 
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.Unpooled;
-import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
@@ -500,26 +499,25 @@ public final class OminiCatServer implements AutoCloseable {
 
         private void sendOutput(Frame frame, OutputKind kind) throws IOException {
             ActivityJournal.Description description = activity == null ? null : ActivityJournal.describe(frame);
-            send(codec.encode(frame), description, kind);
-        }
-
-        private void send(String message) {
-            send(message, null, OutputKind.CONTROL);
-        }
-
-        private void send(String message, ActivityJournal.Description description, OutputKind kind) {
             if (terminating.get()) {
                 recordOutputFailure(description, "closed");
                 return;
             }
-            int size = ByteBufUtil.utf8Bytes(message);
-            if (size > config.maxFrameBytes()) {
+            send(OutboundFrames.encode(codec, frame, config.maxFrameBytes()), description, kind);
+        }
+
+        private void send(String message) {
+            if (!terminating.get()) send(OutboundFrames.text(message, config.maxFrameBytes()), null, OutputKind.CONTROL);
+        }
+
+        private void send(TextWebSocketFrame message, ActivityJournal.Description description, OutputKind kind) {
+            if (message == null) {
                 synchronized (outputLock) {
                     if (canSubmitOutput(kind, description)) rejectOutputCapacity(description);
                 }
                 return;
             }
-            sendFrame(new TextWebSocketFrame(message), size, description, kind);
+            sendFrame(message, message.content().readableBytes(), description, kind);
         }
 
         // Called under outputLock, which also orders WebSocket interrupt commands.
