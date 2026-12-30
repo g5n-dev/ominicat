@@ -15,6 +15,14 @@ TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'drain-late': dict(fixture='SessionRoundTrip', warmup=64, samples=192,
+                       cases={'one': 4, 'four': 4, 'sixteen': 4, 'delay': 4}, flags=['drain'],
+                       shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'PipelineAssembly.java',
+                               CORE + 'PipelineSession.java', CORE + 'WorkerThreads.java'],
+                       changed=[TRANSPORT + 'SessionDeadline.java'], added=[],
+                       helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+                       classes=['SessionRoundTrip$CountingFactory.class', 'SessionRoundTrip$CountingFactory$1.class',
+                                'RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
     'startup': dict(fixture='SessionRoundTrip', warmup=64, samples=192,
                     cases={'one': 4, 'four': 4, 'sixteen': 4, 'delay': 4}, candidate_args=['deadline'],
                     shared=[TRANSPORT + 'FrameCodec.java', CORE + 'spi/PluginRegistry.java',
@@ -61,7 +69,8 @@ def collect(base, workload):
             for block, side in schedule(MATRIX):
                 jar = (base if side == 'A' else ROOT) / SERVER
                 cp = os.pathsep.join([str(jar), tmp])
-                cmd = ['java', *HEAP, '-cp', cp, 'io.ominicat.server.' + spec['fixture'], case]
+                cmd = ['java', *HEAP, '-cp', cp, 'io.ominicat.server.' + spec['fixture'], case,
+                       *spec.get('flags', [])]
                 if side == 'B':
                     cmd.extend(spec.get('candidate_args', []))
                 result = parse_json(case, subprocess.check_output(cmd, text=True, timeout=120))

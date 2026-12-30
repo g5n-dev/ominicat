@@ -90,6 +90,8 @@ After upgrade an optional `initializationTimeoutSeconds` budget covers processor
 
 The optional `drainTimeoutSeconds` applies only to an accepted `end`. Expiry requests cancellation and a WebSocket `1011` close, even when pings keep the connection active. With the default `0`, the server sets no drain timer. Idle and output limits remain independent.
 
+Once this limit expires the server rejects new pipeline output. It preserves the order of writes already submitted before expiry. Delayed transport alone does not turn a timely completion into a drain failure.
+
 After the WebSocket upgrade, pings and transport deadlines remain active while processors are being created. Early input uses the same bounded FIFO. A full FIFO can reject `end`, so retry after it drains. An accepted `end` starts the configured drain clock immediately, including remaining construction time. A turn `interrupt` invalidates old input while construction continues. Closing the session also interrupts the factory.
 
 Cancellation scopes are `request`, `turn` and `session`. The linear WebSocket driver does not maintain an owned request/turn index and does not broaden a scoped `cancel` into an unconditional session interruption. Use `interrupt` for the transport's implemented interruption behavior. Identity fields do not permit cancelling a different socket's work.

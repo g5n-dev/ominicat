@@ -17,9 +17,11 @@ final class SessionDeadline {
         alarm = loop.schedule(expire, seconds, TimeUnit.SECONDS);
     }
 
+    boolean expired() { return System.nanoTime() - expires >= 0; }
+
     /** A delayed event loop cannot grant another stage or admit a late result. */
     void check() {
-        if (System.nanoTime() - expires >= 0) abort();
+        if (expired()) abort();
     }
 
     void complete() {
