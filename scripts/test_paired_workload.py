@@ -255,6 +255,7 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'deadline': ('body-deadline-2026-12-30', 6),
             'cancel-cycle': ('cancellation-reset-2026-12-30', 4),
             'registry': ('plugin-creation-2026-12-30', 6),
             'response': ('buffered-response-2026-12-29', 8),

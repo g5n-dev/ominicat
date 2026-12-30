@@ -21,6 +21,7 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
     private final ReentrantLock stateLock = new ReentrantLock();
     private final Condition readable = stateLock.newCondition();
     private final long idleNanos;
+    private final BodyDeadline deadline;
     private Flow.Subscription subscription;
     private boolean outstanding, terminal, closed;
     private List<ByteBuffer> pending;
@@ -28,7 +29,10 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
     private ByteBuffer current;
     private IOException failure;
 
-    PublisherInputStream(int idleMillis) {
+    PublisherInputStream(int idleMillis) { this(idleMillis, null); }
+
+    PublisherInputStream(int idleMillis, BodyDeadline deadline) {
+        this.deadline = deadline;
         idleNanos = TimeUnit.MILLISECONDS.toNanos(idleMillis);
     }
 
@@ -104,11 +108,12 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
         return length == 0 ? 0 : readBody(bytes, offset, length);
     }
 
-    // Start the clock on the first unmet read. Buffered bytes and EOF do not
-    // need a clock read. Empty batches and wakeups never replenish this budget.
+    // The hard clock runs even over buffered bytes and EOF. The idle clock
+    // starts only on an unmet read and survives empty batches and wakeups.
     private int readBody(byte[] bytes, int offset, int length) throws IOException {
         long started = 0;
         boolean waiting = false;
+        boolean hardExpired;
         try {
             while (true) {
                 Flow.Subscription active;
@@ -116,10 +121,13 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
                 try {
                     if (closed) throw new IOException("provider response closed");
                     if (Thread.interrupted()) throw new InterruptedException();
-                    long budget = idleNanos;
-                    if (waiting) {
-                        budget -= System.nanoTime() - started;
-                        if (budget <= 0) break;
+                    long now = waiting || deadline != null ? System.nanoTime() : 0;
+                    long hardLeft = deadline == null ? Long.MAX_VALUE : deadline.remaining(now);
+                    long idleLeft = idleNanos == 0 ? Long.MAX_VALUE : idleNanos - (waiting ? now - started : 0);
+                    long budget = Math.min(hardLeft, idleLeft);
+                    if (budget <= 0) {
+                        hardExpired = hardLeft <= idleLeft;
+                        break;
                     }
                     if (advance()) return copy(bytes, offset, length);
                     if (terminal) {
@@ -127,11 +135,11 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
                         return -1;
                     }
                     if (idleNanos != 0 && !waiting) {
-                        started = System.nanoTime();
+                        started = deadline == null ? System.nanoTime() : now;
                         waiting = true;
                     }
                     if (subscription == null || outstanding) {
-                        if (idleNanos == 0) readable.await();
+                        if (budget == Long.MAX_VALUE) readable.await();
                         else readable.awaitNanos(budget);
                         continue;
                     }
@@ -146,6 +154,7 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
             try { throw abort(interruption); }
             finally { Thread.currentThread().interrupt(); }
         }
+        if (hardExpired) throw abort(new IOException("provider response deadline exceeded"));
         throw abort(new HttpTimeoutException("provider response body idle timeout"));
     }
 

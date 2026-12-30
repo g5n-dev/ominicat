@@ -20,6 +20,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /** Shared connection pool, finite response budget and body deadline for compatible HTTP APIs. */
 final class CompatibleClient {
@@ -67,7 +68,8 @@ final class CompatibleClient {
                 .header("Content-Type", contentType).POST(HttpRequest.BodyPublishers.ofByteArray(body));
         if (key != null && !key.isBlank()) request.header("Authorization", "Bearer " + key);
         HttpResponse<Flow.Publisher<List<ByteBuffer>>> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofPublisher());
-        PublisherInputStream stream = new PublisherInputStream(bodyIdleTimeoutMillis);
+        var budget = new BodyDeadline(timeout);
+        PublisherInputStream stream = new PublisherInputStream(bodyIdleTimeoutMillis, budget);
         try { response.body().subscribe(stream); }
         catch (RuntimeException | Error failure) {
             try { stream.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
@@ -77,12 +79,12 @@ final class CompatibleClient {
             stream.close();
             throw new ProviderException("provider returned HTTP " + response.statusCode(), response.statusCode());
         }
-        AtomicBoolean expired = new AtomicBoolean();
+        // The scheduled close also releases the HTTP exchange while downstream
+        // is busy. Readers enforce the same clock even if this task runs late.
         ScheduledFuture<?> deadline = DEADLINES.schedule(() -> {
-            expired.set(true);
             try { stream.close(); } catch (IOException ignored) { /* best effort deadline */ }
-        }, timeout.toMillis(), TimeUnit.MILLISECONDS);
-        return new Response(stream, deadline, maxBytes, expired, lengthHint(response));
+        }, budget.remaining(System.nanoTime()), TimeUnit.NANOSECONDS);
+        return new Response(stream, deadline, maxBytes, budget, lengthHint(response));
     }
 
     private int lengthHint(HttpResponse<?> response) {
@@ -94,16 +96,19 @@ final class CompatibleClient {
         }
     }
 
-    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired,
+    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, BooleanSupplier expired,
                     int lengthHint) implements AutoCloseable {
         Response { stream = new BudgetedInputStream(stream, maxBytes); }
+        Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired, int lengthHint) {
+            this(stream, deadline, maxBytes, expired::get, lengthHint);
+        }
         Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired) {
             this(stream, deadline, maxBytes, expired, -1);
         }
         Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes) {
-            this(stream, deadline, maxBytes, new AtomicBoolean());
+            this(stream, deadline, maxBytes, () -> false, -1);
         }
-        boolean timedOut() { return expired.get(); }
+        boolean timedOut() { return expired.getAsBoolean(); }
 
         byte[] bytes() throws IOException {
             // A length hint limits reallocations, never the required reads. Avoid reserving

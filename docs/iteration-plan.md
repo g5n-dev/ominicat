@@ -189,6 +189,12 @@ Java 17 coverage and SBOM passed 565 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 569 tests and 512 stress seeds. Java 21 passed 80 focused tests.
 
+## Response deadlines during delayed cancellation
+
+[Response deadlines during delayed cancellation](performance-audit.md#response-deadlines-during-delayed-cancellation) enforces the hard body limit independently of the scheduled close. All four previously failing loopback cases now pass. No timeout setting or retry policy changed. Across 72 JMH forks, normal loopback exchanges with 128 chat deltas or 48000 speech bytes measured 0.97× and 1.00×.
+
+Java 17 coverage and SBOM passed 573 tests and 512 stress seeds. Java 21 passed 72 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
