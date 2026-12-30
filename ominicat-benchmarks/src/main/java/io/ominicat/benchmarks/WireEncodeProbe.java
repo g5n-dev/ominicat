@@ -24,7 +24,7 @@ import org.openjdk.jmh.annotations.TearDown;
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WireEncodeProbe {
-    @Param({"text", "unicode", "audio-640", "audio-32k", "image-64k", "envelope", "reject-64k", "transcript", "reject-text",
+    @Param({"text", "bilingual", "unicode", "audio-640", "audio-32k", "image-64k", "envelope", "reject-64k", "transcript", "reject-text",
             "ascii-64k", "cjk-64k", "text-envelope", "reject-utf8"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
@@ -65,6 +65,7 @@ public class WireEncodeProbe {
             case "cjk-64k" -> new Frame.Text("中文".repeat(10_922));
             case "text-envelope" -> new FrameEnvelope(new Frame.Text("turn-1"), "a", "s", "t", "c", "", 1, 2, 3);
             case "reject-utf8" -> new Frame.Text("语言".repeat(256));
+            case "bilingual" -> new Frame.Text("Ready 准备好了 🌏");
             case "text" -> new Frame.Text("A short message");
             case "unicode" -> new Frame.Text("混合 😀\n café \"".repeat(64));
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);

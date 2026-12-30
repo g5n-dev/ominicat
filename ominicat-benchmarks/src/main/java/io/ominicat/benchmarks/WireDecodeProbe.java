@@ -24,7 +24,7 @@ import org.openjdk.jmh.annotations.TearDown;
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WireDecodeProbe {
-    @Param({"text", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k",
+    @Param({"text", "bilingual", "escaped", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k",
             "image-envelope", "escape-64k", "many-values"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
@@ -57,6 +57,8 @@ public class WireDecodeProbe {
         index = lookup.findVirtual(buffer, "readerIndex", MethodType.methodType(int.class))
                 .asType(MethodType.methodType(int.class, Object.class));
         expected = switch (scenario) {
+            case "escaped" -> new Frame.Text("Quote \"x\"\n");
+            case "bilingual" -> new Frame.Text("Ready 准备好了 🌏");
             case "text" -> new Frame.Text("short message");
             case "transcript" -> new Frame.Transcript("你好，测试", "agent", 0, 1, true, 0.75);
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);

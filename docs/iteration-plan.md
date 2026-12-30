@@ -367,6 +367,12 @@ Java 17 coverage and SBOM passed 682 tests and 512 stress seeds. Java 21 passed 
 
 [Large unescaped ASCII fields](performance-audit.md#large-unescaped-ascii-fields) can skip intermediate character arrays. Tests cover lengths around 65536, escaped names and values, sliced, direct and composite buffers, every ASCII control, missing terminators and trailing documents. Java 17 coverage and SBOM passed 684 tests with 512 stress seeds. Java 21 passed 80 focused tests. Across 108 JVMs the 64 KiB image measured 1.42× [1.41–1.43] and allocated 514 → 386 KiB/op. The long plain text measured 1.58× [1.54–1.60] with 257 → 129 KiB/op.
 
+## Canonical plain text frames
+
+[Canonical plain text frames](performance-audit.md#canonical-plain-text-frames) use an exact spelling check shared by the transport adapters. Tests compare byte limits and round trips for every low byte and 1000 generated strings. A separate scalar oracle checks all 65536 adjacent byte pairs at each of eight offsets, including a split buffer and a pair across words. Other checks cover composite buffers, invalid controls, trailing values and duplicate keys. Across 216 JVMs, short bilingual reads measured 1.97× [1.84–2.18] and writes 3.55× [3.44–3.64]. A final escape on a large input measured 1.00× [0.99–1.01]. The largest mean increase was 5.8% for `escaped`. The largest mean increase was 1.6% for `audio-640`.
+
+Java 17 coverage and SBOM passed 688 tests and 512 stress seeds. Java 21 passed 84 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

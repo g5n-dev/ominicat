@@ -116,7 +116,7 @@ The example illustrates the shape; actual fields depend on the plugin. The type 
 
 The server writes the bundled `EvaluationFrame` and `StepFlowProcessor.StepEvent` values directly inside `data`. Class identity selects this path. Other plugins, including types with the same simple name, retain the default `FrameCodec` JSON tree conversion. Output shape and byte limits are unchanged.
 
-The server parses ASCII messages of at least 512 bytes directly from the readable bytes of the WebSocket frame. Other inputs use the existing Netty text conversion. Both paths apply the same JSON constraints and frame validation. Returned media owns its bytes after the network buffer is released.
+A plain text frame in the exact form `{"type":"text","text":"hello"}` can be read and written directly. The server checks the entire prefix, body and suffix. This path excludes raw controls, backslashes, quotes in the value, extra fields and trailing data. Other spellings still use the JSON codec. For that path, the server reads ASCII messages of at least 512 bytes from the WebSocket buffer and uses Netty text conversion for the rest. The wire limits and JSON rules are unchanged. Returned media owns its bytes after the network buffer is released.
 
 ## Limits and error handling
 
