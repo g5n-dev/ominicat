@@ -49,6 +49,24 @@ class PcmUtteranceTest {
         check(new byte[] {9, 7}, audio.drainMultipart("模型", "fixture", 16000, 1));
     }
 
+    @Test void nonzeroSourcePositionsSurvivePartialAndFullBlocks() {
+        var audio = new PcmUtterance();
+        byte[] expected = new byte[3076];
+        new Random(17).nextBytes(expected);
+        int offset = 0;
+        for (int count : new int[] {2, 1280, 126, 1024, 644}) {
+            var direct = ByteBuffer.allocateDirect(count + 13);
+            direct.position(7).put(expected, offset, count).flip().position(7);
+            var view = direct.asReadOnlyBuffer();
+            audio.append(view);
+            assertEquals(7, view.position());
+            assertEquals(7 + count, view.limit());
+            offset += count;
+        }
+        assertEquals(expected.length, offset);
+        check(expected, audio.drainMultipart("模型", "fixture", 16000, 1));
+    }
+
     @Test void configuredMaximumRetainsEveryByteAcrossBlockBoundaries() {
         var audio = new PcmUtterance();
         byte[] expected = new byte[16 * 1024 * 1024];

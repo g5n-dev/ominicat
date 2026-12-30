@@ -110,6 +110,9 @@ WORKLOADS = {
 }
 
 
+# Recheck every original upload case with 10 ms PCM and mixed fragmentation controls.
+WORKLOADS['utterance'] = dict(WORKLOADS['upload'], scenarios=[
+    'append-tiny', 'append-320', 'append-640', 'append-mixed', 'append-large', 'post-short', 'post-long', 'post-limit'])
 WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
                            shared=[BODY + name + '.java' for name in ('SseLines', 'CompatibleClient', 'BodyDeadline')])
 # Repeat the original HTTP comparison from before independent deadline enforcement.

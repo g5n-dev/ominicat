@@ -14,30 +14,36 @@ final class PcmUtterance {
     private static final byte[] FORMAT = "WAVEfmt ".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] DATA = "data".getBytes(StandardCharsets.US_ASCII);
     private List<ByteBuffer> blocks = new ArrayList<>();
-    private ByteBuffer tail;
+    private byte[] tail;
+    private int used;
     private int size;
 
     int size() { return size; }
 
-    /** Take ownership of a private read-only view from an immutable audio frame. */
+    /** Borrow an immutable frame view without changing its position or limit. */
     void append(ByteBuffer samples) {
-        size += samples.remaining();
+        int start = samples.position();
+        int length = samples.remaining();
+        size += length;
         if (tail != null) {
-            int count = Math.min(tail.remaining(), samples.remaining());
-            int limit = samples.limit();
-            tail.put(samples.limit(samples.position() + count));
-            samples.limit(limit);
-            if (!tail.hasRemaining()) {
-                blocks.add(tail.flip());
+            int count = Math.min(BLOCK_BYTES - used, length);
+            samples.get(start, tail, used, count);
+            used += count;
+            start += count;
+            length -= count;
+            if (used == BLOCK_BYTES) {
+                blocks.add(ByteBuffer.wrap(tail));
                 tail = null;
+                used = 0;
             }
         }
-        // Every retained block covers at least 512 bytes. Even two-byte frames
-        // therefore need at most one partially occupied block per track.
-        if (samples.remaining() >= BLOCK_BYTES) blocks.add(samples);
-        else if (samples.hasRemaining()) {
-            tail = ByteBuffer.allocate(BLOCK_BYTES);
-            tail.put(samples);
+        // Bound metadata even for two-byte inputs. Each saved view accounts for
+        // at least one full block, with at most one partial block per track.
+        if (length >= BLOCK_BYTES) blocks.add(samples.slice(start, length));
+        else if (length > 0) {
+            tail = new byte[BLOCK_BYTES];
+            samples.get(start, tail, 0, length);
+            used = length;
         }
     }
 
@@ -60,6 +66,7 @@ final class PcmUtterance {
         if (size == 0) return;
         blocks = new ArrayList<>();
         tail = null;
+        used = 0;
         size = 0;
     }
 
@@ -70,6 +77,6 @@ final class PcmUtterance {
                 .putShort((short) (channels * 2)).putShort((short) 16)
                 .put(DATA).putInt(size);
         for (ByteBuffer block : blocks) out.put(block);
-        if (tail != null) out.put(tail.flip());
+        if (tail != null) out.put(tail, 0, used);
     }
 }

@@ -35,7 +35,7 @@ import org.openjdk.jmh.annotations.TearDown;
 public class TranscriptionUploadProbe implements FrameSink {
     private static final Frame END = new Frame.Control(Frame.Signal.TURN_END);
     private static final byte[] REPLY = "{\"text\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
-    @Param({"append-tiny", "append-640", "append-large", "post-short", "post-long", "post-limit"})
+    @Param({"append-tiny", "append-320", "append-640", "append-mixed", "append-large", "post-short", "post-long", "post-limit"})
     public String scenario;
     private final AtomicInteger requests = new AtomicInteger();
     private final AtomicReference<Throwable> failed = new AtomicReference<>();
@@ -50,11 +50,13 @@ public class TranscriptionUploadProbe implements FrameSink {
     @Setup(Level.Trial) public void open() throws Exception {
         int size = switch (scenario) {
             case "append-tiny" -> 2;
+            case "append-320", "append-mixed" -> 320;
             case "append-large", "post-limit" -> 65536;
             default -> 640;
         };
         int count = switch (scenario) {
             case "append-tiny" -> 16000;
+            case "append-mixed" -> 1000;
             case "append-large", "post-limit" -> 256;
             case "post-short" -> 50;
             default -> 500;
@@ -64,9 +66,14 @@ public class TranscriptionUploadProbe implements FrameSink {
         expected = new byte[size * count];
         received = new byte[expected.length + 4096];
         new Random(0x1a432L).nextBytes(expected);
+        int[] sizes = scenario.equals("append-mixed") ? new int[]{2, 318, 640, 320} : new int[]{size};
+        int offset = 0;
         for (int i = 0; i < count; i++) {
-            frames[i] = new Frame.Audio(ByteBuffer.wrap(expected, i * size, size), 16000, 1);
+            int bytes = sizes[i % sizes.length];
+            frames[i] = new Frame.Audio(ByteBuffer.wrap(expected, offset, bytes), 16000, 1);
+            offset += bytes;
         }
+        if (offset != expected.length) throw new AssertionError("incorrect frame layout");
         fixture = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
         fixture.createContext("/v1/audio/transcriptions", this::receive);
         fixture.start();
