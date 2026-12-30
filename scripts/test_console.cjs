@@ -205,13 +205,13 @@ async function harness(options = {}) {
     constructor() { super(); this.state = options.resume ? 'suspended' : 'running'; this.sampleRate = 48000; this.destination = {}; this.nodes = []; contexts.push(this);
       this.audioWorklet = {addModule: () => { const operation = deferred(); modules.push(operation); if (!options.delayModule) operation.resolve(); return operation.promise; }}; }
     get currentTime() { return time.now / 1000; }
-    resume() { return options.resume?.promise ?? Promise.resolve(); }
+    resume() { this.resumeCalls = (this.resumeCalls || 0) + 1; return options.resume?.promise ?? Promise.resolve(); }
     close() { this.state = 'closed'; return Promise.resolve(); }
     node(extra = {}) { const node = {connect() {}, disconnect() { this.disconnected = true; }, ...extra}; this.nodes.push(node); return node; }
     createMediaStreamSource(stream) { return this.node({mediaStream: stream}); }
     createGain() { return this.node({gain: {value: 1}}); }
     createBuffer(channels, length, rate) { return {duration: length / rate, getChannelData: () => new Float32Array(length)}; }
-    createBufferSource() { return this.node({start() { this.started = true; }, stop() { this.stopped = true; this.onended?.(); }}); }
+    createBufferSource() { return this.node({start(when) { this.started = true; this.when = when; }, stop() { this.stopped = true; this.onended?.(); }}); }
   }
   class Worklet extends Events {
     constructor(context) { super(); this.context = context; this.port = new Events(); this.port.start = () => {}; this.port.postMessage = () => {}; this.port.close = () => { this.port.closed = true; }; worklets.push(this); }
@@ -320,6 +320,146 @@ test('local YAML draft preserves the configured drain deadline and tolerates old
     assert.match(yaml, /^idleTimeoutSeconds: 60$/m);
     if (seconds === undefined) assert.doesNotMatch(yaml, /drainTimeoutSeconds/);
     else assert.ok(yaml.includes('drainTimeoutSeconds: ' + seconds + '\n'));
+  }
+});
+
+const playChunk = (socket, count = 160) => socket.message({
+  type: 'audio', sampleRate: 16000, channels: 1, data: Buffer.alloc(count * 2).toString('base64')
+});
+
+test('playback shares one resume and starts waiting chunks in order only after it succeeds', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket); await playChunk(socket, 320);
+  const context = h.contexts[0];
+  assert.equal(context.resumeCalls, 1);
+  assert.equal(context.nodes.length, 0, 'nothing scheduled during the permission wait');
+  await h.time.tick(100);
+  context.state = 'running';
+  resume.resolve(); await settle();
+  assert.deepEqual(context.nodes.map(n => n.buffer.duration), [0.01, 0.02]);
+  assert.equal(context.nodes[1].when, context.nodes[0].when + 0.01);
+  await h.time.tick(30000);
+  assert.equal(context.state, 'running');
+});
+
+test('more chunks cannot renew playback setup and a late resume cannot play the discarded queue', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  const context = h.contexts[0];
+  await h.time.tick(29999);
+  await playChunk(socket);
+  assert.equal(context.state, 'suspended');
+  await h.time.tick(1);
+  assert.equal(context.state, 'closed');
+  resume.resolve(); await settle();
+  assert.equal(context.nodes.length, 0);
+  assert.equal(socket.readyState, 1);
+});
+
+test('an overdue playback resume loses even before a throttled timeout callback runs', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  const context = h.contexts[0];
+  h.time.now += 30000;
+  context.state = 'running';
+  resume.resolve(); await settle();
+  assert.equal(context.state, 'closed');
+  assert.equal(context.nodes.length, 0);
+});
+
+test('rejected playback releases its context and the next chunk can play normally', async t => {
+  const options = {resume: deferred()};
+  const h = await harness(options); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket); options.resume.reject(new Error('denied')); await settle();
+  assert.equal(h.contexts[0].state, 'closed');
+  options.resume = null;
+  await playChunk(socket);
+  assert.ok(h.contexts[1].nodes[0].started);
+});
+
+test('interrupt, mute and disconnect retire a pending resume independently of replacement playback', async t => {
+  for (const id of ['interrupt', 'sound', 'connect']) {
+    const resume = deferred(), options = {resume};
+    const h = await harness(options); t.after(() => h.dispose());
+    let socket = await connect(h);
+    await playChunk(socket);
+    const retired = h.contexts[0];
+    await h.element(id).click();
+    assert.equal(retired.state, 'closed');
+    options.resume = null;
+    if (id === 'connect') socket = await connect(h);
+    if (id === 'sound') await h.element('sound').click();
+    await playChunk(socket);
+    resume.resolve(); await h.time.tick(30001);
+    assert.equal(retired.nodes.length, 0);
+    assert.equal(h.contexts[1].state, 'running');
+    assert.ok(h.contexts[1].nodes[0].started);
+  }
+});
+
+test('a paused source is reclaimed even with no subsequent audio', async t => {
+  const options = {};
+  const h = await harness(options); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  const context = h.contexts[0], original = context.nodes[0];
+  options.resume = deferred();
+  context.state = 'suspended';
+  context.onstatechange?.();
+  await h.time.tick(29999);
+  assert.equal(context.state, 'suspended');
+  context.onstatechange?.();
+  await h.time.tick(1);
+  assert.equal(context.state, 'closed');
+  assert.equal(context.resumeCalls, 1);
+  assert.ok(original.stopped && original.disconnected);
+  assert.equal(socket.readyState, 1);
+});
+
+test('a resumed context keeps its sources and a retired state notification cannot stop its successor', async t => {
+  const options = {};
+  const h = await harness(options); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  const context = h.contexts[0], onChange = context.onstatechange;
+  options.resume = deferred();
+  context.state = 'interrupted';
+  onChange?.();
+  await playChunk(socket);
+  assert.equal(context.nodes.length, 1);
+  context.state = 'running';
+  onChange?.();
+  options.resume.resolve(); await settle();
+  await h.time.tick(30000);
+  assert.equal(context.state, 'running');
+  assert.equal(context.nodes.length, 2);
+  assert.equal(typeof onChange, 'function');
+  await h.element('interrupt').click();
+  assert.equal(context.onstatechange, null);
+  options.resume = null;
+  await playChunk(socket);
+  onChange();
+  await h.time.tick(30000);
+  assert.equal(h.contexts[1].state, 'running');
+  assert.ok(!h.contexts[1].nodes[0].stopped);
+});
+
+test('suspended playback enforces both queue bounds before scheduling any source', async t => {
+  for (const [chunks, samples] of [[33, 160], [2, 128000]]) {
+    const resume = deferred();
+    const h = await harness({resume}); t.after(() => h.dispose());
+    const socket = await connect(h);
+    for (let i = 0; i < chunks; i++) await playChunk(socket, samples);
+    assert.equal(h.contexts[0].state, 'closed');
+    resume.resolve(); await settle();
+    assert.equal(h.contexts[0].nodes.length, 0);
   }
 });
 
