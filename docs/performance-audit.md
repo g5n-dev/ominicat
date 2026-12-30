@@ -927,6 +927,33 @@ python3 scripts/paired_transport.py reports/performance-audit/drain-completion-2
 python3 scripts/paired_transport.py reports/performance-audit/drain-completion-repeat-2026-12-30/paired.json
 ```
 
+## Exact UTF-8 output buffers
+
+`WireEncodeProbe` uses the server adapter on both sides. The accepted cases run at the exact wire limit. Each operation encodes a WebSocket text message, compares all Netty bytes to the original string constructor and releases the frame. The Unicode case mixes supplementary characters, Chinese, control characters and quotes. The two long text inputs contain 65536 ASCII characters and 10922 Chinese pairs. The rejection has 512 Chinese characters and a limit of 1024 bytes. Audio is an independent control. No socket or external provider is timed.
+
+Baseline `e7c3cfe` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/text-buffer-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 202.39 [200.98–203.62] | 193.50 [190.76–195.96] | 1.05× [1.04–1.05] | 1088.00 → 944.00 |
+| `unicode` | 4654.40 [4322.66–4960.87] | 3490.20 [3431.35–3735.84] | 1.33× [1.28–1.39] | 9400.05 → 5288.04 |
+| `transcript` | 604.89 [597.35–608.43] | 547.12 [534.49–563.19] | 1.11× [1.08–1.12] | 2760.01 → 1720.01 |
+| `text-envelope` | 677.82 [668.76–701.11] | 594.90 [585.35–600.30] | 1.14× [1.12–1.16] | 3064.01 → 2024.01 |
+| `ascii-64k` | 117898.49 [117352.92–118215.22] | 100879.43 [100585.05–101186.58] | 1.17× [1.17–1.17] | 590921.39 → 328777.19 |
+| `cjk-64k` | 55321.85 [54964.83–56402.37] | 43207.11 [42981.79–43478.99] | 1.28× [1.28–1.29] | 263144.65 → 132056.51 |
+| `reject-utf8` | 510.95 [508.23–513.70] | 510.62 [508.79–512.20] | 1.00× [1.00–1.01] | 2416.01 → 2416.01 |
+| `audio-640` | 1191.72 [1129.47–1210.29] | 1221.36 [1211.35–1242.59] | 0.98× [0.95–0.99] | 2104.01 → 2104.01 |
+
+The original Netty string constructor counted UTF-8 length again and reserved worst-case capacity after the server had already checked the exact count. The adapter now passes the checked size to `reserveAndWriteUtf8` on a buffer of exactly that size. Short text, mixed Unicode and transcripts measured 1.05× [1.04–1.05], 1.33× [1.28–1.39] and 1.11× [1.08–1.12]. Mixed Unicode allocated 9400 → 5288 B/op. Long ASCII and Chinese text measured 1.17× [1.17–1.17] and 1.28× [1.28–1.29]. The audio control measured 0.98× [0.95–0.99].
+
+```sh
+git worktree add --detach reports/local/wire-text-base e7c3cfe9cf8ea68c30ee259edd15e6ad5e258738
+(cd reports/local/wire-text-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/wire-text.json --base reports/local/wire-text-base --collect wire-text
+python3 scripts/paired_workload.py reports/performance-audit/text-buffer-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

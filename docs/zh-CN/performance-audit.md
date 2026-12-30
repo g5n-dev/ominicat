@@ -927,6 +927,33 @@ python3 scripts/paired_transport.py reports/performance-audit/drain-completion-2
 python3 scripts/paired_transport.py reports/performance-audit/drain-completion-repeat-2026-12-30/paired.json
 ```
 
+## 按 UTF-8 实际长度分配出站缓冲
+
+`WireEncodeProbe` 两侧都调用服务端适配器。接纳组使用实际线协议长度作为上限。每次操作编码一条 WebSocket 文本消息，逐字节比对原 Netty 字符串构造器的结果并释放帧。Unicode 组混合补充平面字符、中文、控制字符和引号。两组长文本分别含 65536 个 ASCII 字符和 10922 对汉字。拒绝组为 512 个汉字，上限 1024 字节。音频作为独立对照。计时排除套接字与外部供应商。
+
+基线 `e7c3cfe`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/text-buffer-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 202.39 [200.98–203.62] | 193.50 [190.76–195.96] | 1.05× [1.04–1.05] | 1088.00 → 944.00 |
+| `unicode` | 4654.40 [4322.66–4960.87] | 3490.20 [3431.35–3735.84] | 1.33× [1.28–1.39] | 9400.05 → 5288.04 |
+| `transcript` | 604.89 [597.35–608.43] | 547.12 [534.49–563.19] | 1.11× [1.08–1.12] | 2760.01 → 1720.01 |
+| `text-envelope` | 677.82 [668.76–701.11] | 594.90 [585.35–600.30] | 1.14× [1.12–1.16] | 3064.01 → 2024.01 |
+| `ascii-64k` | 117898.49 [117352.92–118215.22] | 100879.43 [100585.05–101186.58] | 1.17× [1.17–1.17] | 590921.39 → 328777.19 |
+| `cjk-64k` | 55321.85 [54964.83–56402.37] | 43207.11 [42981.79–43478.99] | 1.28× [1.28–1.29] | 263144.65 → 132056.51 |
+| `reject-utf8` | 510.95 [508.23–513.70] | 510.62 [508.79–512.20] | 1.00× [1.00–1.01] | 2416.01 → 2416.01 |
+| `audio-640` | 1191.72 [1129.47–1210.29] | 1221.36 [1211.35–1242.59] | 0.98× [0.95–0.99] | 2104.01 → 2104.01 |
+
+原 Netty 字符串构造器在服务端已做精确检查后又统计一次 UTF-8 长度，再按最坏情况预留容量。适配器现在将已核对的长度传给 `reserveAndWriteUtf8` 并使用等长缓冲。短文本、混合 Unicode 与转写分别测得 1.05× [1.04–1.05]、1.33× [1.28–1.39]、1.11× [1.08–1.12]。混合 Unicode 分配量为 9400 → 5288 B/op。长 ASCII 与长中文分别为 1.17× [1.17–1.17]、1.28× [1.28–1.29]。音频对照为 0.98× [0.95–0.99]。
+
+```sh
+git worktree add --detach reports/local/wire-text-base e7c3cfe9cf8ea68c30ee259edd15e6ad5e258738
+(cd reports/local/wire-text-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/wire-text.json --base reports/local/wire-text-base --collect wire-text
+python3 scripts/paired_workload.py reports/performance-audit/text-buffer-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

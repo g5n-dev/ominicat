@@ -40,6 +40,17 @@ final class OutboundFrames {
     }
 
     static TextWebSocketFrame text(String message, int limit) {
-        return ByteBufUtil.utf8Bytes(message) > limit ? null : new TextWebSocketFrame(message);
+        int bytes = ByteBufUtil.utf8Bytes(message);
+        if (bytes > limit) return null;
+        // Use Netty's exact UTF-8 count for both admission and the owned buffer.
+        // The String constructor would count again and reserve worst-case space.
+        var content = Unpooled.buffer(bytes, bytes);
+        try {
+            ByteBufUtil.reserveAndWriteUtf8(content, message, bytes);
+            return new TextWebSocketFrame(content);
+        } catch (RuntimeException | Error failure) {
+            content.release();
+            throw failure;
+        }
     }
 }
