@@ -347,6 +347,12 @@ Java 17 coverage and SBOM passed 667 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 672 tests with 512 stress seeds. Java 21 passed 55 targeted tests. The request oracle checks escaped configuration, 512 randomized strings, long escaped and multilingual inputs, positioned image inputs and all Base64 padding lengths through 1 MiB. It cancels after one chunk and verifies both replay and replacement.
 
+## Immutable media construction
+
+[Immutable media construction](performance-audit.md#immutable-media-construction) measures constructor work separately from decoding and from dispatch of prebuilt frames. In 108 JMH forks, constructing a 96-byte image measured 7.53× with 2004 → 192 B/op, while the 64 KiB image measured 1.05×. Decoding JSON for the 96-byte image measured 1.38×.
+
+Java 17 coverage and SBOM passed 674 tests and 512 stress seeds. Java 21 passed 44 focused tests. Tests compare the accepted image type grammar with the original pattern at every UTF-16 code unit and check 600 heap and direct buffer slices, mutation, mark, position, byte order and read-only isolation. Paired Linux collection remains separate.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
