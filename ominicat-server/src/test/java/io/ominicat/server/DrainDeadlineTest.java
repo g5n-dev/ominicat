@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.ominicat.core.AsyncEmitter;
 import io.ominicat.core.AsyncProcessor;
+import io.netty.channel.group.ChannelGroup;
 import io.ominicat.core.Frame;
+import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.WorkerThreads;
 import java.io.IOException;
@@ -164,6 +166,75 @@ class DrainDeadlineTest {
             assertEquals(1000, socket.read().closeCode());
             assertFailureCount(server, 0);
         } finally { release.countDown(); }
+    }
+
+    @Test void overdueOutputCannotEscapeWhenTheEventLoopIsOccupied() throws Exception {
+        holdEventLoopAcrossDeadline(true, true);
+    }
+
+    @Test void overdueCleanupCannotTurnIntoAGracefulClose() throws Exception {
+        holdEventLoopAcrossDeadline(false, true);
+    }
+
+    @Test void timelyCompletionIsNotChargedForASlowSocketFlush() throws Exception {
+        holdEventLoopAcrossDeadline(true, false);
+    }
+
+    // Hold only this connection's Netty loop. A successful worker must still
+    // finish before expiry, independently of when its queued writes reach the peer.
+    private static void holdEventLoopAcrossDeadline(boolean emit, boolean late) throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var held = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        try (var server = server(4, 1, () -> new Processor() {
+            private boolean processed;
+            @Override public void process(Frame input, FrameSink next) throws Exception {
+                processed = true;
+                if (emit) {
+                    waitForRelease();
+                    next.accept(input);
+                }
+            }
+            @Override public void close() throws Exception {
+                if (processed && !emit) waitForRelease(); // skip the preflight instance
+            }
+            private void waitForRelease() throws InterruptedException {
+                entered.countDown();
+                release.await();
+            }
+        }); var socket = new RawWebSocketClient(server.port())) {
+            try {
+                socket.text(END);
+                assertTrue(entered.await(3, SECONDS));
+                var field = OminiCatServer.class.getDeclaredField("connections");
+                field.setAccessible(true);
+                var clients = (ChannelGroup) field.get(server);
+                assertEquals(1, clients.size());
+                clients.iterator().next().eventLoop().execute(() -> {
+                    held.countDown();
+                    try { resume.await(6, SECONDS); }
+                    catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                });
+                assertTrue(held.await(3, SECONDS));
+                if (late) Thread.sleep(1200);
+                release.countDown();
+                await(() -> server.resources().pipelineWorkers() == 0);
+                if (!late) Thread.sleep(1200);
+                assertEquals(1, server.resources().admittedSessions());
+            } finally {
+                release.countDown();
+                resume.countDown();
+            }
+            if (!late) assertEquals(END, socket.read().text());
+            var close = socket.read();
+            assertEquals(8, close.opcode(), "no late output can precede close");
+            assertEquals(late ? 1011 : 1000, close.closeCode());
+            if (late) assertTrue(close.text().endsWith("Pipeline drain timed out"));
+            await(() -> server.resources().admittedSessions() == 0);
+            assertEquals(0, server.resources().pendingOutputBytes());
+            assertFailureCount(server, late ? 1 : 0);
+        }
     }
 
     private static void assertFailureCount(OminiCatServer server, int expected) throws Exception {

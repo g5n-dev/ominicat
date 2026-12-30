@@ -884,6 +884,49 @@ python3 scripts/paired_transport.py reports/local/startup.json --base reports/lo
 python3 scripts/paired_transport.py reports/performance-audit/session-initialization-2026-12-30/paired.json
 ```
 
+## Drain completion on a busy event loop
+
+The [48 process summaries and artifact fingerprints](../reports/performance-audit/drain-completion-2026-12-30/paired.json) compare `5785969` (A) with the new worker checks (B). Both run with `drainTimeoutSeconds: 10`. Each `SessionRoundTrip` operation opens one TCP connection, upgrades to WebSocket, verifies a ping and pong, text echo, `end`, close code `1000`, resource counters returning to zero and exactly one close per processor. The fixture waits 25 µs between resource polls. The numbered cases count pass-through stages. In `delay`, one factory sleeps for 5 ms. The first table covers complete calls, the second stops at the first verified pong. Both clocks include connection setup.
+
+Both variants arm the same budget on accepted end. The fixture measures timely completion. Three separate socket tests hold the event loop across a one-second drain deadline. The previous code delivered overdue output and also reported a successful close after overdue cleanup. The new tests require no late output and a single failure with close code `1011` in each of those cases. Output submitted in time with timely cleanup must still arrive before a normal close even if the socket flush is delayed.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server drain-late.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 804.39 [790.57–814.56] | 806.46 [784.41–821.93] | 1.00 [0.99–1.00] | 775.30 → 781.40 | 1412.13 → 1404.37 | 2032.23 → 2082.87 | 45.93 → 45.98 | 52.60 → 52.09 |
+| `four` | 805.04 [788.72–815.43] | 804.62 [790.76–822.12] | 1.00 [0.98–1.02] | 773.87 → 770.90 | 1584.31 → 1543.78 | 2102.26 → 2076.69 | 47.07 → 47.11 | 54.45 → 52.51 |
+| `sixteen` | 816.68 [786.41–854.95] | 806.75 [783.79–829.16] | 1.01 [0.99–1.04] | 783.02 → 788.63 | 1406.36 → 1785.01 | 2127.93 → 2208.11 | 51.83 → 51.85 | 52.62 → 52.91 |
+| `delay` | 8817.17 [8617.52–8906.20] | 8750.99 [8635.49–8874.15] | 1.01 [0.99–1.02] | 8723.03 → 8701.16 | 12411.15 → 11531.40 | 4818.77 → 4728.79 | 45.90 → 45.91 | 55.20 → 55.87 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 530.76 [519.04–541.78] | 530.79 [514.02–542.75] | 1.00 [0.99–1.01] | 971.69 → 924.64 |
+| `four` | 531.10 [520.24–540.64] | 529.84 [515.56–546.45] | 1.00 [0.98–1.02] | 1008.35 → 938.62 |
+| `sixteen` | 536.60 [508.42–565.72] | 527.52 [509.34–550.89] | 1.02 [0.98–1.06] | 931.41 → 1307.99 |
+| `delay` | 1242.74 [1217.68–1273.59] | 1229.35 [1160.95–1302.95] | 1.01 [0.99–1.02] | 4394.03 → 3334.74 |
+
+For one stage the mean allocation difference was +53 B/session. For sixteen stages the average of per-process P99 values was 1406.36 → 1785.01 µs. With a delayed factory the full-session ratio was 1.01×. The scope includes both local peers. The numbers do not isolate clock reads or production capacity.
+
+At sixteen stages the candidate had a higher P99 in the first run, including the pong that precedes drain. A [second full matrix](../reports/performance-audit/drain-completion-repeat-2026-12-30/paired.json) uses identical source, artifacts, host, settings and sample counts in 48 more JVMs. The mean of per-process P99 values for complete sixteen-stage sessions was 1679.80 → 1676.24 µs on repeat. Each process contributed only 192 samples. These tail estimates are sensitive to individual delays.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 802.08 [791.14–815.40] | 795.91 [781.67–809.40] | 1.01 [1.00–1.01] | 773.70 → 774.04 | 1442.28 → 1505.46 | 907.83 → 1045.89 | 2085.23 → 2050.50 | 45.94 → 45.96 |
+| `four` | 804.13 [790.20–822.36] | 796.84 [781.59–809.19] | 1.01 [0.98–1.03] | 774.92 → 771.53 | 1464.60 → 1549.03 | 1001.31 → 956.06 | 2072.13 → 2056.74 | 47.10 → 47.11 |
+| `sixteen` | 822.45 [807.03–844.93] | 812.54 [792.10–834.46] | 1.01 [1.00–1.02] | 784.78 → 779.96 | 1679.80 → 1676.24 | 1092.63 → 1276.35 | 2228.14 → 2140.75 | 51.83 → 51.82 |
+| `delay` | 8830.25 [8725.10–8915.79] | 8877.72 [8778.50–9014.25] | 0.99 [0.98–1.00] | 8764.26 → 8791.81 | 12124.34 → 12146.93 | 3815.71 → 3546.27 | 4795.76 → 4886.95 | 45.87 → 45.91 |
+
+```sh
+git worktree add --detach reports/local/drain-late-base 578596958065390ff959deed96cc9b9766ecd876
+(cd reports/local/drain-late-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/drain-late.json --base reports/local/drain-late-base --collect drain-late
+python3 scripts/paired_transport.py reports/local/drain-repeat.json --base reports/local/drain-late-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/drain-completion-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/drain-completion-repeat-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

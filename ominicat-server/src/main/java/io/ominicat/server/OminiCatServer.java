@@ -385,8 +385,9 @@ public final class OminiCatServer implements AutoCloseable {
         private volatile Channel channel;
         private volatile ScheduledFuture<?> closeDeadline;
         private volatile SessionDeadline startup;
-        // Only the channel event loop arms or disarms the graceful-drain deadline.
-        private ScheduledFuture<?> drainDeadline;
+        // The event loop arms it. The worker also checks elapsed time before
+        // submitting output and when cleanup finishes, even on a busy loop.
+        private volatile SessionDeadline drainDeadline;
         private volatile boolean initialized;
         private volatile boolean endAccepted;
         private volatile boolean cancellationRequested;
@@ -427,6 +428,7 @@ public final class OminiCatServer implements AutoCloseable {
             cancelStartup();
             pipelineWorkers.decrementAndGet();
             workerComplete.set(true);
+            if (pastDrainDeadline() && !terminating.get()) expireDrain();
             if (activity != null) {
                 String outcome;
                 if (!initialized && !cancellationRequested) outcome = "initialization_failed";
@@ -476,19 +478,28 @@ public final class OminiCatServer implements AutoCloseable {
 
         private void finishInput() {
             endAccepted = true;
-            pipeline.finish();
             int seconds = config.drainTimeoutSeconds();
-            if (seconds == 0 || workerComplete.get() || terminating.get()) return;
-            try {
-                drainDeadline = channel.eventLoop().schedule(() -> {
-                    if (!workerComplete.get()) failPipeline("Pipeline drain timed out");
-                }, seconds, TimeUnit.SECONDS);
-            } catch (RejectedExecutionException stopping) { channel.close(); }
+            if (seconds > 0 && !workerComplete.get() && !terminating.get()) {
+                try {
+                    drainDeadline = new SessionDeadline(channel.eventLoop(), seconds, () -> {
+                        if (!workerComplete.get()) expireDrain();
+                    });
+                } catch (RejectedExecutionException stopping) { channel.close(); }
+            }
+            // Publish the deadline before the worker can complete a graceful drain.
+            pipeline.finish();
         }
+
+        private boolean pastDrainDeadline() {
+            var deadline = drainDeadline;
+            return deadline != null && deadline.expired();
+        }
+
+        private void expireDrain() { failPipeline("Pipeline drain timed out"); }
 
         private void cancelDrainDeadline() {
             if (drainDeadline != null) {
-                drainDeadline.cancel(false);
+                drainDeadline.cancel();
                 drainDeadline = null;
             }
         }
@@ -539,6 +550,11 @@ public final class OminiCatServer implements AutoCloseable {
         private boolean canSubmitOutput(OutputKind kind, ActivityJournal.Description description) {
             if (channel == null || terminating.get() || !channel.isActive()) {
                 recordOutputFailure(description, "closed");
+                return false;
+            }
+            if (kind == OutputKind.PIPELINE && pastDrainDeadline()) {
+                recordOutputFailure(description, "closed");
+                expireDrain();
                 return false;
             }
             if (kind == OutputKind.PIPELINE && !pipeline.isCurrentOutput()) {

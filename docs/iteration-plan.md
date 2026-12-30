@@ -259,6 +259,10 @@ The [session initialization deadline](performance-audit.md#session-initializatio
 
 Java 17 coverage and SBOM passed 616 tests with 512 stress seeds. Java 21 passed 97 focused tests. Studio draft tests cover older servers. Across 48 JVMs, complete sessions with one and sixteen stages measured 0.96× and 0.98× with the new timer enabled.
 
+## Drain completion on a busy event loop
+
+Two socket regressions reproduced late output and a false graceful close with a delayed event-loop timer. The [worker checks](performance-audit.md#drain-completion-on-a-busy-event-loop) use the same monotonic deadline at submission and settlement. A third test preserves timely output with delayed transport. Java 17 passed 619 tests including coverage and SBOM with 512 stress seeds. Java 21 passed 100 focused tests. Complete one-stage and sixteen-stage calls measured 1.00× and 1.01× across a 48-JVM matrix. The sixteen-stage P99 changed from 1406.36 → 1785.01 µs on the first run and 1679.80 → 1676.24 µs on an independent repeat.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

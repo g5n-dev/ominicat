@@ -112,6 +112,8 @@ An optional `initializationTimeoutSeconds` deadline belongs to WebSocket session
 
 The WebSocket handler may arm a single `drainTimeoutSeconds` deadline after accepting `END`. This is connection policy. The timer belongs to the channel event loop. Processor completion and timeout compete for one terminal close. A deadline initiates cancellation, while admission waits for both channel inactivity and processing cleanup. The kernel keeps its ordinary `finish()` behavior.
 
+The worker checks the same monotonic drain deadline before reserving processor output and when cleanup completes. This keeps a busy event loop from admitting expired results. The timer still requests cancellation if no worker progress is possible.
+
 Transport lifetime is separate. A raw TCP connection slot returns on channel close. An admitted WebSocket session slot returns once, only after both socket inactivity and worker cleanup have been reported. Closing a socket alone does not free that session capacity. A Netty write future returning payload-byte reservations also does not prove that the peer consumed the message.
 
 ### HTTP adapters and response ownership

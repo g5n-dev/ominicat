@@ -52,6 +52,8 @@ Set `initializationTimeoutSeconds` to limit how long a new WebSocket can wait fo
 
 An optional `drainTimeoutSeconds` deadline starts once the server accepts `end`. A rejected request starts no timer. Pings renew the inbound idle timeout only. Further frames, including `interrupt` during drain, cannot extend the drain deadline. On expiry the server cancels the pipeline and requests a `1011` close. A slow or blocked processor still holds its admission slot through cleanup. The deadline applies to WebSocket sessions. Direct kernel callers still control their own cancellation.
 
+The deadline covers processing and cleanup. Output submitted before expiry remains ordered ahead of close. The time until the peer receives it is outside this budget.
+
 ## Plugin options
 
 ```yaml
