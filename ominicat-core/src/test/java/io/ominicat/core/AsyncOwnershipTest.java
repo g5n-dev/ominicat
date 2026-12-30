@@ -100,6 +100,9 @@ class AsyncOwnershipTest {
                 caller.submit(() -> {
                     assertFalse(completed.isCancelled());
                     assertTrue(cancelled.isCancelled());
+                    for (var handle : List.of(completed, cancelled, current)) {
+                        assertThrows(IllegalStateException.class, () -> handle.onCancel(() -> fail()));
+                    }
                     for (var old : List.of(completed, cancelled)) {
                         assertFalse(old.tryEmit(INPUT));
                         old.complete();
