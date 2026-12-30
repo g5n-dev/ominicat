@@ -43,6 +43,8 @@ public final class PipelineSession implements AutoCloseable {
     private Dispatch activeDispatch;
     private State state = State.OPEN;
     private boolean interruptPending;
+    // At most one observer, for the most recent interrupt still awaiting reset.
+    private Runnable resetObserver;
     private boolean runningCancellation;
     private long accepted;
     private long processed;
@@ -213,17 +215,32 @@ public final class PipelineSession implements AutoCloseable {
      * Drop pending frames, fence emissions from the active frame, and interrupt
      * blocking stage I/O. Intake remains open, so a new turn can be submitted.
      */
-    public void interrupt() {
+    public void interrupt() { requestInterrupt(null); }
+
+    /**
+     * Interrupt and run a short observer on the worker after the cancellation
+     * actions and all reset hooks succeed, before dispatching replacement input.
+     * Returns false if intake is no longer open. A newer interrupt, close or
+     * failure drops an observer that has not been selected. An already selected
+     * observer may still run, so callers ordering external effects must also
+     * check that the notification is current. Throwing fails the current reset.
+     */
+    public boolean interruptWithResetObserver(Runnable afterReset) {
+        return requestInterrupt(Objects.requireNonNull(afterReset, "afterReset"));
+    }
+
+    private boolean requestInterrupt(Runnable afterReset) {
         lock.lock();
         try {
-            if (state != State.OPEN) return;
-            cancelled += queue.advance();
+            if (state != State.OPEN) return false;
+            invalidateLocked();
             interruptPending = true;
-            cancelHandlesLocked();
+            resetObserver = afterReset;
             // Session setup and once-only cancellation actions must survive a
             // later turn interrupt. A terminal close can still interrupt either.
             if (initializer == null && !runningCancellation && !waitingForWork) worker.interrupt();
             wakeAll();
+            return true;
         } finally { lock.unlock(); }
     }
 
@@ -260,8 +277,7 @@ public final class PipelineSession implements AutoCloseable {
             if (state == State.CANCELLED || state == State.FAILED || state == State.TERMINATED) return;
             state = State.CANCELLED;
             terminalFailure = new CancellationException("session closed");
-            cancelled += queue.advance();
-            cancelHandlesLocked();
+            invalidateLocked();
             worker.interrupt();
             wakeAll();
         } finally { lock.unlock(); }
@@ -302,6 +318,23 @@ public final class PipelineSession implements AutoCloseable {
         return operations != null && !operations.isEmpty();
     }
 
+    private void invalidateLocked() {
+        resetObserver = null;
+        cancelled += queue.advance();
+        cancelHandlesLocked();
+    }
+
+    private void notifyReset(long generation) {
+        Runnable observer;
+        lock.lock();
+        try {
+            if (generation != queue.generation()) return;
+            observer = resetObserver;
+            resetObserver = null;
+        } finally { lock.unlock(); }
+        if (observer != null) observer.run();
+    }
+
     private void cancelHandlesLocked() {
         if (operations != null) operations.cancelAll();
     }
@@ -309,8 +342,7 @@ public final class PipelineSession implements AutoCloseable {
     private void failLocked(Throwable failure) {
         state = State.FAILED;
         terminalFailure = failure;
-        cancelled += queue.advance();
-        cancelHandlesLocked();
+        invalidateLocked();
         wakeAll();
         worker.interrupt();
     }
@@ -538,7 +570,10 @@ public final class PipelineSession implements AutoCloseable {
                 if (reset) drainCancellations();
                 try {
                     if (reset) {
-                        if (queue.generation() == pending.generation()) pipeline.interruptProcessors();
+                        if (queue.generation() == pending.generation()) {
+                            pipeline.interruptProcessors();
+                            notifyReset(pending.generation());
+                        }
                     } else {
                         activeDispatch = pending;
                         dispatch.invoke(pending.nextStage(), pending.frame());
@@ -582,7 +617,10 @@ public final class PipelineSession implements AutoCloseable {
             // Clear the cancellation interrupt before closing clients that may perform I/O.
             Thread.interrupted();
             lock.lock();
-            try { cancelHandlesLocked(); }
+            try {
+                resetObserver = null;
+                cancelHandlesLocked();
+            }
             finally { lock.unlock(); }
             try { drainCancellations(); }
             catch (Throwable cancellationFailure) { recordCleanupFailure(cancellationFailure); }

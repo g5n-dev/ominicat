@@ -13,7 +13,14 @@ import java.util.Objects;
 public record RuntimeConfig(
         String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
         int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections, int drainTimeoutSeconds,
-        int initializationTimeoutSeconds) {
+        int initializationTimeoutSeconds, int resetTimeoutSeconds) {
+
+    public RuntimeConfig(String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
+                         int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections,
+                         int drainTimeoutSeconds, int initializationTimeoutSeconds) {
+        this(host, port, queueCapacity, maxSessions, maxFrameBytes, idleTimeoutSeconds, tokenEnv, stages,
+                maxConnections, drainTimeoutSeconds, initializationTimeoutSeconds, 0);
+    }
     /** Retain the original construction policy for the existing drain-aware constructor. */
     public RuntimeConfig(String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
                          int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections,
@@ -52,6 +59,9 @@ public record RuntimeConfig(
         if (initializationTimeoutSeconds < 0 || initializationTimeoutSeconds > 86400) {
             throw new IllegalArgumentException("initializationTimeoutSeconds must be 0..86400");
         }
+        if (resetTimeoutSeconds < 0 || resetTimeoutSeconds > 86400) {
+            throw new IllegalArgumentException("resetTimeoutSeconds must be 0..86400");
+        }
         if (tokenEnv != null && !tokenEnv.matches("[A-Za-z_][A-Za-z0-9_]*")) throw new IllegalArgumentException("tokenEnv must name an environment variable");
         stages = List.copyOf(Objects.requireNonNull(stages, "stages"));
         if (stages.isEmpty() || stages.size() > 64) throw new IllegalArgumentException("stages must contain 1..64 processors");
@@ -84,7 +94,8 @@ public record RuntimeConfig(
                 document.maxConnections == null ? defaultConnections(sessions) : document.maxConnections,
                 document.drainTimeoutSeconds == null ? defaults.drainTimeoutSeconds : document.drainTimeoutSeconds,
                 document.initializationTimeoutSeconds == null
-                        ? defaults.initializationTimeoutSeconds : document.initializationTimeoutSeconds);
+                        ? defaults.initializationTimeoutSeconds : document.initializationTimeoutSeconds,
+                document.resetTimeoutSeconds == null ? defaults.resetTimeoutSeconds : document.resetTimeoutSeconds);
     }
 
     /** A plugin type and its own validated, string-valued options. */
@@ -106,6 +117,7 @@ public record RuntimeConfig(
         public Integer idleTimeoutSeconds;
         public Integer drainTimeoutSeconds;
         public Integer initializationTimeoutSeconds;
+        public Integer resetTimeoutSeconds;
         public String tokenEnv;
         public List<Stage> stages;
     }

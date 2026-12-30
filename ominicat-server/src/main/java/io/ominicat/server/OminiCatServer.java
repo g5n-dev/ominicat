@@ -398,6 +398,8 @@ public final class OminiCatServer implements AutoCloseable {
         private volatile PipelineSession pipeline;
         private volatile Channel channel;
         private volatile ScheduledFuture<?> closeDeadline;
+        // The output lock orders each interrupt, its acknowledgment and reset completion.
+        private PendingReset pendingReset;
         private volatile SessionDeadline startup;
         // The event loop arms it. The worker also checks elapsed time before
         // submitting output and when cleanup finishes, even on a busy loop.
@@ -527,9 +529,51 @@ public final class OminiCatServer implements AutoCloseable {
 
         private void interrupt(Frame frame) throws IOException {
             synchronized (outputLock) {
-                pipeline.interrupt();
+                if (config.resetTimeoutSeconds() == 0 || endAccepted) pipeline.interrupt();
+                else if (pendingReset != null && pendingReset.deadline.expired()) {
+                    expireReset();
+                    return;
+                } else {
+                    pendingReset = new PendingReset(pendingReset);
+                    if (!pipeline.interruptWithResetObserver(pendingReset)) cancelResetDeadline();
+                }
                 if (activity != null) activity.record("interrupt", frame, "requested");
                 sendOutput(frame, OutputKind.INTERRUPT_ACK);
+            }
+        }
+
+        private void expireReset() { failPipeline("Pipeline reset timed out"); }
+
+        private void cancelResetDeadline() {
+            if (pendingReset == null) return;
+            pendingReset.deadline.cancel();
+            pendingReset = null;
+        }
+
+        // Repeated interrupts replace the completion token but keep the original clock.
+        private final class PendingReset implements Runnable {
+            private final SessionDeadline deadline;
+
+            PendingReset(PendingReset previous) {
+                deadline = previous == null
+                        ? new SessionDeadline(channel.eventLoop(), config.resetTimeoutSeconds(), WsHandler.this::expireReset)
+                        : previous.deadline;
+            }
+
+            @Override public void run() {
+                synchronized (outputLock) {
+                    if (terminating.get()) {
+                        // Close can win on the loop just before it reaches the worker.
+                        // Fence replacement input before returning from this observer.
+                        pipeline.close();
+                        return;
+                    }
+                    if (pendingReset != this) return;
+                    // The worker must not start replacement work after expiry,
+                    // even when the event loop has yet to run its timer.
+                    deadline.complete();
+                    pendingReset = null;
+                }
             }
         }
 
@@ -670,6 +714,7 @@ public final class OminiCatServer implements AutoCloseable {
             PipelineSession active = pipeline;
             if (active != null) active.close();
             synchronized (outputLock) {
+                cancelResetDeadline();
                 // Close follows writes and acknowledgments already submitted to the loop.
                 try {
                     connection.eventLoop().execute(() -> {
@@ -701,6 +746,9 @@ public final class OminiCatServer implements AutoCloseable {
             cancellationRequested = true;
             terminating.set(true);
             socketInactive.set(true);
+            if (config.resetTimeoutSeconds() > 0) {
+                synchronized (outputLock) { cancelResetDeadline(); }
+            }
             cancelStartup();
             cancelDrainDeadline();
             ScheduledFuture<?> deadline = closeDeadline;

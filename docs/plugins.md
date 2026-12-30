@@ -59,6 +59,8 @@ The WebSocket server calls `PluginRegistry.createInterruptibly` during session c
 
 The server can limit all post-upgrade construction with [`initializationTimeoutSeconds`](configuration.md). Factories must still release their own partially allocated resources on interruption. The server closes processors that were already returned.
 
+An optional `resetTimeoutSeconds` limits the wait for the previous call, cancellation actions and `onInterrupt()` hooks. A terminal close can interrupt any of them. Plugins should still stop promptly and release their resources. The timer cannot force a blocking plugin to return.
+
 ## Optional capability declarations
 
 I1a adds the optional `DescribedProcessorFactory` interface; existing `ProcessorFactory` implementations and ServiceLoader registrations remain valid. Implement `describe(options)` to return an immutable `ProcessorDescription` for the supplied configuration. `PluginRegistry.describe(type, options)` does not call `create`; `requireDeclaredCapabilities(type, options, required)` rejects both known unsupported and unknown requirements. These are explicit binding-time operations, not per-frame checks.

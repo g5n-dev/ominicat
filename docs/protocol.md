@@ -88,6 +88,8 @@ An `end` signal is not a barrier for independent asynchronous provider callbacks
 
 After upgrade an optional `initializationTimeoutSeconds` budget covers processor creation. The default is `0` (disabled). Heartbeats, queued frames and `interrupt` do not restart it. Expiry requests a `1011` close. A client must reconnect and decide explicitly whether to send new work.
 
+With `resetTimeoutSeconds` enabled, the first `interrupt` while open starts a clock that ends only after successful worker reset. An acknowledgment still confirms invalidation only. Repeated interrupts replace the pending turn without extending the clock. If it expires, expect a `1011` close with reason `Pipeline reset timed out`. Replacement input queued behind a late reset cannot start. Reconnect to continue.
+
 The optional `drainTimeoutSeconds` applies only to an accepted `end`. Expiry requests cancellation and a WebSocket `1011` close, even when pings keep the connection active. With the default `0`, the server sets no drain timer. Idle and output limits remain independent.
 
 Once this limit expires the server rejects new pipeline output. It preserves the order of writes already submitted before expiry. Delayed transport alone does not turn a timely completion into a drain failure.
@@ -133,7 +135,7 @@ Outgoing JSON messages are individually limited to `maxFrameBytes`. When convert
 | Completed pipeline or client closure | WebSocket `1000` |
 | Unsupported binary input | WebSocket `1003` |
 | Oversized/invalid WebSocket input or idle timeout | WebSocket `1009` |
-| Processor initialization/execution failure, output failure or drain timeout | WebSocket `1011` |
+| Processor initialization/execution failure, output failure, reset timeout or drain timeout | WebSocket `1011` |
 | Output exceeds the message/pending-byte budget or channel is nonwritable | WebSocket `1013` |
 | Maximum active sessions reached | HTTP `503`, before upgrade |
 | Missing/invalid configured bearer token | HTTP `401` |

@@ -38,6 +38,17 @@ class SessionRoutingEvidenceTest(unittest.TestCase):
             workload.summarize(data)
         return data
 
+    def test_reset_observer_control_uses_the_same_server_artifacts(self):
+        kernel = self.read_pair('reset-overhead')
+        self.assertEqual('release', kernel['workload'])
+        path = workload.ROOT / 'reports/performance-audit/reset-deadline-2026-12-30/paired.json'
+        transport = workload.parse_json('reset deadline', workload.privacy_check('reset deadline', path.read_bytes()))
+        self.assertEqual('reset-limit', transport['workload'])
+        for side in 'AB':
+            variant = kernel['hashes']['variants'][side]
+            self.assertEqual(variant['jar'], transport['hashes'][side][workload.SERVER])
+            self.assertEqual(variant['sources'][probe.SESSION], transport['hashes'][side][probe.SESSION])
+
     def test_release_cases_pin_both_artifacts_and_the_earlier_reset_control(self):
         current = self.read_pair('release-batch')
         callbacks = self.read_pair('release-callback')

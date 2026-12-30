@@ -142,6 +142,7 @@ class VoiceRecoveryTest {
         RuntimeConfig config(boolean expire) throws IOException {
             var example = RuntimeConfig.load(Path.of("..", "config", "voice.yaml"));
             assertEquals(10, example.initializationTimeoutSeconds());
+            assertEquals(10, example.resetTimeoutSeconds());
             assertEquals(90, example.drainTimeoutSeconds());
             assertEquals(List.of("openai-transcribe", "transcript-gate", "prompt-template", "openai-chat", "openai-speech"),
                     example.stages().stream().map(RuntimeConfig.Stage::type).toList());
@@ -160,7 +161,7 @@ class VoiceRecoveryTest {
             }
             return new RuntimeConfig("127.0.0.1", 0, example.queueCapacity(), 1, example.maxFrameBytes(),
                     example.idleTimeoutSeconds(), null, stages, example.maxConnections(), example.drainTimeoutSeconds(),
-                    example.initializationTimeoutSeconds());
+                    example.initializationTimeoutSeconds(), example.resetTimeoutSeconds());
         }
 
         void startHeldTurn(RawWebSocketClient socket) throws Exception {

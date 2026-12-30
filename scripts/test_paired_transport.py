@@ -10,6 +10,7 @@ class TransportEvidenceTest(unittest.TestCase):
     def test_saved_exchanges_require_all_samples_and_both_sources(self):
         archives = {'assembly': 'session-assembly-2026-12-29',
                     'drain-late': 'drain-completion-2026-12-30',
+                    'reset-limit': 'reset-deadline-2026-12-30',
                     'startup': 'session-initialization-2026-12-30'}
         for workload, label in archives.items():
             path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'

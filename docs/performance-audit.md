@@ -1673,6 +1673,51 @@ python3 scripts/paired_workload.py reports/local/unicode-wire.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/unicode-wire-2026-12-30/paired.json
 ```
 
+## Turn reset deadline
+
+With the configuration field alone, a blocked turn kept replying to pings and repeated interrupts, a stalled cancellation never produced a close within the client timeout, and a late hook dispatched replacement work while the event loop was delayed. With `resetTimeoutSeconds` enabled these cases terminate with `1011`. The handler keeps one deadline across superseded resets and cancels it after success or socket shutdown. A noncooperative processor still occupies admission until it exits.
+
+[60 WebSocket process summaries and fingerprints](../reports/performance-audit/reset-deadline-2026-12-30/paired.json) compare `ba75e09` (A) with the new code (B). `ResetRoundTrip` sends an interrupt and a unique replacement on one open connection. It verifies the acknowledgment, echo, reset count and release count. `disabled` and `one` use one synchronous stage. Only `disabled` leaves the new limit off on B. The other cases use 10 seconds on B. `sixteen` resets sixteen stages. `cancel` starts each cycle with one open asynchronous emitter. `repeated` sends four interrupts before the next input, checking all four acknowledgments and allowing coalesced hooks. A final reset, `end`, close code `1000` and zero resource gauges are checked after timing.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 1024 warmups and 4096 measured cycles per process. The two tables end at the verified replacement and first acknowledgment respectively. A and B show means and ranges across six processes, A/B the mean and range of the three block ratios. Arrows compare means of per-process statistics. CPU and allocation include both peers. Cold is the first warmup on the established connection. These timings include no deliberate stalls, remote networks or inference.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `disabled` | 68.62 [66.30–71.00] | 69.03 [66.45–70.81] | 0.99 [0.98–1.02] | 64.46 → 64.72 | 130.12 → 134.28 | 276.05 → 277.98 | 5.10 → 5.10 | 1.57 → 1.64 |
+| `one` | 68.46 [65.59–71.54] | 68.76 [65.73–73.29] | 1.00 [0.93–1.05] | 64.40 → 63.81 | 131.53 → 141.43 | 275.60 → 275.76 | 5.10 → 5.23 | 1.56 → 1.85 |
+| `sixteen` | 69.01 [66.33–71.54] | 70.06 [67.83–74.88] | 0.99 [0.95–1.02] | 63.96 → 65.55 | 132.11 → 135.31 | 280.69 → 286.41 | 5.80 → 5.94 | 1.64 → 1.94 |
+| `cancel` | 69.70 [68.54–72.00] | 69.56 [67.55–71.18] | 1.00 [0.99–1.02] | 65.58 → 66.33 | 131.14 → 134.95 | 278.24 → 285.38 | 5.14 → 5.27 | 1.59 → 1.92 |
+| `repeated` | 100.23 [97.17–103.35] | 102.56 [100.01–104.39] | 0.98 [0.97–0.99] | 93.76 → 96.59 | 186.17 → 188.87 | 446.47 → 464.67 | 12.32 → 12.67 | 2.17 → 2.67 |
+
+| Case | Ack A µs | Ack B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `disabled` | 53.12 [52.04–54.16] | 53.54 [51.94–54.66] | 0.99 [0.98–1.01] | 98.78 → 101.85 |
+| `one` | 53.11 [51.19–55.26] | 54.10 [52.09–57.38] | 0.98 [0.93–1.03] | 101.56 → 105.97 |
+| `sixteen` | 53.30 [51.87–55.43] | 54.80 [53.22–57.76] | 0.97 [0.95–1.00] | 100.19 → 103.59 |
+| `cancel` | 53.45 [52.39–55.49] | 54.22 [53.57–54.86] | 0.99 [0.98–0.99] | 100.83 → 102.65 |
+| `repeated` | 56.16 [54.37–60.06] | 56.98 [54.91–59.12] | 0.99 [0.96–1.01] | 120.10 → 123.92 |
+
+The disabled, one-stage and sixteen-stage cycles measured 0.99×, 1.00× and 0.99×. The one-stage allocation difference was +134 B/cycle. The asynchronous case measured 1.00× with P99 131.14 → 134.95 µs, and repeated interruption measured 0.98×. Separate JFR samples of the asynchronous case include startup and both peers. GC count was 2 → 2, with 3.6 → 3.65 ms total pauses.
+
+[Kernel controls](../reports/performance-audit/reset-overhead-2026-12-30/paired.json) use the same server artifacts, one JMH 1.37 caller and the original `interrupt()` without an observer. Each case uses 12 new JVMs in the same block order with three 500 ms warmups and five measured 500 ms iterations. A sixth iteration with worker teardown is archived separately. `ResetCycleProbe` includes stale-callback rejection in nonempty cycles. One and 64 actions measured 1.00× [1.00–1.01] and 1.01× [1.00–1.03].
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6354.16 [5318.19–6631.03] | 6518.43 [6384.90–6631.12] | 0.97× [0.92–1.01] | 32.09 → 32.08 |
+| `1` | 13022.75 [12580.82–13595.15] | 13027.90 [12783.07–13238.96] | 1.00× [1.00–1.01] | 128.17 → 128.17 |
+| `4` | 12041.16 [11858.32–12303.42] | 12000.71 [11594.45–12224.70] | 1.00× [0.99–1.02] | 320.16 → 320.15 |
+| `64` | 22135.35 [21835.52–23147.81] | 21858.18 [21745.00–22001.45] | 1.01× [1.00–1.03] | 4160.58 → 4160.59 |
+
+```sh
+git worktree add --detach reports/local/reset-limit-base ba75e09b4d602c8a471cdf333ce98d654bed103c
+(cd reports/local/reset-limit-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/reset-limit.json --base reports/local/reset-limit-base --collect reset-limit
+python3 scripts/paired_workload.py reports/local/reset-overhead.json --base reports/local/reset-limit-base --collect release
+python3 scripts/paired_transport.py reports/performance-audit/reset-deadline-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/reset-overhead-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
