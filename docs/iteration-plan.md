@@ -373,6 +373,10 @@ Java 17 coverage and SBOM passed 682 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 688 tests and 512 stress seeds. Java 21 passed 84 focused tests.
 
+## Inline audio and image data
+
+[Inline audio and image data](performance-audit.md#inline-audio-and-image-data) can bypass the intermediate base64 string. Tests compare every possible byte in a data field against the public codec, exercise malformed and repeated metadata, and verify independent snapshots for heap, direct and split buffers. Java 17 coverage and SBOM passed 691 tests with 512 stress seeds. Java 21 passed 87 targeted tests. Across 144 JVMs, short PCM measured 1.46× [1.43–1.51]. The two image sizes measured 2.90× [2.89–2.91] and 3.24× [3.22–3.25], with 3075 → 1709 KiB/op at 512 KiB.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

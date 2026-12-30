@@ -55,11 +55,10 @@ public final class FrameCodec {
 
     private Frame decode(JsonNode node, boolean allowEnvelope) {
         if (node == null || !node.isObject()) throw new IllegalArgumentException("frame must be an object");
-        return switch (text(node, "type")) {
+        String type = text(node, "type");
+        return switch (type) {
             case "text" -> new Frame.Text(text(node, "text"));
-            case "audio" -> new Frame.Audio(bytes(node), integer(node, "sampleRate"), integer(node, "channels"),
-                    optionalText(node, "streamId", "default"), optionalLong(node, "startSample", -1));
-            case "image" -> new Frame.Image(bytes(node), text(node, "mimeType"));
+            case "audio", "image" -> media(type, node, bytes(node));
             case "transcript" -> transcript(node);
             case "envelope" -> {
                 if (!allowEnvelope) throw new IllegalArgumentException("nested envelopes are not supported");
@@ -174,6 +173,21 @@ public final class FrameCodec {
         JsonNode value = node.get(name);
         if (value == null || !value.isNumber()) throw new IllegalArgumentException(name + " must be a number");
         return value.doubleValue();
+    }
+
+    /** The transport has separated a complete, unescaped data field from the object. */
+    Frame decodeMedia(String metadata, ByteBuffer encoded) throws JsonProcessingException {
+        JsonNode node = mapper.readTree(metadata);
+        return media(text(node, "type"), node, Base64.getDecoder().decode(encoded));
+    }
+
+    private static Frame media(String type, JsonNode node, ByteBuffer decoded) {
+        return switch (type) {
+            case "audio" -> new Frame.Audio(decoded, integer(node, "sampleRate"), integer(node, "channels"),
+                    optionalText(node, "streamId", "default"), optionalLong(node, "startSample", -1));
+            case "image" -> new Frame.Image(decoded, text(node, "mimeType"));
+            default -> throw new IllegalArgumentException("expected audio or image");
+        };
     }
 
     private static ByteBuffer bytes(JsonNode node) {

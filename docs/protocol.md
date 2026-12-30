@@ -118,6 +118,8 @@ The server writes the bundled `EvaluationFrame` and `StepFlowProcessor.StepEvent
 
 A plain text frame in the exact form `{"type":"text","text":"hello"}` can be read and written directly. The server checks the entire prefix, body and suffix. This path excludes raw controls, backslashes, quotes in the value, extra fields and trailing data. Other spellings still use the JSON codec. For that path, the server reads ASCII messages of at least 512 bytes from the WebSocket buffer and uses Netty text conversion for the rest. The wire limits and JSON rules are unchanged. Returned media owns its bytes after the network buffer is released.
 
+The standard unescaped audio and image messages can separate a base64 value from its JSON metadata. The type and field layout must match before the split. The strict base64 decoder checks the entire value. The JSON parser still checks the object, field types, nesting, duplicate keys and trailing input. Both the built-in encoder and the Studio image field order are covered. Clients can keep using other field orders or escaped values.
+
 ## Limits and error handling
 
 Audio and image outputs can fail early when the base64 payload alone exceeds the message limit. Text and transcripts use the text length as a lower bound. Outputs that pass this first check must still fit with all JSON metadata and escapes. The [outbound measurements](performance-audit.md#outbound-media-encoding) include exact-limit and one-byte overflow checks.
