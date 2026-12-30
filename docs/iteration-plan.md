@@ -387,6 +387,18 @@ Java 17 coverage and SBOM passed 696 tests and 512 stress seeds. Java 21 passed 
 
 [Counting text output bytes](performance-audit.md#counting-text-output-bytes) separates JSON escape checks from multibyte counting. Tests compare the exact and one-byte-short UTF-8 limits across the entire character range, including all paired surrogates in groups and each unpaired code unit. Java 17 coverage and SBOM passed 697 tests with 512 stress seeds. Java 21 passed 90 targeted tests. Across 180 JMH forks the Chinese body measured 1.27× [1.27–1.27] (47.83 → 37.67 µs), English prose 1.15× [1.15–1.16] and a rejected UTF-8 value 2.01× [2.00–2.01]. The largest increase was 0.8% for `audio-640`.
 
+## Studio playback during interruption
+
+[Studio](studio.md) stops local playback immediately and drops in-flight PCM through the last ordered interrupt reply. Repeated interrupts share one 15-second wait. A missing reply or rejected send closes the socket. Automatic barge-in keeps recording on a successful request. The server reset deadline remains independent.
+
+In Google Chrome 159.0.8154.113 on macOS arm64 the echo server delivered an old audio frame to a browser listener just before the page handled that message. The listener pressed Interrupt twice. In raw and envelope modes the earlier page scheduled both old and new audio. The revised page scheduled only the replacement after two replies. This checks actual loopback WebSockets and native audio scheduling in muted browser profiles with synthetic samples. It does not measure audible latency. The old page failed 7 Node checks. All 55 pass now, including delayed timers and reconnect. Java 17 coverage and SBOM passed 697 tests with 512 stress seeds. Java 21 passed 77 targeted tests.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_interrupt.py /path/to/chromium
+```
+
 ## Ready queue
 
 ### Temporal and annotation semantics

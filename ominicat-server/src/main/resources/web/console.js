@@ -5,7 +5,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
-    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000,
+    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const state = { socket: null, handshakeTimer: 0, sessionEpoch: 0, mediaEpoch: 0,
@@ -29,6 +29,7 @@
   let animationId = 0, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
   const playback = createPlayback();
+  const interrupts = interruptReplies(() => disconnect('中断确认超时 · 已断开，请重新连接'));
   const short = (value, max = LIMIT.preview) => String(value ?? '').slice(0, max);
   const known = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const number = value => known(value) ? value.toLocaleString('en-US') : '—';
@@ -179,6 +180,7 @@
       toast('客户端发送缓冲已满，请等待后再发', true); return false;
     }
     try { state.socket.send(json); } catch (_) { toast('发送失败，请检查连接状态', true); return false; }
+    if (frame.type === 'interrupt') interrupts.sent(wire);
     if (trackResponse) {
       state.lastRtt = null;
       if (context.envelope) state.pending.track(context.correlationId, started);
@@ -285,7 +287,7 @@
     return {open, push, stop, get active() { return sources.size !== 0 && context?.state === 'running'; }};
   }
   function playAudio(frame) {
-    if (!state.sound || document.hidden || state.view !== 'debug') return;
+    if (interrupts.waiting || !state.sound || document.hidden || state.view !== 'debug') return;
     if (typeof frame.data !== 'string' || frame.data.length > 1500000
       || !Number.isInteger(frame.channels) || frame.channels < 1 || frame.channels > 32
       || !Number.isInteger(frame.sampleRate) || frame.sampleRate < 1 || frame.sampleRate > 384000) throw new Error('收到不支持的 PCM 格式');
@@ -383,7 +385,7 @@
         if (state.bargeInAt === null || now - state.bargeInAt >= LIMIT.bargeInCooldownMs) {
           state.bargeInAt = now;
           log('LOCAL', 'barge-in', '检测到持续高能量采集，已自动中断本轮回复。能量检测非说话人区分。', 'system');
-          send({ type: 'interrupt' }); state.pending.clear(); state.lastRtt = null; playback.stop(); clientMetrics();
+          if (requestInterrupt()) playback.stop();
         }
         state.bargeInLoud = 0;
       }
@@ -449,6 +451,51 @@
       if (state.pendingCapture === capture) { state.pendingCapture = null; controls(); }
     }
   }
+  // A queued reply can still arrive after local stop. The server orders its
+  // interrupt acknowledgment after every such write. Hold no PCM or command list.
+  function interruptReplies(onTimeout) {
+    let pending = null;
+    function clear() {
+      if (pending) clearTimeout(pending.timer);
+      pending = null;
+    }
+    function sent(wire) {
+      if (!pending) {
+        const wait = {deadline: now() + LIMIT.interruptAckMs, envelope: null, raw: 0};
+        wait.timer = setTimeout(() => {
+          if (pending === wait) onTimeout();
+        }, LIMIT.interruptAckMs);
+        pending = wait;
+      }
+      if (wire.type === 'envelope') {
+        // This echoed ID also covers every command before it on the socket.
+        pending.envelope = wire.id;
+        pending.raw = 0;
+      } else pending.raw++;
+    }
+    function observe(wire, frame) {
+      if (!pending) return;
+      if (now() >= pending.deadline) { onTimeout(); return; }
+      if (frame.type !== 'interrupt') return;
+      if (pending.envelope !== null) {
+        if (wire.type !== 'envelope' || wire.id !== pending.envelope) return;
+        pending.envelope = null;
+      } else if (wire.type === 'interrupt') pending.raw--;
+      if (pending.envelope === null && !pending.raw) clear();
+    }
+    return {sent, observe, clear, get waiting() { return pending !== null; }};
+  }
+  function requestInterrupt() {
+    if (!send({ type: 'interrupt' })) {
+      if (state.socket) disconnect('中断未发送 · 已断开，请重新连接');
+      return false;
+    }
+    state.pending.clear();
+    state.lastRtt = null;
+    clientMetrics();
+    return true;
+  }
+
   function clearHandshake() {
     clearTimeout(state.handshakeTimer);
     state.handshakeTimer = 0;
@@ -456,6 +503,7 @@
   function disconnect(reason = '会话已断开') {
     const socket = state.socket;
     clearHandshake();
+    interrupts.clear();
     state.socket = null; state.sessionEpoch++; state.finishing = false; state.connectedAt = 0;
     state.pending.clear(); cancelMedia(); controls(); clientMetrics(); text('status', reason);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client closed');
@@ -499,6 +547,10 @@
         if (typeof event.data !== 'string' || event.data.length > LIMIT.frameBytes * 2) throw new Error('返回帧超出本页大小限制');
         const wire = JSON.parse(event.data), frame = wire.type === 'envelope' ? wire.frame : wire;
         if (!frame || typeof frame.type !== 'string') throw new Error('返回帧缺少类型');
+        if (interrupts.waiting) {
+          interrupts.observe(wire, frame);
+          if (state.socket !== socket) return;
+        }
         state.received++; text('last-frame', short(frame.type, 25));
         if (state.finishing && frame.type === 'error' && frame.code === 'overloaded'
             && typeof frame.message === 'string' && frame.message.includes('retry end after draining')) {
@@ -1549,7 +1601,8 @@
     }
   };
   $('interrupt').onclick = () => {
-    send({ type: 'interrupt' }); state.pending.clear(); state.lastRtt = null; cancelMedia(); clientMetrics();
+    if (!requestInterrupt()) return;
+    cancelMedia();
     log('LOCAL', 'interrupt', '已请求服务端中断，并停止本地录音和播放。', 'system');
   };
   $('finish').onclick = () => {
