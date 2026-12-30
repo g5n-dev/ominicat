@@ -87,6 +87,8 @@ Capabilities vary by adapter. Declare them in the plugin's documentation: input/
 
 Use `ParallelProcessor` for independent branches with bounded ordered join, `FallbackProcessor` for pre-output failover, and `AsyncOutlet` for an independently bounded destination. Resource cleanup remains owned by the composing node. Persistent acknowledgment, deduplication and retry policy belong in a destination plugin that uses envelope IDs and external storage.
 
+When an adapter catches an interruption, rethrow it, preserve the cause when wrapping it or restore the thread interrupt flag. Discarding both the flag and cause makes interruption indistinguishable from an ordinary failure. See [fallback behavior](architecture.md#composition-and-failure).
+
 See [architecture](architecture.md), [configuration](configuration.md), [wire protocol](protocol.md) and the [provider reference](../ominicat-providers/README.md).
 
 The [cross-project integration proposal](integration-contracts.md) separates implemented I1a declarations from planned richer descriptions, compatibility fixtures, versioned result codecs and run/checkpoint manifests. The remaining contracts are not configuration fields or runtime guarantees; I1a leaves the existing factory SPI methods unchanged.

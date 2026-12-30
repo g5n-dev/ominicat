@@ -207,6 +207,12 @@ Java 17 coverage and SBOM passed 578 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 581 tests and 512 stress seeds. Java 21 passed 78 focused tests.
 
+## Interruptions across adapter boundaries
+
+[Fallback tests](../ominicat-core/src/test/java/io/ominicat/core/FallbackInterruptionTest.java) reproduced an extra backup call after interruption even when the session correctly discarded its output. Wrapping the interrupted wait had cleared the thread flag and hidden the signal from `FallbackProcessor`. The original exception now propagates without a second call. The worker resets and accepts replacement input. Checks cover nested causes, interruptible channels, cause cycles, suppressed cleanup errors and ordinary timeouts before first output. The framework cannot infer interruption when an adapter strips both the flag and cause.
+
+Java 17 coverage and SBOM passed 584 tests with 512 stress seeds. Java 21 passed 76 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

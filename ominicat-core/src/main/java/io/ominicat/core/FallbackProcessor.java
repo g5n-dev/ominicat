@@ -1,5 +1,7 @@
 package io.ominicat.core;
 
+import java.nio.channels.ClosedByInterruptException;
+import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -26,11 +28,27 @@ public final class FallbackProcessor implements Processor {
         try {
             invoke(primary, frame, output -> { emitted[0] = true; next.accept(output); });
         } catch (Exception first) {
-            if (emitted[0] || first instanceof InterruptedException || Thread.currentThread().isInterrupted()) throw first;
+            if (emitted[0] || Thread.currentThread().isInterrupted() || causedByInterruption(first)) throw first;
             try { invoke(secondary, frame, next); }
             catch (Exception last) { if (last != first) last.addSuppressed(first); throw last; }
         }
     }
+
+    // Blocking calls can clear the interrupt flag before an adapter wraps the
+    // cause. A socket timeout also extends InterruptedIOException and must
+    // remain eligible for pre-output failover.
+    private static boolean causedByInterruption(Throwable failure) {
+        IdentityHashMap<Throwable, Boolean> seen = null;
+        while (true) {
+            if (failure instanceof InterruptedException || failure instanceof ClosedByInterruptException) return true;
+            Throwable cause = failure.getCause();
+            if (cause == null) return false;
+            if (seen == null) seen = new IdentityHashMap<>(4);
+            if (seen.put(failure, Boolean.TRUE) != null) return false;
+            failure = cause;
+        }
+    }
+
     private static void invoke(Processor processor, Frame frame, FrameSink next) throws Exception {
         SynchronousSink invocation = new SynchronousSink(next);
         try { processor.process(frame, invocation); }
