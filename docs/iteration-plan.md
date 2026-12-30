@@ -237,6 +237,12 @@ A suspended audio context could retain scheduled replies indefinitely. [Studio](
 
 Six cases failed against the preceding page. Two additional checks caught missing recovery after a mid-reply suspension. All 49 tests in `node --test scripts/test_console.cjs` passed including delayed timers and rejection. Headless Chrome 159.0.8154.113 loaded the page with a synthetic socket and controlled resume. Two stereo chunks shared one resume and started at 0 and 10 ms with exact sample values in Web Audio offline buffers. Interrupt closed the context. Device permissions, speaker output and real provider timing remain unmeasured. Java 17 coverage and SBOM passed 593 tests with 512 stress seeds. Java 21 passed 69 selected tests.
 
+## Transcription buffering and upload
+
+[Transcription buffering and upload](performance-audit.md#transcription-buffering-and-upload) use immutable frame views and assemble the WAV in the final request. Interrupt drops pending storage while preserving accepted sample cursors and sequence numbers. The 72-fork trial exposed a two-byte allocation increase. Across the final 96 JMH forks the two-byte workload measured 449709 → 37683 B/op. Appending 500 prebuilt frames of 640 bytes each and interrupting measured 5.88× [5.80–5.93], and the corresponding local HTTP upload measured 1.62× [1.56–1.67].
+
+Java 17 coverage and SBOM passed 597 tests and 512 stress seeds. Java 21 passed 34 focused tests. Oracles include 200 seeded fragmentation patterns, mutated sources, reset between utterances and a 16 MiB HTTP request payload. No external model was called.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

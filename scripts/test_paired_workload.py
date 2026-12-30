@@ -284,9 +284,22 @@ class PairedWorkloadTest(unittest.TestCase):
         for file, digest in direct['variants']['B']['sources'].items():
             self.assertEqual(loopback['variants']['B']['sources'][file], digest)
 
+    def test_upload_recheck_uses_the_same_original_build_and_adds_ten_millisecond_audio(self):
+        audit = workload.ROOT / 'reports/performance-audit'
+        def read(label):
+            p = audit / f'transcription-{label}-2026-12-30/paired.json'
+            return workload.parse_json(label, workload.privacy_check(label, p.read_bytes()))
+        previous, updated = read('trial'), read('upload')
+        before, after = [data['hashes']['variants'] for data in (previous, updated)]
+        self.assertEqual(before['A'], after['A'])
+        self.assertNotEqual(before['B']['jar'], after['B']['jar'])
+        self.assertEqual(set(previous['rows'][0]['cases']) | {'append-320', 'append-mixed'}, set(updated['rows'][0]['cases']))
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'upload': ('transcription-trial-2026-12-30', 6),
+            'utterance': ('transcription-upload-2026-12-30', 8),
             'events': ('chat-events-2026-12-30', 7),
             'events-http': ('chat-loopback-2026-12-30', 6),
             'speech-control': ('speech-control-2026-12-30', 1),

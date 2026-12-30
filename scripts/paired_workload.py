@@ -25,6 +25,10 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'upload': dict(fixture='TranscriptionUploadProbe', worker_teardown=True, method='submit', parameter='scenario',
+                   scenarios=['append-tiny', 'append-640', 'append-large', 'post-short', 'post-long', 'post-limit'],
+                   variants={'A': None, 'B': None}, source=BODY + 'TranscriptionFactory.java',
+                   shared=[BODY + 'CompatibleClient.java', CORE + 'Frame.java'], extra=BODY + 'PcmUtterance.java'),
     'retirement': dict(fixture='HandleRetirementProbe', method='retire', parameter='scenario', worker_teardown=True,
                        scenarios=['random-1', 'random-64', 'random-512', 'reverse-512'],
                        variants={'A': None, 'B': None}, source=CORE + 'PipelineSession.java',
@@ -106,6 +110,9 @@ WORKLOADS = {
 }
 
 
+# Recheck every original upload case with 10 ms PCM and mixed fragmentation controls.
+WORKLOADS['utterance'] = dict(WORKLOADS['upload'], scenarios=[
+    'append-tiny', 'append-320', 'append-640', 'append-mixed', 'append-large', 'post-short', 'post-long', 'post-limit'])
 WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
                            shared=[BODY + name + '.java' for name in ('SseLines', 'CompatibleClient', 'BodyDeadline')])
 # Repeat the original HTTP comparison from before independent deadline enforcement.

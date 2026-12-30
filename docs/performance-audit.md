@@ -759,13 +759,39 @@ python3 scripts/paired_workload.py reports/local/speech.json --base reports/loca
 python3 scripts/paired_workload.py reports/performance-audit/speech-control-2026-12-30/paired.json
 ```
 
+## Transcription buffering and upload
+
+`TranscriptionUploadProbe` reuses seeded immutable mono PCM16 frames at 16 kHz. Each operation appends a full synthetic utterance. The append-only cases finish by interrupting the processor. Before warmup they verify that discarded samples advance the timeline and the next upload contains only the next utterance. The four sizes use 16000 × 2, 500 × 320, 500 × 640 and 256 × 65536 bytes. The mixed case repeats 2, 318, 640 and 320 bytes 250 times. The three POST cases use 50 × 640, 500 × 640 and 256 × 65536 bytes. POST includes the boundary, local HTTP exchange, byte checks, final transcript and control output. Each request must have the expected multipart length, boundaries, WAV fields and PCM content. Frame construction is outside timing. The in-process fixture performs no speech recognition.
+
+Baseline `a8f3d0c` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/transcription-upload-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `append-tiny` | 313500.05 [308900.92–318324.87] | 201063.32 [200067.42–203765.17] | 1.56× [1.54–1.58] | 449708.89 → 37683.10 |
+| `append-320` | 26445.12 [25878.00–26693.88] | 15033.24 [14728.79–15264.17] | 1.76× [1.75–1.77] | 495592.43 → 187280.24 |
+| `append-640` | 43191.18 [42097.63–43787.60] | 7350.85 [7273.07–7415.78] | 5.88× [5.80–5.93] | 982952.61 → 34760.10 |
+| `append-mixed` | 61170.86 [60655.38–61475.07] | 29924.89 [29679.51–30108.78] | 2.04× [2.03–2.05] | 1320648.91 → 375072.42 |
+| `append-large` | 2238981.28 [2223859.45–2273744.72] | 3490.45 [3465.36–3531.17] | 641.47× [635.30–646.51] | 50270460.40 → 18880.05 |
+| `post-short` | 152472.92 [144915.76–158993.48] | 138385.05 [136143.56–145833.11] | 1.10× [1.09–1.11] | 383777.63 → 111973.20 |
+| `post-long` | 429576.60 [413243.97–438752.10] | 265501.73 [260592.75–271707.72] | 1.62× [1.56–1.67] | 3273410.16 → 723104.70 |
+| `post-limit` | 14931314.86 [13975996.94–15221454.65] | 9114622.14 [8913555.77–9346363.56] | 1.64× [1.56–1.69] | 167982929.63 → 33842234.58 |
+
+The [first trial](../reports/performance-audit/transcription-trial-2026-12-30/paired.json) used the same original build. It omitted the 320-byte and mixed cases. The adapter owns stream timelines, format checks, byte admission and output order. `PcmUtterance` owns pending views, small blocks and multipart encoding. Each retained full block covers at least 512 bytes. The final body is a single array, with HTTP and peer costs still present. The worker teardown protocol records a sixth iteration separately and always uses the first five. With the first implementation `ba2a23d`, two-byte fragments cost 449709 → 933740 B/op. The final version reads by absolute offset, copies only partial blocks into a byte array and keeps independent read-only slices for full blocks. The new comparison measured 1.56× [1.54–1.58] with 449709 → 37683 B/op. For 320, 640 and 65536 bytes per frame, appending and interrupting measured 1.76× [1.75–1.77], 5.88× [5.80–5.93] and 641.47× [635.30–646.51]. Mixed sizes measured 2.04× [2.03–2.05]. The 640-byte case allocated 960 → 34 KiB/op. Including the local HTTP peer the short, ordinary and maximum POSTs measured 1.10× [1.09–1.11], 1.62× [1.56–1.67] and 1.64× [1.56–1.69]. The 16 MiB upload allocated 164046 → 33049 KiB/op.
+
+```sh
+git worktree add --detach reports/local/utterance-base a8f3d0c58af5292be1397856da975d7ce4a65928
+(cd reports/local/utterance-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/utterance.json --base reports/local/utterance-base --collect utterance
+python3 scripts/paired_workload.py reports/performance-audit/transcription-upload-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
 | --- | --- | --- |
 | Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
 | Outbound wire representations | [Frame encoding](../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java) creates a JSON tree, Base64 data and a string before the [transport](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) measures UTF-8 bytes and creates the network frame. | Isolate text/audio/image encoding before trying an internal byte-oriented path. Preserve public encoding, Unicode, exact byte limits, ordering and buffer release. Keep immutable input snapshots. |
-| Transcription request copies | [Transcription buffering](../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java) copies PCM through temporary chunks, accumulation, WAV and multipart materialization. Source inspection identifies at least six payload-length copies before upload, excluding growth, immutable input construction and HTTP internals. This is a copy count, not measured allocation or RSS. | Separate append, WAV and complete request construction with exact byte oracles, stream isolation, interruption and near-limit inputs. Preserve defensive ownership. |
 | Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
 
 ## Acceptance and follow-up
