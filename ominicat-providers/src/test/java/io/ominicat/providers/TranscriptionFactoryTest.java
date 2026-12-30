@@ -118,7 +118,11 @@ class TranscriptionFactoryTest extends ProviderHttpTestSupport {
     @Test
     void wavHeaderPreservesStereoFormat() {
         byte[] pcm = {1, 2, 3, 4, 5, 6, 7, 8};
-        byte[] encoded = TranscriptionFactory.wav(pcm, 48000, 2);
+        var audio = new PcmUtterance();
+        audio.append(ByteBuffer.wrap(pcm).asReadOnlyBuffer());
+        byte[] body = audio.drainMultipart("model", "sample", 48000, 2);
+        int offset = new String(body, StandardCharsets.ISO_8859_1).indexOf("RIFF");
+        byte[] encoded = Arrays.copyOfRange(body, offset, offset + 44 + pcm.length);
         ByteBuffer wav = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals(2, wav.getShort(22));
         assertEquals(48000, wav.getInt(24));

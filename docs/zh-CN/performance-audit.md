@@ -765,7 +765,6 @@ python3 scripts/paired_workload.py reports/performance-audit/speech-control-2026
 | --- | --- | --- |
 | 会话／异步调用分配 | [会话派发](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)仍使用捕获的续接对象和作用域接收器。上方仅针对直接调用的表示变更没有改变该路径；单凭采样不能得到每操作分配量。 | 匹配的普通帧／信封外部回调探针，保留有界工作、取消、代次栅栏和引用释放，并采集配对耗时／分配证据。不能将直接调用结果扩展到这些路径；媒体构造也需要独立探针。 |
 | 出站线协议中间表示 | [帧编码](../../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java)创建 JSON 树、Base64 与字符串，随后[传输层](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)计算 UTF-8 字节并创建网络帧。 | 先隔离文本／音频／图像编码，再试内部字节输出路径。保留公开编码、Unicode、精确字节上限、顺序和缓冲释放；保留不可变输入快照。 |
-| 转写请求复制 | [转写缓冲](../../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java)使 PCM 经过临时块、累积缓冲、WAV 与 multipart 实体化。源码至少可确认上传前六次载荷长度的复制，不含扩容、不可变输入构造和 HTTP 内部。这是复制次数，不是实测分配或 RSS。 | 分开测追加、WAV 及完整请求构造，逐字节验证输出，并检查流隔离、中断及接近上限的输入。保留防御性所有权。 |
 | 传输刷出合并 | [传输写入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)仍逐条刷出输出。 | 分别测量单条及突发流量。保持输出顺序和字节预留，检查单帧尾延迟。 |
 
 ## 验收与后续

@@ -6,10 +6,7 @@ import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import io.ominicat.core.spi.DescribedProcessorFactory;
 import io.ominicat.core.spi.ProcessorDescription;
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -73,7 +70,8 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
                 if (track != null && (track.rate != pcm.sampleRate() || track.channels != pcm.channels())) {
                     throw new IllegalArgumentException("audio format cannot change within stream " + pcm.streamId());
                 }
-                int length = pcm.data().remaining();
+                ByteBuffer samplesView = pcm.data();
+                int length = samplesView.remaining();
                 if ((long) bufferedBytes + length > limit) {
                     throw new IllegalArgumentException("buffered audio exceeds total maxAudioBytes");
                 }
@@ -97,9 +95,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
                     tracks.put(pcm.streamId(), track);
                 }
                 if (track.audio.size() == 0) track.utteranceStart = start;
-                byte[] bytes = new byte[length];
-                pcm.data().get(bytes);
-                track.audio.writeBytes(bytes);
+                track.audio.append(samplesView);
                 track.nextSample = end;
                 bufferedBytes += length;
             }
@@ -119,20 +115,14 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
 
             private void flush(String streamId, Track track, FrameSink next) throws Exception {
                 if (track.audio.size() == 0) return;
-                byte[] pcm = track.audio.toByteArray();
-                track.audio = new ByteArrayOutputStream();
-                bufferedBytes -= pcm.length;
                 long start = millis(track.utteranceStart, track.rate);
                 long end = millis(track.nextSample, track.rate);
                 String segmentId = streamId + ":" + ++track.sequence;
                 String boundary = "ominicat-" + UUID.randomUUID();
-                ByteArrayOutputStream multipart = new ByteArrayOutputStream();
-                multipart.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + client.model + "\r\n"
-                        + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"utterance.wav\"\r\nContent-Type: audio/wav\r\n\r\n")
-                        .getBytes(StandardCharsets.UTF_8));
-                multipart.write(wav(pcm, track.rate, track.channels));
-                multipart.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
-                try (CompatibleClient.Response response = client.post("/audio/transcriptions", multipart.toByteArray(),
+                int length = track.audio.size();
+                byte[] body = track.audio.drainMultipart(client.model, boundary, track.rate, track.channels);
+                bufferedBytes -= length;
+                try (CompatibleClient.Response response = client.post("/audio/transcriptions", body,
                         "multipart/form-data; boundary=" + boundary)) {
                     var json = CompatibleClient.JSON.readTree(response.bytes());
                     if (json == null || !json.path("text").isTextual()) {
@@ -147,7 +137,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
             @Override public void onInterrupt() { discardPendingAudio(); }
 
             private void discardPendingAudio() {
-                tracks.values().forEach(track -> track.audio = new ByteArrayOutputStream());
+                for (Track track : tracks.values()) track.audio.clear();
                 bufferedBytes = 0;
             }
 
@@ -161,7 +151,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
     private static final class Track {
         private final int rate;
         private final int channels;
-        private ByteArrayOutputStream audio = new ByteArrayOutputStream();
+        private final PcmUtterance audio = new PcmUtterance();
         private long utteranceStart;
         private long nextSample;
         private long sequence;
@@ -195,15 +185,5 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
         }
         if (mappings.size() > 32) throw new IllegalArgumentException(name + " may contain at most 32 mappings");
         return Map.copyOf(mappings);
-    }
-
-    static byte[] wav(byte[] pcm, int rate, int channels) {
-        ByteBuffer wav = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
-        wav.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + pcm.length)
-                .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1)
-                .putShort((short) channels).putInt(rate).putInt(rate * channels * 2)
-                .putShort((short) (channels * 2)).putShort((short) 16)
-                .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm.length).put(pcm);
-        return wav.array();
     }
 }
