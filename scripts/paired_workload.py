@@ -105,6 +105,11 @@ WORKLOADS = {
                      scenarios=['1-0', '1-1', '4-1', '8-4', '4-256', '2-4096'],
                      variants={'A': None, 'B': None}, source=CORE + 'ParallelProcessor.java',
                      shared=[CORE + 'WorkerThreads.java', CORE + 'SynchronousSink.java']),
+    'fork-reset': dict(fixture='ParallelJoinProbe', method='join', parameter='scenario', worker_teardown=True,
+                     scenarios=['1-0', '1-1', '4-1', '8-4', '4-256', '2-4096',
+                                  '1-1-wide', '4-11-wide', '2-3001-wide'],
+                     variants={'A': None, 'B': None}, source=CORE + 'ParallelProcessor.java',
+                     shared=[CORE + 'WorkerThreads.java', CORE + 'SynchronousSink.java']),
     'reset': dict(fixture='TranscriptResetProbe', method='exercise', parameter='scenario',
                   scenarios=['256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
                              '10000-100', '10000-101', '10000-2048', '256-256', 'commit'],
@@ -115,6 +120,9 @@ WORKLOADS = {
 }
 
 
+# Keep the original trial and recheck late warmup effects on large joins.
+WORKLOADS['fork-steady'] = dict(WORKLOADS['fork-reset'], warmup_iterations=16,
+                                scenarios=['4-256', '2-4096', '2-3001-wide'])
 # Recheck every original upload case with 10 ms PCM and mixed fragmentation controls.
 WORKLOADS['utterance'] = dict(WORKLOADS['upload'], scenarios=[
     'append-tiny', 'append-320', 'append-640', 'append-mixed', 'append-large', 'post-short', 'post-long', 'post-limit'])
@@ -166,6 +174,7 @@ def fingerprints(base, spec):
 
 def jmh_args(spec):
     args = ARGS.copy()
+    args[args.index('-wi') + 1] = str(spec.get('warmup_iterations', 3))
     if spec.get('worker_teardown'):
         args[args.index('-i') + 1] = '6'
     return args
@@ -231,7 +240,7 @@ def collect(base, name):
                 key = row['params'][spec['parameter']]
                 if (row['benchmark'] != entry or row['params'].get('mode') != mode or row['forks'] != 1
                         or (row['warmupTime'], row['measurementTime']) != ('500 ms', '500 ms')
-                        or row['threads'] != 1 or row['warmupIterations'] != 3
+                        or row['threads'] != 1 or row['warmupIterations'] != spec.get('warmup_iterations', 3)
                         or row['measurementIterations'] != iterations
                         or row['primaryMetric']['scoreUnit'] != 'ns/op'
                         or row['secondaryMetrics']['gc.alloc.rate.norm']['scoreUnit'] != 'B/op'):

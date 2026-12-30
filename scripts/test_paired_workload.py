@@ -295,10 +295,25 @@ class PairedWorkloadTest(unittest.TestCase):
         self.assertNotEqual(before['B']['jar'], after['B']['jar'])
         self.assertEqual(set(previous['rows'][0]['cases']) | {'append-320', 'append-mixed'}, set(updated['rows'][0]['cases']))
 
+    def test_long_warmup_keeps_the_same_parallel_artifacts(self):
+        def read(label):
+            path = workload.ROOT / f'reports/performance-audit/parallel-{label}-2026-12-30/paired.json'
+            return workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))
+
+        short, long = read('deadline'), read('steady')
+        self.assertEqual(short['hashes'], long['hashes'])
+        self.assertEqual(short['host'], long['host'])
+        self.assertEqual('16', long['args'][long['args'].index('-wi') + 1])
+        long['args'] = short['args']
+        with self.assertRaises(ValueError):
+            workload.summarize(long)
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
-            'parallel': ('parallel-deadline-2026-12-30', 6),
+            'parallel': ('parallel-deadline-trial-2026-12-30', 6),
+            'fork-reset': ('parallel-deadline-2026-12-30', 9),
+            'fork-steady': ('parallel-steady-2026-12-30', 3),
             'wire': ('outbound-frames-2026-12-30', 9),
             'upload': ('transcription-trial-2026-12-30', 6),
             'utterance': ('transcription-upload-2026-12-30', 8),

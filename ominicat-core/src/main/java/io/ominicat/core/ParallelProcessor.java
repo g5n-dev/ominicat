@@ -2,6 +2,7 @@ package io.ominicat.core;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -105,12 +106,15 @@ public final class ParallelProcessor implements Processor {
             throw timeout;
         }
         // Downstream waits have their own policy and cannot invalidate a successful fork.
-        for (int i = 0; i < tasks.size(); i++) {
-            for (Frame emitted : tasks.get(i).get()) {
-                if (closed.get()) throw new CancellationException("parallel processor closed during join");
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException("parallel join interrupted");
-                next.accept(emitted);
-            }
+        for (BranchTask task : tasks) deliver(task.get(), next);
+    }
+
+    private void deliver(Frame[] output, FrameSink next) throws Exception {
+        Thread caller = Thread.currentThread();
+        for (Frame frame : output) {
+            if (closed.get()) throw new CancellationException("parallel processor closed during join");
+            if (caller.isInterrupted()) throw new InterruptedException("parallel join interrupted");
+            next.accept(frame);
         }
     }
 
@@ -178,21 +182,48 @@ public final class ParallelProcessor implements Processor {
                 owned.branch().processor().onInterrupt();
                 return EMPTY;
             }
-            List<Frame> output = new ArrayList<>();
-            SynchronousSink invocation = new SynchronousSink(emitted -> {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException("branch interrupted");
-                if (output.size() == maximumFrames) {
-                    throw new IllegalStateException("branch '" + owned.branch().name() + "' exceeded max buffered frames " + maximumFrames);
-                }
-                output.add(Objects.requireNonNull(emitted, "branch emitted null frame"));
-            });
+            BranchOutput output = new BranchOutput(owned.branch().name(), maximumFrames);
+            SynchronousSink invocation = new SynchronousSink(output);
             try { owned.branch().processor().process(frame, invocation); }
             finally { invocation.invalidate(); }
             // No branch has access to the private result array after sink retirement.
-            return output.toArray(EMPTY);
+            return output.result();
         } catch (Exception failure) {
             throw new Exception("parallel branch '" + owned.branch().name() + "' failed", failure);
         } finally { owned.lock().unlock(); }
+    }
+
+    /** One worker owns this storage until its synchronous sink is invalidated. */
+    private static final class BranchOutput implements FrameSink {
+        private final String name;
+        private final int limit;
+        private Frame[] frames = EMPTY;
+        private int size;
+
+        BranchOutput(String name, int limit) {
+            this.name = name;
+            this.limit = limit;
+        }
+
+        @Override public void accept(Frame frame) throws InterruptedException {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("branch interrupted");
+            if (size == limit) {
+                throw new IllegalStateException("branch '" + name + "' exceeded max buffered frames " + limit);
+            }
+            Objects.requireNonNull(frame, "branch emitted null frame");
+            if (size == frames.length) grow();
+            frames[size++] = frame;
+        }
+
+        private void grow() {
+            // Allocate on demand. Even the last growth stays within the configured bound.
+            int more = Math.min(limit - size, Math.max(4, size));
+            frames = Arrays.copyOf(frames, size + more);
+        }
+
+        Frame[] result() {
+            return size == frames.length ? frames : Arrays.copyOf(frames, size);
+        }
     }
 
     private static Exception branchFailure(Throwable cause) {

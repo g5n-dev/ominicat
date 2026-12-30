@@ -814,6 +814,44 @@ python3 scripts/paired_workload.py reports/local/wire.json --base reports/local/
 python3 scripts/paired_workload.py reports/performance-audit/outbound-frames-2026-12-30/paired.json
 ```
 
+## Reusing a parallel processor after timeout
+
+`ParallelJoinProbe` measures the success path after adding recovery. The case names give branches and outputs per branch. Ordinary caps match the output count with a minimum of one. Three additional `wide` controls declare `1_000_000` and emit one, eleven or 3001 frames per branch. One caller checks every output by identity and declaration order. All branches are synchronous. Recovery has separate latch tests, since intentionally waiting for a timer measures the configured budget. A sixth worker-teardown iteration is recorded separately on both sides. Statistics always use the first five.
+
+Baseline `ac6b63b` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/parallel-deadline-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 6795.29 [6546.78–6863.69] | 6835.83 [6785.12–6884.68] | 0.99× [0.99–1.00] | 432.78 → 417.13 |
+| `1-1` | 6676.78 [6580.96–6784.64] | 6844.53 [6810.41–6903.60] | 0.98× [0.96–0.99] | 537.45 → 464.99 |
+| `4-1` | 10001.22 [9727.96–11087.67] | 9618.35 [9539.85–9752.37] | 1.04× [1.01–1.09] | 1264.61 → 975.91 |
+| `8-4` | 12077.06 [11809.05–12891.82] | 11895.39 [11655.18–12112.51] | 1.02× [1.00–1.03] | 2275.42 → 1698.35 |
+| `4-256` | 18327.20 [18139.94–18471.29] | 17371.11 [16911.32–17917.50] | 1.06× [1.05–1.07] | 23222.13 → 9494.73 |
+| `2-4096` | 54978.12 [54766.78–55143.13] | 43169.83 [42124.66–47316.28] | 1.27× [1.23–1.30] | 133924.53 → 66485.40 |
+| `1-1-wide` | 6704.33 [6599.13–6835.03] | 6783.22 [6682.94–6930.78] | 0.99× [0.98–1.00] | 537.82 → 496.46 |
+| `4-11-wide` | 10325.31 [9926.73–11084.03] | 10167.96 [10051.96–10264.67] | 1.02× [0.99–1.05] | 1746.86 → 1778.95 |
+| `2-3001-wide` | 45323.83 [43522.33–48653.61] | 36019.58 [34351.90–37499.31] | 1.26× [1.22–1.28] | 125170.52 → 90531.99 |
+
+[Recovery tests](../ominicat-core/src/test/java/io/ominicat/core/ParallelDeadlineResetTest.java) include pre-output fallback, a late write by a branch ignoring cancellation, a failed reset, a reset that exceeds the next budget, an explicit reset, downstream timeouts and close. The [initial reset trial](../reports/performance-audit/parallel-deadline-trial-2026-12-30/paired.json) ran the six ordinary cases against the same baseline. The first version `aa7f068` measured 0.93× [0.89–1.00] for the largest join. The final version grows a private array only on demand, never beyond the configured cap. The synchronous sink is retired before handing the result to the parent. For one and four single-emission branches the comparisons measured 0.98× [0.96–0.99] and 1.04× [1.01–1.09]. Four single-emission branches allocated 1265 → 976 B/op. The largest join measured 1.27× [1.23–1.30], allocating 133925 → 66485 B/op. With a loose cap and 3001 outputs per branch, the comparison measured 1.26× [1.22–1.28] and 125171 → 90532 B/op.
+
+```sh
+git worktree add --detach reports/local/fork-reset-base ac6b63b7e988c3e7a04512b020222f2afed2441e
+(cd reports/local/fork-reset-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/fork-reset.json --base reports/local/fork-reset-base --collect fork-reset
+python3 scripts/paired_workload.py reports/performance-audit/parallel-deadline-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/local/fork-steady.json --base reports/local/fork-reset-base --collect fork-steady
+python3 scripts/paired_workload.py reports/performance-audit/parallel-steady-2026-12-30/paired.json
+```
+
+The candidate sometimes sped up during the measured part of large joins. A [second run with longer warmup](../reports/performance-audit/parallel-steady-2026-12-30/paired.json) checks all three large cases in 36 additional JVMs with the same host, inputs, JARs, heap and measurement settings. Each fork had 16 × 500 ms of warmup. The largest join measured 1.16× [1.12–1.18]. Both measurements remain in the report. Block ranges describe observed variation.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `4-256` | 18615.50 [18310.46–19431.20] | 17520.53 [17161.85–17764.49] | 1.06× [1.05–1.07] | 23221.70 → 9492.37 |
+| `2-4096` | 54917.51 [54748.51–55055.99] | 47501.19 [46585.09–51157.22] | 1.16× [1.12–1.18] | 133924.08 → 66485.48 |
+| `2-3001-wide` | 45913.64 [43578.98–48340.68] | 39597.12 [38225.33–40404.53] | 1.16× [1.14–1.17] | 125170.06 → 90533.52 |
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
