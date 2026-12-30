@@ -10,6 +10,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.Locale;
@@ -18,6 +20,8 @@ import java.util.Set;
 /** Explicit wire protocol: no Java class names or polymorphic deserialization from clients. */
 public final class FrameCodec {
     private final ObjectMapper mapper = new ObjectMapper(JsonFactory.builder()
+            // NUL bytes in a text frame must not opt a message into UTF-16 or UTF-32.
+            .disable(JsonFactory.Feature.CHARSET_DETECTION)
             .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).maxStringLength(16 * 1024 * 1024).maxNumberLength(24).build())
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -34,6 +38,10 @@ public final class FrameCodec {
     public Frame decode(String json) throws JsonProcessingException {
         JsonNode node = mapper.readTree(json);
         return decode(node, true);
+    }
+
+    Frame decodeAscii(InputStream input) throws IOException {
+        return decode(mapper.readTree(input), true);
     }
 
     private Frame decode(JsonNode node, boolean allowEnvelope) {

@@ -469,7 +469,7 @@ public final class OminiCatServer implements AutoCloseable {
             } else if (incoming instanceof TextWebSocketFrame text) {
                 if (pipeline == null || terminating.get()) return;
                 try {
-                    Frame frame = codec.decode(text.text());
+                    Frame frame = InboundFrames.decode(codec, text);
                     framesIn.increment();
                     Frame payload = frame instanceof FrameEnvelope envelope ? envelope.frame() : frame;
                     if (payload instanceof Frame.Control control && control.signal() == Frame.Signal.INTERRUPT) {

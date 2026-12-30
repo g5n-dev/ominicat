@@ -1,0 +1,95 @@
+package io.ominicat.benchmarks;
+
+import io.ominicat.core.Frame;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.nio.ByteBuffer;
+import java.util.Random;
+import java.util.concurrent.TimeUnit;
+import org.openjdk.jmh.annotations.Benchmark;
+import org.openjdk.jmh.annotations.BenchmarkMode;
+import org.openjdk.jmh.annotations.Level;
+import org.openjdk.jmh.annotations.Mode;
+import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
+import org.openjdk.jmh.annotations.Scope;
+import org.openjdk.jmh.annotations.Setup;
+import org.openjdk.jmh.annotations.State;
+import org.openjdk.jmh.annotations.TearDown;
+
+/** Server-first, non-owning decode from a direct Netty buffer with a nonzero reader index. */
+@State(Scope.Thread)
+@BenchmarkMode(Mode.AverageTime)
+@OutputTimeUnit(TimeUnit.NANOSECONDS)
+public class WireDecodeProbe {
+    @Param({"text", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k"})
+    public String scenario;
+    @Param({"legacy", "inbound"}) public String mode;
+    private Object wire, content;
+    private MethodHandle decode, release, index;
+    private Frame expected;
+
+    @Setup(Level.Trial) public void setup() throws Throwable {
+        Class<?> codec = Class.forName("io.ominicat.server.FrameCodec");
+        Class<?> websocket = Class.forName("io.netty.handler.codec.http.websocketx.TextWebSocketFrame");
+        Class<?> buffer = Class.forName("io.netty.buffer.ByteBuf");
+        Class<?> factory = Class.forName("io.netty.buffer.Unpooled");
+        DeploymentProbe.verify(WireDecodeProbe.class, codec);
+        Object instance = codec.getConstructor().newInstance();
+        var lookup = MethodHandles.publicLookup();
+        MethodHandle handle;
+        if ("legacy".equals(mode)) {
+            var read = lookup.findVirtual(codec, "decode", MethodType.methodType(Frame.class, String.class)).bindTo(instance);
+            var text = lookup.findVirtual(websocket, "text", MethodType.methodType(String.class));
+            handle = MethodHandles.filterArguments(read, 0, text);
+        } else {
+            Class<?> adapter = Class.forName("io.ominicat.server.InboundFrames");
+            DeploymentProbe.verify(WireDecodeProbe.class, adapter);
+            handle = MethodHandles.privateLookupIn(adapter, MethodHandles.lookup())
+                    .findStatic(adapter, "decode", MethodType.methodType(Frame.class, codec, websocket)).bindTo(instance);
+        }
+        decode = handle.asType(MethodType.methodType(Frame.class, Object.class));
+        release = lookup.findVirtual(websocket, "release", MethodType.methodType(boolean.class))
+                .asType(MethodType.methodType(boolean.class, Object.class));
+        index = lookup.findVirtual(buffer, "readerIndex", MethodType.methodType(int.class))
+                .asType(MethodType.methodType(int.class, Object.class));
+        expected = switch (scenario) {
+            case "text" -> new Frame.Text("short message");
+            case "transcript" -> new Frame.Transcript("你好，测试", "agent", 0, 1, true, 0.75);
+            case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
+            case "audio-3840" -> new Frame.Audio(payload(3840), 16000, 1);
+            case "audio-48k" -> new Frame.Audio(payload(48000), 24000, 1);
+            case "image-64k" -> new Frame.Image(payload(65536), "image/png");
+            case "image-512k" -> new Frame.Image(payload(524288), "image/jpeg");
+            case "text-64k" -> new Frame.Text("abcdefZ ".repeat(8192));
+            case "utf8-64k" -> new Frame.Text("你好🙂 x".repeat(5400));
+            default -> throw new IllegalArgumentException("unknown scenario");
+        };
+        String json = (String) codec.getMethod("encode", Frame.class).invoke(instance, expected);
+        byte[] utf8 = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        content = factory.getMethod("directBuffer", int.class).invoke(null, utf8.length + 7);
+        buffer.getMethod("writeZero", int.class).invoke(content, 7);
+        buffer.getMethod("writeBytes", byte[].class).invoke(content, utf8);
+        buffer.getMethod("skipBytes", int.class).invoke(content, 7);
+        wire = websocket.getConstructor(buffer).newInstance(content);
+        verify();
+    }
+
+    private ByteBuffer payload(int length) {
+        byte[] bytes = new byte[length];
+        new Random(107).nextBytes(bytes);
+        return ByteBuffer.wrap(bytes);
+    }
+
+    @Benchmark public Frame read() throws Throwable { return (Frame) decode.invokeExact(wire); }
+
+    private void verify() throws Throwable {
+        if (!expected.equals(read()) || (int) index.invokeExact(content) != 7) throw new AssertionError("wire changed");
+    }
+
+    @TearDown(Level.Trial) public void finish() throws Throwable {
+        try { verify(); }
+        finally { if (!(boolean) release.invokeExact(wire)) throw new AssertionError("retained wire"); }
+    }
+}

@@ -357,6 +357,12 @@ Java 17 coverage and SBOM passed 674 tests and 512 stress seeds. Java 21 passed 
 
 [Ephemeral wildcard listeners](performance-audit.md#ephemeral-wildcard-listeners) now use explicit exclusive binds on OS-selected candidates. While 48 loopback sockets were listening, the former wildcard bind had 48 overlaps in 20000 attempts per JVM version and the new path had zero on this macOS host. Startup to readiness took 324.72 → 337.50 µs. Fixed-port and interface-specific listeners keep one bind. Java 17 coverage and SBOM passed 678 tests and 512 stress seeds. Java 21 passed 80 focused tests. The optional OS check ran on both versions. Port assignment remains platform-dependent.
 
+## Decoding inbound WebSocket frames
+
+[Inbound decoding](performance-audit.md#decoding-inbound-websocket-frames) borrows the readable slice without retaining the network buffer. Charset detection is disabled to keep UTF-16 and UTF-32 out of the ASCII path. Across 108 JMH forks the 64 KiB image measured 2.34× [2.32–2.36] with 685 → 514 KiB/op. Long ASCII text measured 2.10× [2.06–2.12] with 193 → 257 KiB/op.
+
+Java 17 coverage and SBOM passed 682 tests and 512 stress seeds. Java 21 passed 78 focused tests. Checks include 1000 seeded cases, composite and direct slices, malformed documents, escaped duplicates, limits and a 64 KiB image echoed after an invalid message on the same socket.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
