@@ -319,6 +319,12 @@ Three core regressions reproduced against the parent. A fourth [loopback HTTP te
 
 Java 17 coverage and SBOM passed 647 tests and 512 stress seeds. Java 21 passed 97 focused tests.
 
+## Worker handoff under backpressure
+
+[Worker handoff under backpressure](performance-audit.md#worker-handoff-under-backpressure) compares the same candidate in 288 JVMs. The 16-writer single-slot run on Java 21 measured 1.06× versus the parent and 1.00× versus the earlier routing baseline. P99 against the latter was 340.46 → 311.16 µs. Java 17 with 384 writers improved 1.11× in the longer run while P99 rose from 5.65 to 6.32 ms. Retain both tail and CPU controls.
+
+The [contention test](../ominicat-core/src/test/java/io/ominicat/core/TimedHandoffTest.java) checks ordered delivery, an idle reset and replacement input after a timed capacity rejection. Java 17 coverage and SBOM passed 648 tests with 512 stress seeds. Java 21 passed 101 targeted tests. Java 17 also passed 23 tests in interpreted mode.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

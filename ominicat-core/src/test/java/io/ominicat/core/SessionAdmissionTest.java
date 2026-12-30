@@ -142,6 +142,7 @@ class SessionAdmissionTest {
             assertTrue(started.await(3, SECONDS));
             assertTrue(session.trySubmit(OLD));
             assertFalse(session.submit(NEW, Duration.ofMillis(25)));
+            assertEquals(0, capacityWaiters(session));
             assertEquals(1, session.metrics().queueDepth());
             assertEquals(1, session.metrics().rejected());
             release.countDown();
@@ -171,6 +172,7 @@ class SessionAdmissionTest {
             for (int i = 0; i < count; i++) waiters.add(parkProducer(session, executor, new AtomicReference<>()));
             session.interrupt();
             for (var waiter : waiters) assertFalse(waiter.get(3, SECONDS));
+            assertEquals(0, capacityWaiters(session));
             assertTrue(session.submit(NEW, Duration.ofSeconds(1)));
             session.finish();
             session.completion().get(3, SECONDS);
@@ -206,6 +208,7 @@ class SessionAdmissionTest {
                 default -> fail();
             }
             for (var waiter : waiters) assertFalse(waiter.get(3, SECONDS));
+            assertEquals(0, capacityWaiters(session));
             assertEquals(count, session.metrics().rejected());
             release.countDown();
             if (action.equals("finish")) session.completion().get(3, SECONDS);
@@ -281,6 +284,7 @@ class SessionAdmissionTest {
             Duration timeout = interrupt ? Duration.ofHours(1) : Duration.ofMillis(500);
             var first = parkProducer(session, executor, caller, timeout);
             var second = parkProducer(session, executor, new AtomicReference<>());
+            assertEquals(2, capacityWaiters(session));
             try {
                 advance.countDown();
                 assertTrue(signalled.await(3, SECONDS));
@@ -298,6 +302,7 @@ class SessionAdmissionTest {
             session.completion().get(3, SECONDS);
             assertEquals(List.of(trigger, queued, OLD), output);
             assertEquals(interrupt ? 0 : 1, session.metrics().rejected());
+            assertEquals(0, capacityWaiters(session));
         } finally {
             advance.countDown();
             unlock.countDown();
@@ -322,6 +327,15 @@ class SessionAdmissionTest {
             Thread.sleep(1);
         }
         return result;
+    }
+
+    private static int capacityWaiters(PipelineSession session) throws Exception {
+        var lock = lockOf(session);
+        var field = PipelineSession.class.getDeclaredField("waitingForCapacity");
+        field.setAccessible(true);
+        lock.lock();
+        try { return field.getInt(session); }
+        finally { lock.unlock(); }
     }
 
     private static ReentrantLock lockOf(PipelineSession session) throws Exception {

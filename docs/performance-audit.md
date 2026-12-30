@@ -1562,6 +1562,90 @@ python3 scripts/paired_workload.py reports/local/release-total.json --base repor
 python3 scripts/paired_workload.py reports/performance-audit/release-total-2026-12-30/paired.json
 ```
 
+## Worker handoff under backpressure
+
+The [earlier queue recheck](#virtual-thread-queue-and-routing-costs) reproduced a throughput and P99 regression on Java 21 with 16 timed producers sharing one slot. This comparison uses three paired ABBA blocks per scenario on the same Apple M2 Pro, macOS 26.3 arm64, fixed 512 MiB heap and Homebrew Java 17 or 21. The kernels, probe and JVM settings are pinned in the linked results. A Java 17 build produces all JARs. The Java 21 run verifies virtual workers. The candidate is held fixed in all 288 JVMs.
+
+Each timed writer submits unique inputs through four stages. The probe checks per-writer order, terminal values and complete accounting. Each row reports the mean and range of paired elapsed-time ratios per block, mean wall and process CPU time and JVM allocation per frame, and mean of per-fork latency percentiles. The first two matrices repeat the original [warmups and counts](#session-admission-under-contention) against `5851193` (A). [Java 17](../reports/performance-audit/worker-handoff-2026-12-30/java17.json) and [Java 21](../reports/performance-audit/worker-handoff-2026-12-30/java21.json) each use 72 fresh JVMs.
+
+**Java 17**
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.19× [1.15–1.22] | 5.78 → 4.86 | 6.82 → 6.67 | 223.85 → 218.73 | 8.40 → 6.70 | 16.26 → 16.33 |
+| 1 / 64 | 0.99× [0.97–1.03] | 0.28 → 0.29 | 0.67 → 0.65 | 152.59 → 152.63 | 13.24 → 13.19 | 29.72 → 29.26 |
+| 16 / 64 | 0.98× [0.96–1.01] | 1.26 → 1.29 | 1.59 → 1.73 | 152.55 → 157.83 | 67.62 → 68.54 | 190.18 → 207.79 |
+| 16 / 1 | 1.25× [1.22–1.28] | 6.05 → 4.85 | 7.31 → 6.96 | 223.98 → 221.11 | 102.01 → 71.72 | 173.13 → 164.39 |
+| 128 / 1 | 1.44× [1.40–1.47] | 8.97 → 6.21 | 11.68 → 11.36 | 224.50 → 219.85 | 1125.01 → 719.28 | 1544.39 → 1869.41 |
+| 384 / 1 | 1.11× [1.10–1.11] | 14.01 → 12.64 | 18.61 → 18.74 | 224.57 → 198.37 | 5318.78 → 4771.72 | 5817.56 → 6180.35 |
+
+**Java 21**
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.03× [1.01–1.06] | 5.74 → 5.55 | 16.78 → 20.09 | 345.58 → 364.16 | 7.98 → 8.45 | 22.86 → 26.34 |
+| 1 / 64 | 0.96× [0.91–1.03] | 0.32 → 0.33 | 1.03 → 1.14 | 132.15 → 149.40 | 13.62 → 13.60 | 42.47 → 45.69 |
+| 16 / 64 | 1.02× [1.00–1.05] | 2.21 → 2.16 | 8.92 → 8.97 | 243.68 → 214.01 | 142.79 → 140.23 | 806.17 → 778.44 |
+| 16 / 1 | 1.06× [0.92–1.13] | 6.44 → 6.11 | 23.10 → 22.75 | 514.05 → 498.65 | 101.40 → 98.40 | 390.56 → 321.15 |
+| 128 / 1 | 1.07× [0.99–1.14] | 6.46 → 6.04 | 27.43 → 31.09 | 410.98 → 408.18 | 734.85 → 696.67 | 2872.49 → 2273.20 |
+| 384 / 1 | 1.10× [1.08–1.15] | 6.13 → 5.55 | 23.25 → 22.90 | 476.39 → 466.63 | 2165.08 → 1983.27 | 7673.46 → 6087.98 |
+
+The longer single-slot runs use 4096 warmup and 8192 measured frames per writer at 16 writers, and 256 warmup and 512 measured per writer at 128 and 384 writers. [Java 17](../reports/performance-audit/worker-handoff-2026-12-30/long17.json) and [Java 21](../reports/performance-audit/worker-handoff-2026-12-30/long21.json) each use 36 additional JVMs.
+
+**Java 17**
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 / 1 | 1.22× [1.20–1.25] | 5.64 → 4.62 | 6.58 → 6.15 | 206.53 → 192.44 | 91.56 → 70.82 | 158.87 → 156.99 |
+| 128 / 1 | 1.21× [0.99–1.34] | 8.36 → 7.02 | 9.72 → 9.26 | 223.98 → 212.66 | 1051.46 → 854.53 | 1773.51 → 1646.76 |
+| 384 / 1 | 1.11× [1.08–1.13] | 13.22 → 11.93 | 16.25 → 15.49 | 224.03 → 193.80 | 5076.33 → 4531.81 | 5651.36 → 6320.20 |
+
+**Java 21**
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 / 1 | 1.11× [1.10–1.12] | 5.25 → 4.73 | 17.61 → 17.42 | 373.06 → 350.76 | 85.52 → 78.08 | 288.08 → 212.88 |
+| 128 / 1 | 1.14× [1.12–1.18] | 5.65 → 4.94 | 19.44 → 17.76 | 397.09 → 372.11 | 689.09 → 621.74 | 2557.70 → 1654.36 |
+| 384 / 1 | 1.06× [1.02–1.11] | 5.18 → 4.89 | 16.73 → 17.59 | 377.79 → 372.56 | 1944.76 → 1851.62 | 6489.73 → 5518.36 |
+
+The final [Java 21 comparison](../reports/performance-audit/worker-handoff-2026-12-30/combined21.json) repeats the first six workloads directly against `186a586`, before worker routing changed. It uses the same probe and another 72 JVMs.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.07× [1.05–1.08] | 5.96 → 5.60 | 16.70 → 20.16 | 558.63 → 368.42 | 8.35 → 8.53 | 22.57 → 25.75 |
+| 1 / 64 | 1.27× [1.25–1.30] | 0.39 → 0.31 | 1.24 → 1.06 | 325.28 → 148.46 | 17.54 → 13.58 | 76.66 → 41.48 |
+| 16 / 64 | 1.15× [1.14–1.15] | 2.53 → 2.21 | 9.99 → 9.03 | 472.44 → 229.13 | 170.77 → 144.00 | 801.00 → 792.15 |
+| 16 / 1 | 1.00× [0.96–1.03] | 5.86 → 5.85 | 19.80 → 23.71 | 686.50 → 494.53 | 94.21 → 92.78 | 340.46 → 311.16 |
+| 128 / 1 | 1.10× [1.06–1.13] | 6.56 → 5.99 | 29.72 → 28.98 | 612.26 → 402.87 | 750.07 → 684.40 | 2589.31 → 2233.02 |
+| 384 / 1 | 1.10× [1.06–1.13] | 6.04 → 5.49 | 23.92 → 21.35 | 629.18 → 454.74 | 2129.90 → 1947.92 | 7537.52 → 5937.65 |
+
+A writer waiting for capacity remains counted until it reacquires the lock. An open worker that has just finished processing, sees an empty queue and has such a writer can give up the lock for one scheduler hint before parking. It checks all predicates again. No spinning, timeout extension or unbounded retries are involved. With 16 writers on Java 21 the original and longer one-slot tests measured 1.06× and 1.11×, with P99 390.56 → 321.15 µs and 288.08 → 212.88 µs respectively. Relative to the earlier routing baseline the same short case measured 1.00×, with P99 340.46 → 311.16 µs.
+
+The costs vary. In the longer Java 17 runs the 16-writer CPU time was 6.58 → 6.15 µs/frame. With 384 writers the mean improved 1.11× but P99 grew from 5.65 to 6.32 ms. For 128 writers P99 increased in the shorter run and decreased in the longer one. With 384 writers on Java 21 the longer run measured 1.06× and P99 6489.73 → 5518.36 µs. Its CPU time rose from 16.73 to 17.59 µs/frame. With one writer and one slot on Java 21, CPU also rose from 16.78 to 20.09 µs/frame and P99 rose from 22.86 to 26.34 µs. At 16 writers with 64 slots the mean ratios were 0.98× and 1.02× on Java 17 and 21. Throughput and tail latency can move in opposite directions.
+
+Separate Java 17 JFR samples cover 16 writers, one slot, 8192 warmup and 49152 measured inputs per writer, including process startup. The leading sampled CPU leaf was `java.util.DualPivotQuicksort.sort` → `java.util.DualPivotQuicksort.sort`, and the largest sampled allocation weight was `io.ominicat.benchmarks.SessionAdmissionProbe$Token` → `io.ominicat.benchmarks.SessionAdmissionProbe$Token`. GC count was 2 → 2 and summed pauses 3.04 → 2.84 ms. These short profiles are diagnostic. The timed writers and tiny synchronous stages exercise scheduler contention, not provider latency.
+
+```sh
+git worktree add --detach reports/local/handoff-base 585119345063e8582957dfbff5dd71699eaf2a63
+git worktree add --detach reports/local/before-routing 186a586a6f7422d81a8e9356ea8ce4742a098ecf
+for baseline in reports/local/handoff-base reports/local/before-routing; do
+  (cd "$baseline" && ./mvnw -B -ntp -pl ominicat-core -am -DskipTests clean package)
+done
+./mvnw -B -ntp -DskipTests clean package
+for feature in 17 21; do
+  if [ "$feature" = 17 ]; then home="$JAVA_17_HOME"; else home="$JAVA_21_HOME"; fi
+  (
+    export PATH="$home/bin:$PATH"
+    python3 scripts/session_admission.py reports/local/handoff-$feature.json --collect reports/local/handoff-base --java "$feature"
+    python3 scripts/session_admission.py reports/local/long-$feature.json --collect reports/local/handoff-base --java "$feature" --handoff
+    python3 scripts/session_admission.py reports/performance-audit/worker-handoff-2026-12-30/java$feature.json --java "$feature"
+    python3 scripts/session_admission.py reports/performance-audit/worker-handoff-2026-12-30/long$feature.json --java "$feature" --handoff
+  )
+done
+PATH="$JAVA_21_HOME/bin:$PATH" python3 scripts/session_admission.py reports/local/recovery-21.json --collect reports/local/before-routing --java 21
+python3 scripts/session_admission.py reports/performance-audit/worker-handoff-2026-12-30/combined21.json --java 21
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

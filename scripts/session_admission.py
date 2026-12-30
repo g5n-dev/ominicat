@@ -24,6 +24,7 @@ SCENARIOS = [[1, 1, 20000, 60000], [1, 64, 100000, 500000], [16, 64, 16000, 3200
              [16, 1, 1024, 2048], [128, 1, 64, 128], [384, 1, 32, 64]]
 # Repeat the heaviest one-slot cases after a longer startup at each level of contention.
 SUSTAINED = [[128, 1, 256, 512], [384, 1, 256, 512]]
+HANDOFF = [[16, 1, 4096, 8192], *SUSTAINED]
 COLUMNS = ['writers', 'capacity', 'warmupPerWriter', 'measuredPerWriter']
 ORDER = 'ABBA per scenario, reverse scenario order in block 2'
 
@@ -101,7 +102,7 @@ def summarize(data, feature=17, *, cases=SCENARIOS):
         raise ValueError('expected distinct kernel revisions')
     groups = {}
     if len(data['rows']) != len(cases) * 3 * 4:
-        raise ValueError('expected all 72 forks')
+        raise ValueError(f'expected all {len(cases) * 3 * 4} forks')
     for row, (block, fork, side, scenario) in zip(data['rows'], schedule(cases), strict=True):
         writers, capacity, warmup, count = scenario
         if (row['block'], row['fork'], row['variant'], row['writers'], row['capacity'], row['warmup'], row['frames']) != (
@@ -127,12 +128,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('file', type=Path)
     parser.add_argument('--collect', type=Path, metavar='BASELINE', help='run fresh forks with a built baseline checkout')
-    parser.add_argument('--sustained', action='store_true',
-                        help='repeat the two most contended one-slot cases with more frames per writer')
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument('--handoff', action='store_true',
+                         help='run longer one-slot cases with 16, 128 and 384 writers')
+    profile.add_argument('--sustained', action='store_true',
+                         help='repeat the two most contended one-slot cases with more frames per writer')
     parser.add_argument('--java', type=int, choices=RUNTIMES, default=17,
                         help='require this Java version for collection or replay (default 17)')
     args = parser.parse_args()
-    cases = SUSTAINED if args.sustained else SCENARIOS
+    cases = HANDOFF if args.handoff else SUSTAINED if args.sustained else SCENARIOS
     if args.collect and args.file.exists():
         parser.error('refusing to overwrite existing results')
     content = ((json.dumps(collect(args.collect.resolve(), args.java, cases=cases), indent=2) + '\n').encode()
