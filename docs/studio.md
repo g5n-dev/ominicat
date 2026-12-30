@@ -31,6 +31,8 @@ In the debugger, connect to create a WebSocket session, then send text, a final 
 
 Studio allows 15 s for a WebSocket handshake. On expiry the client closes that attempt and resets the connection controls. A manual retry starts its own deadline. This limit stops at open and never interrupts an established session or its final drain.
 
+Before sending text, a transcript, an image or a recording, Studio checks the UTF-8 byte size of each frame and local buffer space for both the payload and `turn_end`. If they do not fit, neither frame is sent. Typed input remains available. If the boundary fails after the first send, Studio disconnects that session and does not retry. The first frame may already have had an effect. Check the outcome before submitting again.
+
 Manual interruption and energy barge-in immediately stop local playback. Studio still logs messages already on the wire. It discards their audio before decoding it until the last interrupt is acknowledged. Each enveloped acknowledgment echoes the original `id`. For raw interruptions Studio counts ordered raw replies. Use envelopes if a custom stage emits its own `interrupt` controls, as a raw reply has no identifier.
 
 Studio waits up to 15 seconds from the first outstanding interrupt. Activity and later interrupts cannot renew this budget. If a local send fails or the acknowledgment is missing or late, Studio disconnects and clears local media. You can start a new session explicitly. Nothing is replayed automatically. A successful acknowledgment does not wait for worker cleanup. The optional server `resetTimeoutSeconds` still governs that work.

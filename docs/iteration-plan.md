@@ -405,6 +405,19 @@ python3 scripts/verify_interrupt.py /path/to/chromium
 
 Java 17 coverage and SBOM passed 699 tests and 512 stress seeds. Java 21 passed 55 focused tests.
 
+## Studio turn submission
+
+[Studio](studio.md) checks space for the payload and `turn_end` before the first send. A one-byte shortage used to leave the first frame on the wire and clear the editor. An unexpected failure between writes now closes the partial session without replay. Server queue admission remains per frame.
+
+In Google Chrome 159.0.8154.113 on macOS arm64 the check used a real local echo WebSocket. An offset modeled existing queued traffic. The native `bufferedAmount` increase for a 40-byte multilingual text body and 19-byte boundary was 40 bytes before the fix when one byte short. It is now 0, and 59 bytes with an exact fit. The old page failed 5 Node checks. All 60 now pass across raw and enveloped text, transcripts, recordings, images and socket faults. Both Chromium interrupt checks also passed. Java 17 coverage and SBOM passed 699 tests with 512 stress seeds. Java 21 passed 77 targeted tests.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_turn.py /path/to/chromium
+python3 scripts/verify_interrupt.py /path/to/chromium
+```
+
 ## Ready queue
 
 ### Temporal and annotation semantics

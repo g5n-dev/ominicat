@@ -164,31 +164,65 @@
     if (typeof frame.message === 'string') return short(frame.message);
     return short(JSON.stringify(frame.data ?? frame));
   }
-  function send(frame, context = requestContext(), trackResponse = false) {
-    if (!isOpen()) { toast('请先连接运行时', true); return false; }
-    const started = now();
-    const nanos = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(started * 1000000)); // Carried only; no cross-clock subtraction.
+  const utf8 = new TextEncoder();
+  function packet(frame, context, nanos) {
     const wire = context.envelope ? { type: 'envelope', id: unique(), sessionId: state.sessionId,
       turnId: context.turnId, correlationId: context.correlationId, causationId: '',
       originTimeNanos: nanos, ingestTimeNanos: nanos, emitTimeNanos: nanos, frame } : frame;
-    const json = JSON.stringify(wire), size = new TextEncoder().encode(json).byteLength;
+    const json = JSON.stringify(wire);
+    return {frame, wire, json, bytes: utf8.encode(json).byteLength};
+  }
+  function sendControl(type) { return transmit({type}, false); }
+  function sendTurn(frame) { return transmit(frame, true); }
+  function transmit(frame, turn) {
+    if (!isOpen()) { toast('请先连接运行时', true); return false; }
+    const socket = state.socket, started = now(), context = requestContext();
+    const nanos = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(started * 1000000));
+    const packets = [packet(frame, context, nanos)];
+    if (turn) packets.push(packet({type: 'turn_end'}, context, nanos));
+    // Limit each wire frame separately, then check local space for the whole
+    // turn before sending its first byte. WebSocket has no multi-frame commit.
     const serverLimit = state.runtime?.config?.maxFrameBytes;
-    if (size > Math.min(LIMIT.frameBytes, known(serverLimit) ? serverLimit : LIMIT.frameBytes)) {
-      toast('该帧超过服务端或本页的发送大小限制', true); return false;
+    const limit = Math.min(LIMIT.frameBytes, known(serverLimit) ? serverLimit : LIMIT.frameBytes);
+    let bytes = 0;
+    for (const part of packets) {
+      if (part.bytes > limit) { toast('该帧超过服务端或本页的发送大小限制', true); return false; }
+      bytes += part.bytes;
     }
-    if (state.socket.bufferedAmount + size > LIMIT.outgoingBytes) {
+    if (socket.bufferedAmount + bytes > LIMIT.outgoingBytes) {
       toast('客户端发送缓冲已满，请等待后再发', true); return false;
     }
-    try { state.socket.send(json); } catch (_) { toast('发送失败，请检查连接状态', true); return false; }
-    if (frame.type === 'interrupt') interrupts.sent(wire);
-    if (trackResponse) {
+    let written = 0;
+    try {
+      for (const part of packets) {
+        if (socket.readyState !== WebSocket.OPEN) throw new Error('socket closed');
+        socket.send(part.json);
+        written++;
+      }
+    } catch (_) {
+      if (written) {
+        // The old session may already own the payload. Never append another
+        // utterance to it or resend an operation with an unknown outcome.
+        state.sent++; state.bytes += packets[0].bytes;
+        disconnect('轮次发送不完整 · 已断开，请确认处理结果后再试');
+        log('LOCAL', 'turn_end', '轮次边界发送失败，前一帧可能已被处理。未自动重发。', 'err');
+      } else toast('发送失败，请检查连接状态', true);
+      return false;
+    }
+    if (frame.type === 'interrupt') interrupts.sent(packets[0].wire);
+    if (turn) {
       state.lastRtt = null;
       if (context.envelope) state.pending.track(context.correlationId, started);
     }
-    state.sent++; state.bytes += size;
-    log('TX ↑', frame.type, preview(frame));
-    pulse('sent'); clientMetrics(); return true;
+    state.sent += packets.length; state.bytes += bytes;
+    for (const part of packets) {
+      log('TX ↑', part.frame.type, preview(part.frame));
+      pulse('sent');
+    }
+    clientMetrics();
+    return true;
   }
+
   // One playback context owns scheduled sources and any chunks waiting for
   // permission. A suspended context has no useful audio clock for expiry.
   function createPlayback() {
@@ -352,9 +386,8 @@
         view.setInt16(index * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
       }
       if (data.length) {
-        const context = requestContext();
-        if (send({ type: 'audio', data: base64(data), sampleRate: 16000, channels: 1, streamId: 'microphone', startSample: -1 }, context, true))
-          send({ type: 'turn_end' }, context);
+        sendTurn({ type: 'audio', data: base64(data), sampleRate: 16000, channels: 1,
+          streamId: 'microphone', startSample: -1 });
       } else toast('未采集到音频，请重试', true);
     }
     capture.chunks.length = 0; controls();
@@ -486,7 +519,7 @@
     return {sent, observe, clear, get waiting() { return pending !== null; }};
   }
   function requestInterrupt() {
-    if (!send({ type: 'interrupt' })) {
+    if (!sendControl('interrupt')) {
       if (state.socket) disconnect('中断未发送 · 已断开，请重新连接');
       return false;
     }
@@ -533,7 +566,7 @@
       clearHandshake();
       state.connectedAt = now(); text('status', '已连接 · /ws'); controls();
       log('LOCAL', 'connected', '会话已建立。配置处理器与节点示意见中央画布。', 'system');
-      send({ type: 'start' }); refreshSoon(); refreshActivity();
+      sendControl('start'); refreshSoon(); refreshActivity();
     };
     socket.onclose = event => {
       if (state.socket !== socket) return;
@@ -1570,8 +1603,7 @@
       frame = { type: 'transcript', text: value, speaker, role: 'user', startMillis: start, endMillis: end,
         finalResult: true, confidence: -1, segmentId: unique(), revision: 0 };
     }
-    const context = requestContext();
-    if (send(frame, context, true)) { send({ type: 'turn_end' }, context); $('message').value = ''; text('message-size', '0 字符'); }
+    if (sendTurn(frame)) { $('message').value = ''; text('message-size', '0 字符'); }
   };
   $('message').oninput = () => text('message-size', $('message').value.length.toLocaleString('en-US') + ' 字符');
   $('message').onkeydown = event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); $('compose').requestSubmit(); } };
@@ -1589,8 +1621,7 @@
       const buffer = await setup.wait(file.arrayBuffer());
       if (!current(owner) || state.imageOperation !== setup) return;
       if (buffer.byteLength > LIMIT.imageBytes) throw new Error('oversize');
-      const context = requestContext();
-      if (send({ type: 'image', mimeType: file.type, data: base64(new Uint8Array(buffer)) }, context, true)) send({ type: 'turn_end' }, context);
+      sendTurn({ type: 'image', mimeType: file.type, data: base64(new Uint8Array(buffer)) });
     } catch (error) {
       if (current(owner) && state.imageOperation === setup) {
         toast(error?.name === 'TimeoutError' ? '图片读取超时，可重新选择' : '无法读取图片', true);
@@ -1606,7 +1637,7 @@
     log('LOCAL', 'interrupt', '已请求服务端中断，并停止本地录音和播放。', 'system');
   };
   $('finish').onclick = () => {
-    if (send({ type: 'end' })) { state.finishing = true; cancelMedia(); controls(); text('status', '已发送 END，等待服务端排空后关闭'); }
+    if (sendControl('end')) { state.finishing = true; cancelMedia(); controls(); text('status', '已发送 END，等待服务端排空后关闭'); }
   };
   $('sound').onclick = () => {
     state.sound = !state.sound;
