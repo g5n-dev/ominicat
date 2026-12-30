@@ -215,6 +215,17 @@ WORKLOADS['release'] = dict(WORKLOADS['cancel-cycle'],
                             shared=[*WORKLOADS['cancel-cycle']['shared'], CORE + 'SessionQueue.java'])
 WORKLOADS['callback'] = dict(WORKLOADS['inbox'], scenarios=['raw-session-4', 'raw-async-4', 'envelope-async-4'],
                              added=[], shared=[*WORKLOADS['inbox']['shared'], CORE + 'SessionQueue.java'])
+# Compare normal exchanges after repeating the deadline check at delivery.
+WORKLOADS['delivery'] = dict(fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario',
+                             worker_teardown=True, variants={'A': None, 'B': None}, source=BODY + 'CompatibleClient.java',
+                             scenarios=['chat-1', 'chat-128-idle', 'speech-640', 'speech-48000-idle'],
+                             shared=[*WORKLOADS['deadline']['shared'], CORE + 'Frame.java',
+                                     *[BODY + name + '.java' for name in ('BodyDeadline', 'ChatRequest', 'ChatDelta')]])
+WORKLOADS['delivery-asr'] = dict(fixture='TranscriptionUploadProbe', method='submit', parameter='scenario',
+                                 worker_teardown=True, variants={'A': None, 'B': None}, source=BODY + 'TranscriptionFactory.java',
+                                 scenarios=['post-short', 'post-long'],
+                                 shared=[*WORKLOADS['upload']['shared'], BODY + 'PcmUtterance.java',
+                                         BODY + 'PublisherInputStream.java', BODY + 'BodyDeadline.java'])
 # Separate the warmup sensitivity of all three synchronous session depths.
 WORKLOADS['routing-steady'] = dict(WORKLOADS['routing'], warmup_iterations=16,
                                    scenarios=['raw-session-1', 'raw-session-4', 'raw-session-16'])

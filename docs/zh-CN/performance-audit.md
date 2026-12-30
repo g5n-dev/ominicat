@@ -1975,6 +1975,41 @@ python3 scripts/paired_workload.py reports/local/inline-media.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/inline-media-2026-12-30/paired.json
 ```
 
+## 提供方结果交付时限
+
+[Java 17 检查](https://github.com/g5n-dev/ominicat/actions/runs/52754737391/attempts/1)在合成语音被打断时观察到普通 `IOException`，同一版本重跑通过。四项确定性测试覆盖读取前、短读取后、到达 EOF 和处理已缓冲 SSE 的时刻，均能复现分类不一致。现在均报告 `InterruptedIOException`，保留中断标志并带有 `InterruptedException` 原因。纯响应体超时仍单独报告。补充检查中，前后两个版本在 Java 17 和 21 上均通过原合成语音和聊天测试各 250 次，单纯重复原用例未能暴露该竞争。另一项回退测试表明，清理期间若清除标志，之前可能为已取消的请求启动备用服务。
+
+两个确定性测试让响应体读取在时限内结束，下一次检查时返回已过期。此前转写和 PCM 路径在最后一次读取后直接返回结果。测试用可控的时钟信号隔离这段间隔。现在，`CompatibleClient.Response.checkActive()` 在解析转写文本后及复制不可变音频后复核同一单调时钟预算和中断标志。流式聊天在输出前共用此检查。已经交付的数据仍可见，每个新响应单独计时。
+
+基线 `06f2c7c`（A）和候选版（B）共用[第一组夹具](../../reports/performance-audit/body-delivery-2026-12-30/paired.json)和[第二组夹具](../../reports/performance-audit/transcript-delivery-2026-12-30/paired.json)，分别加载各自的服务端 JAR。两份归档均含各次测量、源码和制品的 SHA-256 指纹。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、固定 512 MiB 堆，单调用线程，开启 GC 分析。每个 JVM 预热 3 × 500 ms，再测量 5 × 500 ms。有工作线程的夹具单独归档包含收尾的第 6 轮。耗时为每侧 6 个 JVM 均值的平均值和范围，A/B 为 3 个区组比值的平均值与范围（ABBA、BAAB、ABBA）。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 130978.62 [128675.14–133518.96] | 129770.88 [125277.78–132584.87] | 1.01× [1.01–1.01] | 80755.13 → 81059.31 |
+| `chat-128-idle` | 174339.02 [173024.60–175898.96] | 174374.54 [171712.77–178262.95] | 1.00× [0.99–1.02] | 191351.50 → 191384.74 |
+| `speech-640` | 127688.24 [126609.01–128965.27] | 127193.72 [123999.06–131086.54] | 1.00× [1.00–1.01] | 51134.80 → 51114.01 |
+| `speech-48000-idle` | 139781.56 [137677.67–142269.96] | 138915.78 [135255.34–142563.83] | 1.01× [1.00–1.03] | 194128.76 → 194015.79 |
+
+`ProviderDeadlineProbe` 向本机合成对端发送真实 HTTP 请求，逐一核对输出与结束边界。单条文本增量为 1.01× [1.01–1.01]，开启空闲时限的 128 条增量为 1.00× [0.99–1.02]。640 字节及 48000 字节 PCM 响应分别为 1.00× [1.00–1.01] 和 1.01× [1.00–1.03]。第二张表用 `TranscriptionUploadProbe` 校验完整的多段请求和返回的转写结果。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `post-short` | 138819.74 [137079.94–142680.68] | 136649.70 [133137.41–140020.92] | 1.02× [1.01–1.03] | 111918.31 → 111761.76 |
+| `post-long` | 259169.89 [255728.43–261988.91] | 259297.53 [257468.58–260076.52] | 1.00× [0.99–1.01] | 723039.42 → 722865.28 |
+
+短、长上传分别为 1.02× [1.01–1.03] 和 1.00× [0.99–1.01]。这里计量同一 JVM 内两端的正常请求，未测量超时响应延迟或模型耗时。耗时均值最大增幅为 `post-long` 的 0.0%。
+
+```sh
+git worktree add --detach reports/local/delivery-base 06f2c7c51ed339c150ff6675fbc61f90ce911fa6
+(cd reports/local/delivery-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in delivery delivery-asr; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/delivery-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/body-delivery-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/transcript-delivery-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

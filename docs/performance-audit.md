@@ -1975,6 +1975,41 @@ python3 scripts/paired_workload.py reports/local/inline-media.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/inline-media-2026-12-30/paired.json
 ```
 
+## Provider deadlines at delivery
+
+The [Java 17 check](https://github.com/g5n-dev/ominicat/actions/runs/52754737391/attempts/1) saw a generic `IOException` during a speech interruption. The same revision passed a retry. Four deterministic tests expose the inconsistent classification before a read, after a short read, at EOF and during buffered SSE handling. All now report `InterruptedIOException` with the interrupt flag set and an `InterruptedException` cause. A plain body deadline retains its separate failure. In a supplemental check, each version passed 250 repetitions each of the original speech and chat tests on both Java 17 and 21. These ordinary repeats alone missed the race. An additional fallback test showed that clearing the flag during cleanup could otherwise start the secondary for a cancelled request.
+
+Two deterministic tests finish the body read inside its deadline, then report expiry on the next observation. The previous transcript and PCM paths returned their result after that last read without another check. The tests isolate this interval with a supplied clock signal. `CompatibleClient.Response.checkActive()` now checks the same monotonic budget and interruption after parsing a transcript and after making the immutable audio copy. The streamed chat path uses the same guard before output. Previously delivered data remains visible. A fresh response owns a new deadline.
+
+Baseline `06f2c7c` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/body-delivery-2026-12-30/paired.json) and [second fixture](../reports/performance-audit/transcript-delivery-2026-12-30/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 130978.62 [128675.14–133518.96] | 129770.88 [125277.78–132584.87] | 1.01× [1.01–1.01] | 80755.13 → 81059.31 |
+| `chat-128-idle` | 174339.02 [173024.60–175898.96] | 174374.54 [171712.77–178262.95] | 1.00× [0.99–1.02] | 191351.50 → 191384.74 |
+| `speech-640` | 127688.24 [126609.01–128965.27] | 127193.72 [123999.06–131086.54] | 1.00× [1.00–1.01] | 51134.80 → 51114.01 |
+| `speech-48000-idle` | 139781.56 [137677.67–142269.96] | 138915.78 [135255.34–142563.83] | 1.01× [1.00–1.03] | 194128.76 → 194015.79 |
+
+`ProviderDeadlineProbe` sends real loopback HTTP requests to a synthetic peer and checks every output and boundary. One text delta measured 1.01× [1.01–1.01], and 128 deltas with the idle limit enabled measured 1.00× [0.99–1.02]. The 640-byte and 48000-byte PCM responses measured 1.00× [1.00–1.01] and 1.01× [1.00–1.03]. The second table uses `TranscriptionUploadProbe` to validate the complete multipart request and returned transcript.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `post-short` | 138819.74 [137079.94–142680.68] | 136649.70 [133137.41–140020.92] | 1.02× [1.01–1.03] | 111918.31 → 111761.76 |
+| `post-long` | 259169.89 [255728.43–261988.91] | 259297.53 [257468.58–260076.52] | 1.00× [0.99–1.01] | 723039.42 → 722865.28 |
+
+The short and long uploads measured 1.02× [1.01–1.03] and 1.00× [0.99–1.01]. These are successful requests, including both peers in one JVM. They measure neither expiry latency nor model time. The largest mean time increase was 0.0% in `post-long`.
+
+```sh
+git worktree add --detach reports/local/delivery-base 06f2c7c51ed339c150ff6675fbc61f90ce911fa6
+(cd reports/local/delivery-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in delivery delivery-asr; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/delivery-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/body-delivery-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/transcript-delivery-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

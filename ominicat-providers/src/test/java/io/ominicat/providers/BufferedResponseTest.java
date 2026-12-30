@@ -2,8 +2,11 @@ package io.ominicat.providers;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.ominicat.core.FallbackProcessor;
+import io.ominicat.core.Frame;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -77,8 +80,7 @@ class BufferedResponseTest extends ProviderHttpTestSupport {
         try (var response = new CompatibleClient.Response(input, deadline, 1024)) {
             Thread.currentThread().interrupt();
             try {
-                assertThrows(IOException.class, response::bytes);
-                assertTrue(Thread.currentThread().isInterrupted());
+                assertInterrupted(response);
             } finally { Thread.interrupted(); }
             assertEquals(100, input.available());
         } finally { executor.shutdownNow(); }
@@ -107,6 +109,10 @@ class BufferedResponseTest extends ProviderHttpTestSupport {
                     var deadline = executor.schedule(() -> {}, 1, TimeUnit.DAYS);
                     try (var response = new CompatibleClient.Response(input, deadline, 1024, expired, hint)) {
                         IOException failure = assertThrows(IOException.class, response::bytes);
+                        if (interrupt) {
+                            assertInstanceOf(InterruptedIOException.class, failure);
+                            assertInstanceOf(InterruptedException.class, failure.getCause());
+                        } else assertFalse(failure instanceof InterruptedIOException);
                         assertTrue(failure.getMessage().contains(interrupt ? "interrupted" : "deadline"));
                         assertEquals(interrupt, Thread.currentThread().isInterrupted());
                     } finally { Thread.interrupted(); }
@@ -114,5 +120,69 @@ class BufferedResponseTest extends ProviderHttpTestSupport {
                 }
             }
         } finally { executor.shutdownNow(); }
+    }
+
+    @Test void interruptBetweenReadsCannotBeReportedAsAnOrdinaryIoFailure() throws Exception {
+        var executor = new ScheduledThreadPoolExecutor(1);
+        var deadline = executor.schedule(() -> {}, 1, TimeUnit.DAYS);
+        var input = new ByteArrayInputStream(new byte[16]) {
+            @Override public int read(byte[] body, int offset, int length) {
+                int read = super.read(body, offset, Math.min(2, length));
+                Thread.currentThread().interrupt();
+                return read;
+            }
+        };
+        try (var response = new CompatibleClient.Response(input, deadline, 1024)) {
+            try { assertInterrupted(response); }
+            finally { Thread.interrupted(); }
+            assertEquals(14, input.available());
+        } finally { executor.shutdownNow(); }
+        assertTrue(deadline.isCancelled());
+    }
+
+    @Test void interruptDuringBufferedSseParsingHasTheSameTypeAsABlockedRead() throws Exception {
+        var executor = new ScheduledThreadPoolExecutor(1);
+        var deadline = executor.schedule(() -> {}, 1, TimeUnit.DAYS);
+        var input = new ByteArrayInputStream("data: [DONE]\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+            @Override public int read(byte[] body, int offset, int length) {
+                int read = super.read(body, offset, length);
+                Thread.currentThread().interrupt();
+                return read;
+            }
+        };
+        try (var response = new CompatibleClient.Response(input, deadline, 1024)) {
+            try {
+                var failure = assertThrows(InterruptedIOException.class,
+                        () -> ChatFactory.readStream(response, ignored -> fail("unexpected SSE output")));
+                assertInstanceOf(InterruptedException.class, failure.getCause());
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally { Thread.interrupted(); }
+        } finally { executor.shutdownNow(); }
+        assertTrue(deadline.isCancelled());
+    }
+
+    @Test void clearingTheFlagInCleanupCannotTurnCancellationIntoAReplacementRequest() throws Exception {
+        var executor = new ScheduledThreadPoolExecutor(1);
+        var deadline = executor.schedule(() -> {}, 1, TimeUnit.DAYS);
+        var fallback = new AtomicBoolean();
+        try (var response = new CompatibleClient.Response(new ByteArrayInputStream(new byte[4]), deadline, 1024);
+             var processor = new FallbackProcessor((frame, next) -> {
+                 Thread.currentThread().interrupt();
+                 try { response.bytes(); }
+                 finally { Thread.interrupted(); }
+             }, (frame, next) -> fallback.set(true))) {
+            var failure = assertThrows(InterruptedIOException.class,
+                    () -> processor.process(new Frame.Text("old"), ignored -> fail("unexpected output")));
+            assertFalse(fallback.get());
+            assertFalse(Thread.currentThread().isInterrupted());
+            assertInstanceOf(InterruptedException.class, failure.getCause());
+        } finally { executor.shutdownNow(); }
+        assertTrue(deadline.isCancelled());
+    }
+
+    private static void assertInterrupted(CompatibleClient.Response response) {
+        var failure = assertThrows(InterruptedIOException.class, response::bytes);
+        assertInstanceOf(InterruptedException.class, failure.getCause());
+        assertTrue(Thread.currentThread().isInterrupted());
     }
 }
