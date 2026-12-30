@@ -1839,6 +1839,34 @@ java -cp "$jar:$classes" io.ominicat.server.WildcardPortCheck
 "$JAVA21_HOME/bin/java" -cp "$jar:$classes" io.ominicat.server.WildcardPortCheck
 ```
 
+## Decoding inbound WebSocket frames
+
+`WireDecodeProbe` decodes one direct Netty buffer per invocation with a seven-byte offset. Both variants borrow the same input, dispatch through one bound method handle and return an owned frame. Before and after each trial the fixture verifies complete frame equality and unchanged buffer position. Final release must reach zero. Inputs cover short text, a multilingual transcript, three PCM sizes, two image sizes and two long strings. This isolates decoding after aggregation, before submission to a session. It excludes network transfer.
+
+Baseline `027bffa` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/inbound-frames-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 186.99 [182.05–191.25] | 187.37 [184.69–190.28] | 1.00× [0.97–1.02] | 1240.00 → 1240.00 |
+| `transcript` | 722.04 [714.12–735.35] | 725.10 [723.25–727.88] | 1.00× [0.99–1.00] | 3504.01 → 3504.01 |
+| `audio-640` | 1241.41 [1215.40–1255.86] | 1094.66 [1062.16–1216.75] | 1.14× [1.08–1.17] | 6744.02 → 4944.02 |
+| `audio-3840` | 5061.33 [4933.31–5117.09] | 4387.93 [4225.91–5058.92] | 1.16× [1.09–1.20] | 30200.12 → 19872.09 |
+| `audio-48k` | 151579.97 [150335.51–152921.87] | 59816.23 [58154.59–60422.43] | 2.53× [2.51–2.55] | 354103.00 → 225958.02 |
+| `image-64k` | 244288.07 [240348.79–246980.99] | 104355.14 [102372.63–107409.67] | 2.34× [2.32–2.36] | 701021.91 → 526142.88 |
+| `image-512k` | 2274100.36 [2267121.41–2282234.10] | 1097363.92 [1094697.62–1102493.65] | 2.07× [2.07–2.08] | 5861982.40 → 4460528.97 |
+| `text-64k` | 144334.84 [143893.32–145199.94] | 68696.94 [66550.50–69983.32] | 2.10× [2.06–2.12] | 197868.92 → 263515.95 |
+| `utf8-64k` | 73474.10 [72073.62–74811.56] | 74073.27 [72184.92–76349.13] | 0.99× [0.98–1.00] | 422581.18 → 422581.22 |
+
+Messages of at least 512 bytes use the byte parser when the complete readable slice is ASCII. A larger text buffer inside the byte parser can raise allocation for long plain text. Smaller and non-ASCII messages use the existing string path. Both use the same JSON constraints and frame validation. PCM at 640, 3840 and 48000 bytes measured 1.14× [1.08–1.17], 1.16× [1.09–1.20] and 2.53× [2.51–2.55]. The images measured 2.34× [2.32–2.36] and 2.07× [2.07–2.08]. Allocation for the 64 KiB image was 685 → 514 KiB/op. Short text and the transcript measured 1.00× [0.97–1.02] and 1.00× [0.99–1.00]. Long ASCII text measured 2.10× [2.06–2.12] with 193 → 257 KiB/op. The long multilingual control measured 0.99× [0.98–1.00].
+
+```sh
+git worktree add --detach reports/local/inbound-base 027bffaabc416723ff140c07f4abb664651ecf80
+(cd reports/local/inbound-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/inbound.json --base reports/local/inbound-base --collect inbound
+python3 scripts/paired_workload.py reports/performance-audit/inbound-frames-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
