@@ -331,6 +331,118 @@ const playChunk = (socket, count = 160) => socket.message({
   type: 'audio', sampleRate: 16000, channels: 1, data: Buffer.alloc(count * 2).toString('base64')
 });
 
+test('already submitted PCM stays silent until the matching interruption reply', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  const old = h.contexts[0];
+  await h.element('interrupt').click();
+  const ack = socket.sent.at(-1);
+  assert.equal(ack.type, 'envelope');
+  assert.equal(old.state, 'closed');
+  await playChunk(socket);
+  assert.equal(h.contexts.length, 1, 'in-flight audio restarted playback');
+  await socket.message({type: 'interrupt'});
+  await socket.message({...ack, id: randomUUID()});
+  await playChunk(socket);
+  assert.equal(h.contexts.length, 1, 'an unrelated interrupt released audio');
+  await socket.message(ack);
+  await playChunk(socket);
+  assert.equal(h.contexts.length, 2);
+  assert.equal(h.contexts[1].nodes.length, 1);
+  await h.time.tick(15001);
+  assert.equal(socket.readyState, 1);
+});
+
+test('ordered raw and enveloped interrupts hold playback through the last reply', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  const acks = [];
+  for (const use of [false, false, true, true, false, false]) {
+    h.element('use-envelope').checked = use;
+    await h.element('interrupt').click();
+    acks.push(socket.sent.at(-1));
+  }
+  for (const ack of acks) {
+    await playChunk(socket);
+    assert.equal(h.contexts.length, 0, 'early admission');
+    await socket.message(ack);
+  }
+  await playChunk(socket);
+  assert.equal(h.contexts[0].nodes.length, 1);
+  h.element('use-envelope').checked = false;
+  await h.element('interrupt').click();
+  await h.element('interrupt').click();
+  await socket.message({type: 'interrupt'});
+  await playChunk(socket);
+  assert.equal(h.contexts.length, 1);
+  await socket.message({type: 'interrupt'});
+  await playChunk(socket);
+  assert.equal(h.contexts.length, 2);
+});
+
+test('a missing interrupt reply expires once despite activity and a repeated interrupt', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('interrupt').click();
+  const first = socket.sent.at(-1);
+  await h.time.tick(14999);
+  await h.element('interrupt').click();
+  await socket.message(first);
+  await socket.message({type: 'text', text: 'still active'});
+  assert.equal(socket.readyState, 1);
+  await h.time.tick(1);
+  assert.equal(socket.readyState, 3);
+  assert.match(h.element('status').textContent, /中断确认超时/);
+  const replacement = await connect(h);
+  await socket.message(socket.sent.at(-1));
+  await playChunk(replacement);
+  assert.equal(h.contexts[0].nodes.length, 1);
+});
+
+test('a late interrupt reply cannot unlock audio even when the timer is delayed', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('interrupt').click();
+  const ack = socket.sent.at(-1);
+  h.time.now += 15000;
+  await socket.message(ack);
+  assert.equal(socket.readyState, 3);
+  await playChunk(socket);
+  assert.equal(h.contexts.length, 0);
+});
+
+test('disconnect and pagehide retire the wait, including an already selected timer', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await connect(h);
+  const timers = () => [...h.time.timers.values()].filter(timer => timer.at === 15000);
+  await h.element('interrupt').click();
+  assert.equal(timers().length, 1);
+  const stale = timers()[0].callback;
+  await h.element('connect').click();
+  assert.equal(timers().length, 0);
+  const next = await connect(h);
+  await h.element('interrupt').click();
+  stale();
+  assert.equal(next.readyState, 1);
+  await playChunk(next);
+  assert.equal(h.contexts.length, 0);
+  await h.window.emit('pagehide');
+  assert.equal(timers().length, 0);
+});
+
+test('a rejected interrupt stops the session without waiting for a reply it cannot receive', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  socket.bufferedAmount = 2 * 1024 * 1024;
+  await h.element('interrupt').click();
+  assert.equal(socket.readyState, 3);
+  assert.equal(h.contexts[0].state, 'closed');
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start']);
+  assert.match(h.element('status').textContent, /中断未发送/);
+});
+
 test('playback shares one resume and starts waiting chunks in order only after it succeeds', async t => {
   const resume = deferred();
   const h = await harness({resume}); t.after(() => h.dispose());
@@ -399,6 +511,7 @@ test('interrupt, mute and disconnect retire a pending resume independently of re
     assert.equal(retired.state, 'closed');
     options.resume = null;
     if (id === 'connect') socket = await connect(h);
+    if (id === 'interrupt') await socket.message(socket.sent.at(-1));
     if (id === 'sound') await h.element('sound').click();
     await playChunk(socket);
     resume.resolve(); await h.time.tick(30001);
@@ -447,6 +560,7 @@ test('a resumed context keeps its sources and a retired state notification canno
   assert.equal(typeof onChange, 'function');
   await h.element('interrupt').click();
   assert.equal(context.onstatechange, null);
+  await socket.message(socket.sent.at(-1));
   options.resume = null;
   await playChunk(socket);
   onChange();
@@ -641,6 +755,7 @@ test('interruption retires an unanswered permission handler without a future tim
   let settled = false;
   const pending = h.element('record').click().then(() => { settled = true; });
   await h.element('interrupt').click(); await settle();
+  await socket.message(socket.sent.at(-1));
   assert.ok(settled);
   await h.time.tick(31000);
   assert.doesNotMatch(h.element('toast').textContent, /超时/);
@@ -1387,6 +1502,11 @@ test('energy barge-in interrupts local playback, throttles, and stays a client e
   assert.ok(h.contexts.some(context => context.nodes.some(node => node.stopped)), 'local playback must stop');
   assert.equal(h.worklets.length, 1, 'the active recording continues for the new turn');
 
+  const count = h.contexts.length;
+  await playChunk(socket);
+  assert.equal(h.contexts.length, count, 'barge-in must silence in-flight audio');
+  await socket.message(interrupts[0]);
+
   // Cooldown window: repeated bursts within 1500 ms must not retrigger.
   await socket.message({type: 'audio', sampleRate: 16000, channels: 1, data: Buffer.alloc(320).toString('base64')});
   await loud(); await loud(); await settle();
@@ -1398,6 +1518,7 @@ test('energy barge-in interrupts local playback, throttles, and stays a client e
   await loud(); await loud(); await settle();
   assert.equal(socket.sent.filter(wire => payload(wire).type === 'interrupt').length, 2);
 
+  await socket.message(socket.sent.at(-1));
   // Quiet energy never accumulates.
   const sent = socket.sent.length;
   await h.worklets[0].port.emit('message', {data: new Float32Array(480).fill(0.01)});
