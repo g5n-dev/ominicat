@@ -1282,6 +1282,66 @@ python3 scripts/session_admission.py reports/performance-audit/session-routing-2
 python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/sustained.json --sustained
 ```
 
+## Worker waits across runtimes
+
+The same two kernel JARs as in the [routing comparison](#session-routing-and-invocation-scope) ran with one updated admission probe across [Java 17](../reports/performance-audit/worker-waits-2026-12-30/java17.json) and [Java 21](../reports/performance-audit/worker-waits-2026-12-30/java21.json). During warmup it checks the actual submitting threads and the single output worker. All are platform threads on the former and virtual threads on the latter. The runtime must match the selected `--java` value, which defaults to 17. Direct dispatch benchmarks still require Java 17.
+
+Each runtime repeats the six [admission cases](#session-admission-under-contention) in 72 fresh JVMs on the same Apple M2 Pro with a fixed 512 MiB heap. Each case uses three ABBA blocks, with scenario order reversed in block two. Warmup and frame counts per writer are identical across both runtimes. The tables give mean and range of A/B per block, mean elapsed time per frame at aggregate throughput, total CPU and allocation per frame across the process, and mean per-run submit-to-output percentiles. Compare A and B within each table. The JDK and scheduler both change between tables. The archives include Java builds, launch flags and artifact and source hashes.
+
+### Java 17 platform threads
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.03× [1.00–1.04] | 5.91 → 5.76 | 7.24 → 6.70 | 408.78 → 255.83 | 8.72 → 8.22 | 20.34 → 17.66 |
+| 1 / 64 | 1.20× [1.18–1.23] | 0.33 → 0.28 | 0.68 → 0.62 | 317.32 → 183.18 | 15.67 → 12.85 | 49.72 → 30.00 |
+| 16 / 64 | 1.19× [1.18–1.22] | 1.52 → 1.28 | 1.97 → 1.64 | 349.02 → 190.70 | 95.78 → 70.68 | 411.19 → 194.97 |
+| 16 / 1 | 1.02× [0.98–1.05] | 6.22 → 6.12 | 7.85 → 7.49 | 409.91 → 255.97 | 105.26 → 101.93 | 190.26 → 190.92 |
+| 128 / 1 | 0.99× [0.97–1.01] | 8.90 → 8.97 | 12.31 → 11.72 | 392.46 → 256.48 | 1124.29 → 1126.27 | 1590.58 → 1497.81 |
+| 384 / 1 | 1.07× [1.02–1.11] | 15.37 → 14.35 | 20.12 → 18.94 | 413.64 → 256.57 | 5778.88 → 5438.12 | 6920.88 → 6261.57 |
+
+For the [longer run](../reports/performance-audit/worker-waits-2026-12-30/long17.json), each writer warms up with 256 frames, then sends 512 measured frames in each of 12 fresh processes per case.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 1 | 1.03× [0.98–1.06] | 8.95 → 8.69 | 10.38 → 10.09 | 378.11 → 256.04 | 1138.57 → 1082.72 | 1411.56 → 1706.33 |
+| 384 / 1 | 1.01× [1.00–1.02] | 13.73 → 13.56 | 16.76 → 16.62 | 429.56 → 256.03 | 5246.12 → 5188.99 | 6315.70 → 5917.24 |
+
+### Java 21 virtual threads
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.05× [1.03–1.09] | 6.04 → 5.77 | 17.18 → 16.39 | 549.00 → 380.59 | 8.54 → 8.01 | 22.80 → 22.28 |
+| 1 / 64 | 1.15× [1.08–1.20] | 0.38 → 0.33 | 1.21 → 1.19 | 324.19 → 185.69 | 17.18 → 13.97 | 70.85 → 44.59 |
+| 16 / 64 | 1.12× [1.10–1.15] | 2.49 → 2.22 | 9.91 → 9.22 | 448.73 → 270.30 | 166.09 → 143.01 | 796.72 → 786.83 |
+| 16 / 1 | 0.94× [0.91–0.97] | 6.26 → 6.65 | 22.07 → 23.38 | 676.00 → 539.50 | 100.25 → 103.51 | 362.13 → 404.44 |
+| 128 / 1 | 1.01× [0.97–1.03] | 7.06 → 6.98 | 28.57 → 28.86 | 597.95 → 442.74 | 861.72 → 814.66 | 2654.40 → 2909.26 |
+| 384 / 1 | 0.98× [0.94–1.00] | 6.43 → 6.58 | 24.12 → 24.38 | 648.18 → 502.81 | 2305.53 → 2302.49 | 7910.76 → 8879.78 |
+
+For the [longer run](../reports/performance-audit/worker-waits-2026-12-30/long21.json), each writer warms up with 256 frames, then sends 512 measured frames in each of 12 fresh processes per case.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 1 | 0.99× [0.95–1.03] | 5.58 → 5.64 | 18.57 → 19.37 | 538.42 → 417.76 | 689.33 → 689.24 | 2344.03 → 2486.27 |
+| 384 / 1 | 1.02× [1.00–1.05] | 5.27 → 5.15 | 16.68 → 16.80 | 531.86 → 407.62 | 1988.62 → 1938.12 | 6467.51 → 6477.52 |
+
+With 16 producers and 64 slots, the Java 17 and Java 21 throughput ratios were 1.19× [1.18–1.22] and 1.12× [1.10–1.15]. With just one slot the ratios were 1.02× [0.98–1.05] and 0.94× [0.91–0.97]. The latter decreased in every block, even as allocation fell from 676 to 540 B/frame. That combination needs a direct recheck when changing queue storage.
+
+For 384 producers in the longer run the ratios were 1.01× [1.00–1.02] and 1.02× [1.00–1.05], with mean P99 values 6315.70 → 5917.24 µs and 6467.51 → 6477.52 µs. At 128 producers, mean P99 rose 20.9% and 6.1% respectively. The Java 17 tail at 384 producers moved in the opposite direction from the earlier extended run. JVM-level variation matters even on the same host. The comparison within each version measures the routing change under that runtime. Comparing the two versions also changes the JVM and scheduler.
+
+Build both artifacts with Java 17. Set `JDK_ROOT` to the parent of the two JDK home directories named `17` and `21`.
+
+```sh
+git worktree add --detach reports/local/wait-base 186a586a6f7422d81a8e9356ea8ce4742a098ecf
+(cd reports/local/wait-base && ./mvnw -B -ntp -pl ominicat-core -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for v in 17 21; do
+  env PATH="$JDK_ROOT/$v/bin:$PATH" python3 scripts/session_admission.py reports/local/waits-$v.json --java "$v" --collect reports/local/wait-base
+  python3 scripts/session_admission.py reports/performance-audit/worker-waits-2026-12-30/java$v.json --java "$v"
+  env PATH="$JDK_ROOT/$v/bin:$PATH" python3 scripts/session_admission.py reports/local/long-$v.json --java "$v" --collect reports/local/wait-base --sustained
+  python3 scripts/session_admission.py reports/performance-audit/worker-waits-2026-12-30/long$v.json --java "$v" --sustained
+done
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

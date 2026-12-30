@@ -35,7 +35,12 @@ public final class SessionAdmissionProbe {
                 || !harness.equals(DirectStateProbe.jarOrigin(Token.class))) {
             throw new IllegalStateException("mismatched admission probe classes");
         }
-        DirectStateProbe.verifyConfiguredOrigins();
+        int feature = Integer.parseInt(System.getProperty("ominicat.admission.java", "17"));
+        if (feature != 17 && feature != 21 && feature != 25) throw new IllegalArgumentException("unsupported runtime");
+        DirectStateProbe.verifyConfiguredOrigins(feature);
+        if (!DirectStateProbe.jarOrigin(WorkerThreads.class).equals(DirectStateProbe.jarOrigin(PipelineSession.class))) {
+            throw new IllegalStateException("worker factory must come from the runtime being measured");
+        }
         int writers = Integer.parseInt(args[0]), capacity = Integer.parseInt(args[1]);
         int warmup = Integer.parseInt(args[2]), count = Integer.parseInt(args[3]);
         if (writers < 1 || writers > 512 || warmup <= 0 || count <= 0
@@ -62,6 +67,7 @@ public final class SessionAdmissionProbe {
         try (var executor = WorkerThreads.executor("timed-writer-", writers);
              var session = builder.build().openSession(new SessionOptions(capacity), frame -> {
                  Token token = (Token) frame;
+                 if (token.sequence == 0) requireWorker(feature);
                  if (token.sequence != nextSequence[token.writer]++ || token.value != token.sequence + 10) {
                      throw new IllegalStateException("missing, duplicated, reordered or corrupt output");
                  }
@@ -76,6 +82,7 @@ public final class SessionAdmissionProbe {
                 for (int i = 0; i < writers; i++) {
                     int writer = i;
                     tasks.add(executor.submit(() -> {
+                        requireWorker(feature);
                         submit(session, writer, 0, warmup);
                         await(start);
                         submit(session, writer, warmup, warmup + count);
@@ -110,6 +117,13 @@ public final class SessionAdmissionProbe {
                 {"writers":%d,"capacity":%d,"warmup":%d,"frames":%d,"elapsedNs":%d,"processCpuNs":%d,"allocatedBytes":%d,"p50Ns":%d,"p99Ns":%d}
                 """, writers, capacity, warmup * writers, latencies.length, elapsed, cpu, bytes,
                 latencies[(latencies.length - 1) / 2], latencies[(int) Math.ceil(latencies.length * 0.99) - 1]);
+    }
+
+    // Verify both the submitting tasks and the output worker during warmup.
+    private static void requireWorker(int feature) {
+        if (WorkerThreads.isVirtual(Thread.currentThread()) != (feature >= 21)) {
+            throw new IllegalStateException("unexpected worker type on Java " + feature);
+        }
     }
 
     private static void await(CountDownLatch latch) throws InterruptedException {
