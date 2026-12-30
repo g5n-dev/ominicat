@@ -64,8 +64,12 @@ final class CompatibleClient {
         return post(path, JSON.writeValueAsBytes(json), "application/json");
     }
     Response post(String path, byte[] body, String contentType) throws IOException, InterruptedException {
+        return post(path, HttpRequest.BodyPublishers.ofByteArray(body), contentType);
+    }
+
+    Response post(String path, HttpRequest.BodyPublisher body, String contentType) throws IOException, InterruptedException {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout)
-                .header("Content-Type", contentType).POST(HttpRequest.BodyPublishers.ofByteArray(body));
+                .header("Content-Type", contentType).POST(body);
         if (key != null && !key.isBlank()) request.header("Authorization", "Bearer " + key);
         HttpResponse<Flow.Publisher<List<ByteBuffer>>> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofPublisher());
         var budget = new BodyDeadline(timeout);

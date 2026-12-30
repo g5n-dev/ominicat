@@ -341,6 +341,12 @@ Java 17 coverage and SBOM passed 663 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 667 tests and 512 stress seeds. Java 21 passed 55 focused tests.
 
+## Chat request encoding
+
+[Chat request encoding](performance-audit.md#chat-request-encoding) keeps configuration reusable and turn bytes local to the call. Text and image inputs use separate serialization paths. Across 84 JMH forks, a loopback 1 MiB image request including response measured 1.76× [1.74–1.77] with 9478765 → 3939500 B/op. A short prompt measured 1.01× [1.00–1.04] with reuse or 0.98× [0.97–0.99] including processor construction.
+
+Java 17 coverage and SBOM passed 672 tests with 512 stress seeds. Java 21 passed 55 targeted tests. The request oracle checks escaped configuration, 512 randomized strings, long escaped and multilingual inputs, positioned image inputs and all Base64 padding lengths through 1 MiB. It cancels after one chunk and verifies both replay and replacement.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
