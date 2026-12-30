@@ -78,7 +78,7 @@ public class Soak {
         }
         @Override public void onError(WebSocket socket, Throwable failure) { replies.offer("ERROR"); }
         @Override public CompletionStage<?> onClose(WebSocket socket, int code, String reason) { closed.complete(code); replies.offer("CLOSED:" + code); return null; }
-        void exchange(WebSocket socket, ObjectNode input, boolean churn) throws Exception {
+        void exchange(WebSocket socket, ObjectNode input, int client, boolean churn) throws Exception {
             String encoded = input.toString();
             JsonNode expected = JSON.readTree(encoded);
             long before = System.nanoTime();
@@ -97,7 +97,9 @@ public class Soak {
                         || actual.path("emitTimeNanos").asLong() < expected.path("emitTimeNanos").asLong()
                         || !actual.path("causationId").asText().equals(input.path("id").asText())) throw new IllegalStateException("envelope corruption");
             } else if (!actual.equals(expected)) throw new IllegalStateException("payload corruption: " + input.path("type").asText());
+            // Count the same exchange in every final total, even at a phase boundary.
             if (MEASURING.get()) {
+                CLIENT_FRAMES.incrementAndGet(client);
                 FRAMES.incrementAndGet(); KINDS.get(input.path("type").asText()).increment();
                 (churn ? CHURN_LATENCY : LATENCY).add(System.nanoTime() - before);
             }
@@ -153,8 +155,8 @@ public class Soak {
                                 socket = HTTP.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5)).buildAsync(ws, listener).get(7, TimeUnit.SECONDS);
                                 if (MEASURING.get()) CONNECTIONS.incrementAndGet();
                                 do {
-                                    long start = System.nanoTime(); listener.exchange(socket, payload(id, sequence++), churn);
-                                    if (MEASURING.get()) CLIENT_FRAMES.incrementAndGet(id);
+                                    long start = System.nanoTime();
+                                    listener.exchange(socket, payload(id, sequence++), id, churn);
                                     if (churn) break;
                                     long rest = 50_000_000 - (System.nanoTime() - start);
                                     if (rest > 0) TimeUnit.NANOSECONDS.sleep(rest);

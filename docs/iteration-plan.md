@@ -219,6 +219,12 @@ Java 17 coverage and SBOM passed 584 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 587 tests and 512 stress seeds. Java 21 passed 71 focused tests.
 
+## Sustained load acceptance
+
+The [soak analyzer](../validation/summarize.py) marked four 4-client, 2-second warmup runs as passing a 64-client, 10-second warmup profile after matching only the duration requirement. Replay now rejects all four on population and warmup, and accepts them at their actual settings. The [driver](../validation/Soak.java) counts each validated exchange once across all final totals. The checks cover per-client progress, separate persistent and churn histograms, observed resource counters, unique zero gauges and leak warnings. The analysis consumes the server log locally.
+
+A [Java 17 run](../validation/README.md#sustained-mixed-media-probe) used server `cb01924`, SHA-256 `9cfac5c4e4b3135304593c3501ea6d7a9cd13cf906ff7f8d26cfc5b509118989`, Apple M2 Pro, macOS 26.3 arm64 and Homebrew Java 17.0.21.1. A separate 4-client smoke preceded 10 s of warmup and 120.040 measured seconds with 64 persistent and 4 churn clients, 256 MiB heap, 128 MiB direct-memory limit and paranoid Netty leak detection. 139306 frames and 4399 new connections, at least 2103 frames per persistent client, zero failures and zero logged leak warnings. P99 bucket upper bounds were 4375 µs persistent and 2659 µs churn. All four drain gauges reached zero. Post-GC deltas in bytes were -6206864 heap and 0 Netty direct. Descriptor and platform thread deltas were -65 and -64. One paced run checks correctness and release under load. It gives no saturation estimate.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
