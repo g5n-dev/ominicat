@@ -399,6 +399,12 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_interrupt.py /path/to/chromium
 ```
 
+## Splitting PCM channels
+
+[Splitting PCM channels](performance-audit.md#splitting-pcm-channels) avoids deinterleaving mono audio and reuses scratch space within each multi-channel call. A byte oracle covers 1 through 32 channels, odd and even sample counts, named and generated streams, retained output after another input, and recovery after sink failure. Across 96 JMH forks, splitting 320 samples per channel measured 1.36× for stereo and 1.28× for 32 channels. The latter allocated 45488 → 25199 B/op.
+
+Java 17 coverage and SBOM passed 699 tests and 512 stress seeds. Java 21 passed 55 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

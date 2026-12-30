@@ -25,6 +25,10 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'split': dict(fixture='ChannelSplitProbe', method='split', parameter='scenario',
+                  scenarios=['1-320', 'same-320', '2-320', '6-320', '32-320', '2-16001', '6-16000', '2-64000'],
+                  variants={'A': None, 'B': None}, source=BODY + 'AudioChannelSplitFactory.java',
+                  shared=[CORE + 'Frame.java']),
     'inline-media': dict(fixture='WireDecodeProbe', method='read', parameter='scenario',
                          scenarios=['audio-640', 'audio-3840', 'audio-48k', 'image-64k', 'image-512k', 'image-studio',
                                     'image-envelope', 'image-escaped', 'transcript', 'text-64k', 'utf8-64k', 'many-values'],
