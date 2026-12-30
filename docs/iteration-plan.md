@@ -418,6 +418,12 @@ python3 scripts/verify_turn.py /path/to/chromium
 python3 scripts/verify_interrupt.py /path/to/chromium
 ```
 
+## Serving packaged Studio assets
+
+[Serving packaged Studio assets](performance-audit.md#serving-packaged-studio-assets) isolates loading from the HTTP handler, shares immutable content and keeps response lifetimes independent. Across 48 fresh JVMs, the script GET measured 2.30× and the three sequential GETs together measured 2.25×, using 93.1% fewer allocated bytes per transaction. The three payloads retain 185659 bytes per class loader after first access. Dynamic API responses are outside this cache.
+
+Java 17 coverage and SBOM passed 701 tests and 512 stress seeds. Java 21 passed 42 focused tests. Concurrent reads, independent release and identical response bytes are checked.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

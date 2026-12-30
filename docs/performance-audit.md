@@ -2071,6 +2071,29 @@ python3 scripts/paired_workload.py reports/local/split.json --base reports/local
 python3 scripts/paired_workload.py reports/performance-audit/channel-split-2026-12-30/paired.json
 ```
 
+## Serving packaged Studio assets
+
+On `2d5312d` (A), each GET opened the packaged file and converted its UTF-8 bytes to a Java string and back. B shares only the three packaged byte sequences. Every response still owns a read-only buffer with independent read indices and reference count. A failed load is retried. The successful files occupy 185659 payload bytes per class loader after all three are accessed. HTTP responses still specify `no-store`.
+
+The [process summaries and artifact hashes](../reports/performance-audit/studio-assets-2026-12-30/paired.json) cover two server JARs, the same files and one shared `AssetRoundTrip` fixture. Each transaction opens a loopback HTTP connection per file and verifies status, length, media type, cache policy, sniffing policy and every byte. `page` fetches HTML, CSS and JavaScript sequentially. This measures local client and server work together. It excludes browser execution, paint and public network delays.
+
+On Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 with a fixed 512 MiB heap, each case uses 12 fresh JVMs (ABBA, BAAB, ABBA). Each JVM runs 256 warmups and 512 measured transactions. Times and CPU are µs per transaction. A and B give the mean and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU. The last column shows the first warmup in ms, after loading the comparison files in the client.
+
+| Case | Body bytes | A µs | B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | First ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `index` | 19188 | 411.89 [403.35–415.15] | 274.66 [271.89–278.47] | 1.50 [1.47–1.51] | 400.78 → 251.25 | 592.71 → 491.33 | 1039.09 → 774.93 | 294.34 → 53.97 | 31.98 → 30.07 |
+| `style` | 56050 | 465.72 [463.27–467.45] | 298.44 [293.44–309.62] | 1.56 [1.54–1.58] | 456.72 → 282.74 | 701.65 → 494.33 | 1079.79 → 822.32 | 595.98 → 54.09 | 32.99 → 30.51 |
+| `script` | 110421 | 707.74 [700.73–716.25] | 307.51 [301.26–311.88] | 2.30 [2.27–2.33] | 684.33 → 289.49 | 1019.40 → 519.38 | 1313.02 → 821.76 | 1439.61 → 54.26 | 39.37 → 30.47 |
+| `page` | 185659 | 1349.77 [1294.99–1370.27] | 599.96 [578.09–618.69] | 2.25 [2.22–2.30] | 1317.92 → 584.85 | 1976.19 → 872.96 | 4078.24 → 2408.19 | 2328.66 → 161.03 | 44.74 → 35.00 |
+
+```sh
+git worktree add --detach reports/local/assets-base 2d5312dab8a33d76882e23d1e4a5181c314ececa
+(cd reports/local/assets-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/assets.json --base reports/local/assets-base --collect assets
+python3 scripts/paired_transport.py reports/performance-audit/studio-assets-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

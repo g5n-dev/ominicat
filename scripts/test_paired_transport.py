@@ -12,7 +12,8 @@ class TransportEvidenceTest(unittest.TestCase):
                     'drain-late': 'drain-completion-2026-12-30',
                     'reset-limit': 'reset-deadline-2026-12-30',
                     'wildcard': 'wildcard-port-2026-12-30',
-                    'startup': 'session-initialization-2026-12-30'}
+                    'startup': 'session-initialization-2026-12-30',
+                    'assets': 'studio-assets-2026-12-30'}
         for workload, label in archives.items():
             path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'
             data = trial.parse_json(label, trial.privacy_check(label, path.read_bytes()))

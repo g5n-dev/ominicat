@@ -1,6 +1,7 @@
 package io.ominicat.server;
 
 import io.netty.bootstrap.ServerBootstrap;
+import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
@@ -330,9 +331,9 @@ public final class OminiCatServer implements AutoCloseable {
                         respond(context, HttpResponseStatus.INTERNAL_SERVER_ERROR, "text/plain", "Activity snapshot unavailable");
                     }
                 }
-                case "/" -> resource(context, "/web/index.html", "text/html; charset=utf-8");
-                case "/console.css" -> resource(context, "/web/console.css", "text/css; charset=utf-8");
-                case "/console.js" -> resource(context, "/web/console.js", "application/javascript; charset=utf-8");
+                case "/" -> resource(context, StudioAsset.INDEX);
+                case "/console.css" -> resource(context, StudioAsset.STYLE);
+                case "/console.js" -> resource(context, StudioAsset.SCRIPT);
                 case "/ws" -> upgrade(context, request);
                 default -> respond(context, HttpResponseStatus.NOT_FOUND, "text/plain", "Not found");
             }
@@ -376,11 +377,10 @@ public final class OminiCatServer implements AutoCloseable {
         @Override public void exceptionCaught(ChannelHandlerContext context, Throwable cause) { context.close(); }
     }
 
-    /** Only constant, explicitly routed assets are served; request paths never become resource paths. */
-    private static void resource(ChannelHandlerContext context, String path, String contentType) {
-        try (var input = OminiCatServer.class.getResourceAsStream(path)) {
-            if (input == null) throw new IOException("Missing web resource");
-            respond(context, HttpResponseStatus.OK, contentType, new String(input.readAllBytes(), StandardCharsets.UTF_8));
+    private static void resource(ChannelHandlerContext context, StudioAsset asset) {
+        try {
+            context.writeAndFlush(response(HttpResponseStatus.OK, asset.contentType(), asset.body()))
+                    .addListener(ChannelFutureListener.CLOSE);
         } catch (IOException failure) {
             respond(context, HttpResponseStatus.INTERNAL_SERVER_ERROR, "text/plain", "Console asset unavailable");
         }
@@ -796,7 +796,10 @@ public final class OminiCatServer implements AutoCloseable {
     }
 
     private static DefaultFullHttpResponse response(HttpResponseStatus status, String contentType, String body) {
-        var content = Unpooled.copiedBuffer(body, StandardCharsets.UTF_8);
+        return response(status, contentType, Unpooled.copiedBuffer(body, StandardCharsets.UTF_8));
+    }
+
+    private static DefaultFullHttpResponse response(HttpResponseStatus status, String contentType, ByteBuf content) {
         var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, content);
         response.headers().set(HttpHeaderNames.CONTENT_TYPE, contentType);
         response.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
