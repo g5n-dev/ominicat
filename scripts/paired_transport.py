@@ -43,6 +43,8 @@ WORKLOADS = {
                               'RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
 }
 MATRIX = {'variants': ('A', 'B')}
+WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
+                              cases={'sixteen': 4}, flags=['drain-tail'])
 
 
 def files(spec):

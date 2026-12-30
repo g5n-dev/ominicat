@@ -273,6 +273,10 @@ Two socket regressions reproduced late output and a false graceful close with a 
 
 Java 17 coverage and SBOM passed 622 tests and 512 stress seeds. Java 21 passed 68 focused tests. Byte comparisons cover Unicode, malformed surrogate pairs, escaping, nullable scores, extreme times, envelopes, same-named third-party results, exact limits and one-byte overflow.
 
+## Closing an idle WebSocket
+
+Three [idle-close regressions](performance-audit.md#closing-an-idle-websocket) showed TCP EOF before `1009`. The read timer reports once and protocol handlers own shutdown. Tests cover heartbeat renewal, outbound-only traffic, delayed initialization, failure counts, reconnect and release. Java 17 passed 625 tests, coverage, SBOM and 512 stress seeds. Java 21 passed 103 focused tests. Normal traffic used two sets of 48 JVMs plus two longer comparisons of sixteen stages in 24 more JVMs. The two full-session P99 measurements were 567.36 → 567.33 µs and 571.78 → 594.69 µs. Results for the earlier event-based alternative are archived separately. In the shorter sixteen-stage checks P99 was 1377.86 → 1920.50 µs and 1786.03 → 1690.87 µs.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

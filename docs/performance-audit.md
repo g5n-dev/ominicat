@@ -979,6 +979,111 @@ python3 scripts/paired_workload.py reports/local/result-codec.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/result-encoding-2026-12-30/paired.json
 ```
 
+## Closing an idle WebSocket
+
+Three socket failures, including [two traffic patterns](../ominicat-server/src/test/java/io/ominicat/server/InboundIdleTest.java), exposed a race between transport shutdown and the WebSocket close frame. Missing inbound activity after a ping, continuous output alone, or a stalled factory all led to EOF before the client read `1009`. The selected `InboundTimeout` keeps the Netty read timer and reports expiry once. HTTP closes the connection. WebSocket uses its ordered close and two-second force-close timer. The tests also require one failure count, zero residual resources and successful reconnect after release.
+
+[Normal exchanges](../reports/performance-audit/ordered-idle-2026-12-30/paired.json) compare `6823c48` with the selected handler across 48 fresh JVMs. Each session verifies upgrade, a matching pong, text echo, `end`, `1000`, one close per stage and resource release. One, four and sixteen stages pass through frames. `delay` sleeps 5 ms in a factory. Each case uses 12 JVMs, 64 warmups and 192 measured sessions per JVM. The final two rows repeat sixteen stages with 512 warmups and 4096 measured sessions per JVM in [run 1](../reports/performance-audit/ordered-idle-tail-2026-12-30/paired.json) and [run 2](../reports/performance-audit/ordered-idle-tail-repeat-2026-12-30/paired.json). All three runs use the same artifacts on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and fixed 512 MiB heap, with `drainTimeoutSeconds: 10`. Time includes TCP connect. A/B gives mean and range for three paired blocks (ABBA, BAAB, ABBA). Arrows compare six-process means per side. P99 is the average of per-process percentiles. CPU and allocated bytes include both peers. Compare within a row.
+
+| Case / run | Full A/B | Mean µs | P99 µs | Pong µs | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 1.00 [0.98–1.02] | 809.66 → 812.00 | 1455.69 → 1633.08 | 537.61 → 539.71 | 873.85 → 977.33 | 2059.75 → 2033.32 | 45.73 → 45.78 |
+| `four` | 1.01 [0.99–1.03] | 821.21 → 812.27 | 1459.61 → 1621.13 | 549.56 → 542.82 | 1094.53 → 1296.40 | 2084.08 → 2004.12 | 46.88 → 46.91 |
+| `sixteen` | 0.99 [0.98–1.00] | 818.40 → 829.73 | 1377.86 → 1920.50 | 543.48 → 552.91 | 946.07 → 1514.19 | 2151.48 → 2151.36 | 51.62 → 51.66 |
+| `delay` | 1.00 [0.99–1.02] | 8779.51 → 8761.57 | 11240.11 → 11878.90 | 1260.12 → 1232.39 | 3750.71 → 4259.00 | 4722.43 → 4737.85 | 45.71 → 45.71 |
+| 1 | 0.99 [0.99–1.00] | 316.75 → 318.85 | 567.36 → 567.33 | 226.05 → 228.42 | 390.49 → 388.28 | 935.19 → 924.09 | 50.53 → 50.53 |
+| 2 | 0.99 [0.99–0.99] | 319.32 → 321.40 | 571.78 → 594.69 | 228.36 → 229.65 | 387.33 → 400.66 | 926.17 → 918.46 | 50.51 → 50.52 |
+
+All four short cases showed higher full-session P99 on the first pass. A [repeat with 48 more JVMs](../reports/performance-audit/ordered-idle-repeat-2026-12-30/paired.json) retained all settings and JARs. At sixteen stages the complete P99 means were 1377.86 → 1920.50 µs initially and 1786.03 → 1690.87 µs on the repeat. With 192 samples, the second slowest result determines each P99. The longer trials above describe a different warmup and sample budget.
+
+| Case / run | Full A/B | Mean µs | P99 µs | Pong µs | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 0.98 [0.97–0.98] | 800.33 → 819.69 | 1443.48 → 1442.70 | 530.26 → 545.32 | 891.43 → 1005.72 | 1971.01 → 2065.31 | 45.75 → 45.78 |
+| `four` | 0.99 [0.96–1.02] | 816.05 → 822.31 | 1546.95 → 1519.73 | 545.28 → 547.81 | 1132.45 → 1041.65 | 2082.88 → 2042.42 | 46.86 → 46.88 |
+| `sixteen` | 1.00 [0.99–1.01] | 832.81 → 828.95 | 1786.03 → 1690.87 | 554.86 → 549.12 | 1465.47 → 1082.20 | 2187.20 → 2157.73 | 51.65 → 51.63 |
+| `delay` | 1.01 [1.00–1.02] | 8836.65 → 8747.97 | 12231.83 → 10712.39 | 1264.70 → 1226.43 | 3368.98 → 3087.08 | 4837.54 → 4811.56 | 45.70 → 45.71 |
+
+The two long runs measured 567.36 → 567.33 µs and 571.78 → 594.69 µs for full P99. The second showed higher tail latency. No speedup is inferred for normal traffic. The handler restores close delivery on expiry.
+
+```sh
+git worktree add --detach reports/local/idle-base 6823c4850ef6188fb6e32abb26c623ab65b91fe7
+(cd reports/local/idle-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/ordered-idle.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/ordered-idle-repeat.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-repeat-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/ordered-tail-1.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-tail-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/ordered-tail-2.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/ordered-idle-tail-repeat-2026-12-30/paired.json
+```
+
+### Earlier idle-event alternative
+
+The first implementation handled idle events in both protocol handlers. It corrected the same failures but showed higher first-pong tails in both short matrices. Each extended run also showed a higher mean P99. The data below belong to that earlier build. To repeat, use the baseline checkout above and apply this [patch](../reports/performance-audit/inbound-idle-2026-12-30/event-trial.patch) in a separate checkout of the reporting revision. For the two short trials only, use `SessionRoundTrip.java` and `scripts/paired_transport.py` from `6823c48` to match the original fixture digests.
+
+The [48 process summaries and artifact fingerprints](../reports/performance-audit/inbound-idle-2026-12-30/paired.json) compare `6823c48` (A) with the new inbound idle handler (B). Both run with `drainTimeoutSeconds: 10`. Each `SessionRoundTrip` operation opens one TCP connection, upgrades to WebSocket, verifies a ping and pong, text echo, `end`, close code `1000`, resource counters returning to zero and exactly one close per processor. The fixture waits 25 µs between resource polls. The numbered cases count pass-through stages. In `delay`, one factory sleeps for 5 ms. The first table covers complete calls, the second stops at the first verified pong. Both clocks include connection setup.
+
+This measures traffic where the idle deadline never fires. Separate loopback socket tests cover a one-second budget. The original handler closed TCP immediately after signalling a timeout, before the ordered close could write its frame. Three clients saw EOF. With reader-idle events the upgraded transport owns the close. Heartbeats renew the idle budget. Outgoing data alone does not. Tests check a single `1009`, failure accounting, reconnect, worker release during delayed assembly and plain HTTP connection cleanup.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server drain-late.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 824.86 [808.95–835.83] | 828.58 [822.34–845.32] | 1.00 [0.98–1.00] | 790.31 → 795.60 | 1519.17 → 1585.40 | 2128.87 → 2117.73 | 45.76 → 45.76 | 52.74 → 52.90 |
+| `four` | 829.12 [822.33–837.21] | 814.32 [790.81–842.75] | 1.02 [1.01–1.03] | 800.72 → 786.97 | 1711.71 → 1481.97 | 2102.06 → 2041.17 | 46.89 → 46.90 | 53.24 → 52.54 |
+| `sixteen` | 828.04 [816.37–839.81] | 819.37 [807.41–833.96] | 1.01 [1.00–1.02] | 805.02 → 794.35 | 1679.78 → 1701.97 | 2118.82 → 2151.30 | 51.63 → 51.63 | 52.48 → 52.22 |
+| `delay` | 8745.95 [8609.71–8881.93] | 8752.41 [8609.63–8913.86] | 1.00 [0.99–1.01] | 8718.47 → 8721.75 | 11696.42 → 11523.99 | 4749.33 → 4732.77 | 45.70 → 45.72 | 55.50 → 55.81 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 550.62 [535.39–559.13] | 553.05 [546.80–563.68] | 1.00 [0.98–1.00] | 1016.22 → 1084.15 |
+| `four` | 554.94 [547.76–562.95] | 540.57 [513.72–566.30] | 1.03 [1.02–1.04] | 1116.22 → 1017.08 |
+| `sixteen` | 546.60 [537.51–561.88] | 542.95 [535.37–554.96] | 1.01 [1.00–1.01] | 1036.20 → 1240.92 |
+| `delay` | 1229.90 [1163.08–1286.33] | 1223.46 [1168.82–1285.05] | 1.01 [0.94–1.06] | 3860.58 → 3143.59 |
+
+Full calls measured 1.00× for one stage, 1.01× for sixteen, and 1.00× with the factory delay. At sixteen stages the mean of per-process P99 values changed from 1679.78 → 1701.97 µs. This comparison includes both peers. It does not time requests on a live network.
+
+The sixteen-stage first pong P99 increased in the initial run (1036.20 → 1240.92 µs). A [second full run](../reports/performance-audit/inbound-idle-repeat-2026-12-30/paired.json) with the same artifacts, settings and 48 new JVMs measured 1016.32 → 1307.36 µs for that tail. A process has only 192 observations, so individual delays can move the P99. Both runs include the client and server.
+
+| Case | Full A/B | Mean µs | P99 µs | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 1.00 [0.99–1.03] | 811.95 → 808.52 | 1500.40 → 1446.85 | 994.03 → 1016.15 | 2056.34 → 1986.94 | 45.75 → 45.75 |
+| `four` | 0.99 [0.97–1.01] | 819.92 → 827.13 | 1587.36 → 1621.93 | 1222.59 → 1177.61 | 2053.00 → 2068.49 | 46.92 → 46.91 |
+| `sixteen` | 1.00 [0.98–1.01] | 826.16 → 829.80 | 1617.08 → 1737.92 | 1016.32 → 1307.36 | 2144.57 → 2170.63 | 51.64 → 51.63 |
+| `delay` | 1.00 [0.99–1.00] | 8788.17 → 8804.89 | 12166.49 → 12361.06 | 3282.51 → 4064.30 | 4907.68 → 4785.43 | 45.69 → 45.70 |
+
+In both short runs, one of six candidate forks had a first pong P99 above 2.5 ms. A [longer trial](../reports/performance-audit/inbound-idle-tail-2026-12-30/paired.json) and [its repeat](../reports/performance-audit/inbound-idle-tail-repeat-2026-12-30/paired.json) kept both server JARs and all exchange checks, with 12 new JVMs each at sixteen stages. Each process used 512 warmups and 4096 measured sessions. The mean P99 values below are means of per-process percentiles. The ranges show the six process results and three paired ratios. Compare A with B within each run. Additional warmup and measurements changed the absolute times.
+
+| Run | Metric | A | B | A/B |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | Pong mean µs | 227.94 [221.86–234.19] | 229.00 [224.45–240.45] | 1.00 [0.99–1.01] |
+| 1 | Pong P99 µs | 386.19 [367.54–427.46] | 396.05 [364.50–458.92] | 0.98 [0.95–1.00] |
+| 1 | Full mean µs | 318.74 [311.56–327.29] | 321.77 [315.44–344.79] | 0.99 [0.98–1.00] |
+| 1 | Full P99 µs | 561.40 [531.88–612.67] | 583.02 [549.58–705.25] | 0.96 [0.93–0.98] |
+| 1 | CPU µs | 916.11 [897.57–942.93] | 958.09 [879.91–1005.20] | 0.96 [0.93–0.98] |
+| 1 | KiB/op | 50.50 [50.49–50.52] | 50.51 [50.49–50.56] | 1.00 [1.00–1.00] |
+| 2 | Pong mean µs | 227.18 [223.19–231.24] | 231.75 [225.40–243.83] | 0.98 [0.96–0.99] |
+| 2 | Pong P99 µs | 387.65 [374.08–404.12] | 441.17 [378.12–652.71] | 0.89 [0.75–0.97] |
+| 2 | Full mean µs | 319.14 [314.96–322.25] | 324.96 [317.05–341.49] | 0.98 [0.96–0.99] |
+| 2 | Full P99 µs | 573.06 [551.96–602.67] | 714.12 [571.29–1352.71] | 0.85 [0.60–0.99] |
+| 2 | CPU µs | 942.05 [901.88–983.54] | 935.88 [915.52–957.02] | 1.01 [1.00–1.02] |
+| 2 | KiB/op | 50.50 [50.48–50.52] | 50.51 [50.49–50.52] | 1.00 [1.00–1.00] |
+
+```sh
+git apply reports/performance-audit/inbound-idle-2026-12-30/event-trial.patch
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/idle.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/idle-repeat.json --base reports/local/idle-base --collect drain-late
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-repeat-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/idle-tail.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-tail-2026-12-30/paired.json
+python3 scripts/paired_transport.py reports/local/idle-tail-repeat.json --base reports/local/idle-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-tail-repeat-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

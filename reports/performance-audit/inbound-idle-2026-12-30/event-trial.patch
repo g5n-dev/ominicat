@@ -1,0 +1,80 @@
+--- a/ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java
++++ b/ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java
+@@ -32,6 +32,7 @@
+ import io.netty.handler.codec.http.websocketx.WebSocketServerHandshaker;
+ import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory;
+-import io.netty.handler.timeout.ReadTimeoutException;
+-import io.netty.handler.timeout.ReadTimeoutHandler;
++import io.netty.handler.timeout.IdleState;
++import io.netty.handler.timeout.IdleStateEvent;
++import io.netty.handler.timeout.IdleStateHandler;
+ import io.netty.util.concurrent.GlobalEventExecutor;
+ import io.ominicat.core.Frame;
+@@ -120,5 +121,5 @@
+                             channel.closeFuture().addListener(ignored -> openConnections.decrementAndGet());
+                             connections.add(channel);
+-                            channel.pipeline().addLast(new InboundTimeout(config.idleTimeoutSeconds()));
++                            channel.pipeline().addLast(new IdleStateHandler(config.idleTimeoutSeconds(), 0, 0));
+                             channel.pipeline().addLast(new HttpServerCodec());
+                             channel.pipeline().addLast(new HttpObjectAggregator(16_384));
+@@ -265,18 +266,14 @@
+     }
+
+-    /** Let HTTP close directly and let WebSocket flush its ordered close frame. */
+-    private static final class InboundTimeout extends ReadTimeoutHandler {
+-        private boolean reported;
+-
+-        InboundTimeout(int seconds) { super(seconds); }
+-
+-        @Override protected void readTimedOut(ChannelHandlerContext context) {
+-            if (reported) return;
+-            reported = true;
+-            context.fireExceptionCaught(ReadTimeoutException.INSTANCE);
+-        }
++    private static boolean inboundIdle(Object event) {
++        return event instanceof IdleStateEvent idle && idle.state() == IdleState.READER_IDLE;
+     }
+
+     private final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
++        @Override public void userEventTriggered(ChannelHandlerContext context, Object event) throws Exception {
++            if (inboundIdle(event)) context.close();
++            else super.userEventTriggered(context, event);
++        }
++
+         @Override protected void channelRead0(ChannelHandlerContext context, FullHttpRequest request) {
+             if (!request.decoderResult().isSuccess()) { respond(context, HttpResponseStatus.BAD_REQUEST, "text/plain", "Invalid HTTP request"); return; }
+@@ -457,4 +454,11 @@
+         }
+
++        @Override public void userEventTriggered(ChannelHandlerContext context, Object event) throws Exception {
++            if (inboundIdle(event)) {
++                // The ordered close owns the socket until writes finish or its force-close timer fires.
++                failConnection(1009, "Idle connection");
++            } else super.userEventTriggered(context, event);
++        }
++
+         @Override protected void channelRead0(ChannelHandlerContext context, WebSocketFrame incoming) {
+             if (incoming instanceof CloseWebSocketFrame close) {
+@@ -463,5 +467,5 @@
+                 sendFrame(new PongWebSocketFrame(ping.content().retain()), ping.content().readableBytes(), null, OutputKind.CONTROL);
+             } else if (incoming instanceof PongWebSocketFrame) {
+-                // ReadTimeoutHandler already records this activity.
++                // The inbound idle handler already records this activity.
+             } else if (incoming instanceof TextWebSocketFrame text) {
+                 if (pipeline == null || terminating.get()) return;
+@@ -713,12 +717,7 @@
+
+         @Override public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
+-            if (channel == null) {
+-                failures.increment();
+-                context.close();
+-            } else if (cause instanceof ReadTimeoutException) {
+-                failConnection(1009, "Idle connection");
+-            } else {
+-                failConnection(1009, "Invalid or oversized input");
+-            }
++            failures.increment();
++            if (channel == null) context.close();
++            else terminate(1009, "Invalid, oversized, or idle connection");
+         }
+     }
