@@ -1484,6 +1484,30 @@ python3 scripts/session_admission.py reports/performance-audit/session-input-202
 python3 scripts/session_admission.py reports/performance-audit/session-input-2026-12-30/dispatch21.json --java 21
 ```
 
+## Recovery after a failed join
+
+Previously a timeout raised by a branch could leave a sibling holding output state. The branch reports its cause inside a named exception, so a check for the shared deadline exception alone missed it. A [regression test](../ominicat-core/src/test/java/io/ominicat/core/ParallelFailureResetTest.java) observes a successful secondary followed by an old text frame at the next primary call. A failed fork now leaves a reset pending even when a fallback handled the error. A failed explicit reset also stays pending. Delivery after a successful join remains outside the recovery boundary.
+
+Baseline `375da5f` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/failed-join-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `success-1` | 6772.77 [6635.67–6911.47] | 6809.70 [6697.68–6893.05] | 0.99× [0.99–1.00] | 536.42 → 536.43 |
+| `success-4` | 9758.56 [9405.01–10932.12] | 9886.89 [9503.51–10899.57] | 0.99× [0.94–1.03] | 1047.94 → 1047.87 |
+| `recover-1` | 17058.48 [16822.87–17248.40] | 23484.56 [23220.27–23847.93] | 0.73× [0.71–0.74] | 3422.82 → 3802.91 |
+| `recover-4` | 22207.26 [21561.82–22620.01] | 31899.04 [31379.50–32250.65] | 0.70× [0.69–0.71] | 4310.11 → 4981.57 |
+| `recover-16` | 35062.49 [34340.00–36032.07] | 51161.83 [49814.95–53126.48] | 0.69× [0.68–0.69] | 7689.68 → 9334.37 |
+
+`ParallelRecoveryProbe` runs one successful call or a simulated `SocketTimeoutException`, secondary output and one successful primary call. The suffix is branch count. Each operation checks output identity, join order, injected failures and reset counts. Branches are stateless except for counters. Only B performs the extra recovery pass in the failure cases. The sixth iteration is archived separately because worker teardown can overlap it. This measures the added recovery cost without a network wait. Successful joins with one and four branches measured 0.99× [0.99–1.00] and 0.99× [0.94–1.03]. The four-branch control allocated 1048 → 1048 B/op. With an injected failure and the next call, one, four and sixteen branches measured 0.73× [0.71–0.74], 0.70× [0.69–0.71] and 0.69× [0.68–0.69]. Four branches took 22.21 → 31.90 µs per pair and allocated 4310 → 4982 B/op. Separate JFR recordings covered startup, two seconds of warmup and three seconds of measured recovery with four branches. Each yielded ten CPU samples and four collections. Object arrays carried the most sampled allocation weight on both sides. GC pauses summed to 5.58 → 5.91 ms. CPU sampling was too sparse for attribution.
+
+```sh
+git worktree add --detach reports/local/fork-failure-base 375da5f9eb918fb8d77bfcc0e0de5c624126cf4b
+(cd reports/local/fork-failure-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/fork-failure.json --base reports/local/fork-failure-base --collect fork-failure
+python3 scripts/paired_workload.py reports/performance-audit/failed-join-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

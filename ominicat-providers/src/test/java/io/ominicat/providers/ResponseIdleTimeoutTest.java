@@ -3,12 +3,15 @@ package io.ominicat.providers;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.ominicat.core.FallbackProcessor;
 import io.ominicat.core.Frame;
+import io.ominicat.core.ParallelProcessor;
 import io.ominicat.core.WorkerThreads;
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +25,47 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @Timeout(15)
 class ResponseIdleTimeoutTest extends ProviderHttpTestSupport {
+    @Test void idleBranchCannotCarrySpeechTextAcrossFallback() throws Exception {
+        var requests = new AtomicInteger();
+        var release = new CountDownLatch(1);
+        var speechInput = new AtomicReference<String>();
+        route("/chat/completions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            if (requests.incrementAndGet() != 2) {
+                respond(exchange, 200, "text/event-stream", event("ok") + "data: [DONE]\n\n");
+                return;
+            }
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write(event("unfinished").getBytes(StandardCharsets.UTF_8));
+            exchange.getResponseBody().flush();
+            try { release.await(12, SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            finally { exchange.close(); }
+        });
+        route("/audio/speech", exchange -> {
+            var body = CompatibleClient.JSON.readTree(exchange.getRequestBody());
+            assertTrue(speechInput.compareAndSet(null, body.get("input").textValue()));
+            respond(exchange, 200, "audio/pcm", new byte[]{7, 3});
+        });
+        var chat = new ChatFactory().create(options("timeoutSeconds", "30", "bodyIdleTimeoutMillis", "500"));
+        var speech = new SpeechFactory().create(options());
+        var fork = new ParallelProcessor(List.of(new ParallelProcessor.Branch("chat", chat),
+                new ParallelProcessor.Branch("speech", speech)), Duration.ofSeconds(6), 3);
+        var output = new ArrayList<Frame>();
+        var end = new Frame.Control(Frame.Signal.TURN_END);
+        try (var pipeline = new FallbackProcessor(fork, (frame, next) -> next.accept(new Frame.Text("alternate")))) {
+            pipeline.process(new Frame.Text("prefix"), output::add);
+            pipeline.process(new Frame.Text("stalled"), output::add);
+            pipeline.process(new Frame.Text("replacement"), output::add);
+            pipeline.process(end, output::add);
+            assertEquals(3, requests.get());
+            assertEquals("replacement", speechInput.get());
+            assertEquals(List.of(new Frame.Text("ok"), end, new Frame.Text("prefix"), new Frame.Text("alternate"),
+                    new Frame.Text("ok"), end, new Frame.Text("replacement"), end,
+                    new Frame.Audio(ByteBuffer.wrap(new byte[]{7, 3}), 24000, 1), end), output);
+        } finally { release.countDown(); }
+    }
+
     @Test void stalledStreamFailsBeforeHardDeadlineAndNextRequestDoesNotInheritIt() throws Exception {
         var requests = new AtomicInteger();
         var release = new CountDownLatch(1);

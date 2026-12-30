@@ -1484,6 +1484,30 @@ python3 scripts/session_admission.py reports/performance-audit/session-input-202
 python3 scripts/session_admission.py reports/performance-audit/session-input-2026-12-30/dispatch21.json --java 21
 ```
 
+## 汇合失败后的恢复
+
+此前一个分支内部超时后，另一个分支可能保留输出状态。分支用带名称的异常封装原始原因，只判断共同截止时间异常会漏掉这种情况。[回归测试](../../ominicat-core/src/test/java/io/ominicat/core/ParallelFailureResetTest.java)观察到备用处理器成功响应后，下一次主处理器调用先发出旧文本。现在即使降级成功，汇合失败的并行处理器仍会在下次使用前重置。显式重置失败也会保留重置请求。成功汇合后的下游交付仍在此恢复范围之外。
+
+基线 `375da5f`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/failed-join-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `success-1` | 6772.77 [6635.67–6911.47] | 6809.70 [6697.68–6893.05] | 0.99× [0.99–1.00] | 536.42 → 536.43 |
+| `success-4` | 9758.56 [9405.01–10932.12] | 9886.89 [9503.51–10899.57] | 0.99× [0.94–1.03] | 1047.94 → 1047.87 |
+| `recover-1` | 17058.48 [16822.87–17248.40] | 23484.56 [23220.27–23847.93] | 0.73× [0.71–0.74] | 3422.82 → 3802.91 |
+| `recover-4` | 22207.26 [21561.82–22620.01] | 31899.04 [31379.50–32250.65] | 0.70× [0.69–0.71] | 4310.11 → 4981.57 |
+| `recover-16` | 35062.49 [34340.00–36032.07] | 51161.83 [49814.95–53126.48] | 0.69× [0.68–0.69] | 7689.68 → 9334.37 |
+
+`ParallelRecoveryProbe` 测量单次成功调用，或模拟一次 `SocketTimeoutException`、备用输出和下一次主处理器成功调用。后缀为分支数。每次核对输出对象、汇合顺序、注入故障与重置次数。分支只保留计数器。故障场景中只有 B 执行额外的恢复步骤。第六轮可能与工作线程收尾重叠，单独存档。此处计入恢复成本，没有网络等待。单分支与四分支的成功调用分别为 0.99× [0.99–1.00] 和 0.99× [0.94–1.03]，四分支对照分配量为 1048 → 1048 B/op。计入故障和下一次调用后，一、四和十六个分支依次测得 0.73× [0.71–0.74]、0.70× [0.69–0.71] 和 0.69× [0.68–0.69]。四分支的两次调用合计为 22.21 → 31.90 微秒，分配量为 4310 → 4982 B/op。 四分支故障恢复另录 JFR，包含启动、两秒预热和三秒测量。两侧各有十个 CPU 样本和四次 GC，采样分配权重最高的都是对象数组。GC 总停顿为 5.58 → 5.91 毫秒。CPU 样本过少，无法判断耗时来源。
+
+```sh
+git worktree add --detach reports/local/fork-failure-base 375da5f9eb918fb8d77bfcc0e0de5c624126cf4b
+(cd reports/local/fork-failure-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/fork-failure.json --base reports/local/fork-failure-base --collect fork-failure
+python3 scripts/paired_workload.py reports/performance-audit/failed-join-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

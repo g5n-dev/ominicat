@@ -24,8 +24,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * bound. A branch failure or deadline cancels sibling tasks. Cancellation remains
  * cooperative, so stages must honor interruption. Per-branch locks serialize
  * process, interruption reset, and cleanup even when a stage stops slowly. Branches
- * reset before reuse after a fork timeout. Recovery and processing share the
- * next call's deadline. Branches use the synchronous Processor contract.
+ * reset before reuse after an unsuccessful fork or reset. Recovery and processing
+ * share the next call's deadline. Branches use the synchronous Processor contract.
  * Callback-based AsyncProcessor branches need independent sessions.
  */
 public final class ParallelProcessor implements Processor {
@@ -47,7 +47,7 @@ public final class ParallelProcessor implements Processor {
     private final int maximumFrames;
     private final WorkerThreads.TaskExecutor executor;
     private final AtomicBoolean closed = new AtomicBoolean();
-    // A reset that began earlier must never acknowledge a later timeout.
+    // A reset that began earlier must never acknowledge a later failure.
     private final AtomicReference<Object> pendingReset = new AtomicReference<>();
 
     /**
@@ -101,9 +101,11 @@ public final class ParallelProcessor implements Processor {
                 pendingReset.compareAndSet(reset, null);
             }
             tasks = fork(frame, started);
-        } catch (TimeoutException timeout) {
+        } catch (Exception | Error failure) {
+            // A sibling may have advanced its state before the join failed.
+            // Include adapter-specific failures without inspecting their types.
             pendingReset.set(new Object());
-            throw timeout;
+            throw failure;
         }
         // Downstream waits have their own policy and cannot invalidate a successful fork.
         for (BranchTask task : tasks) deliver(task.get(), next);
@@ -235,6 +237,16 @@ public final class ParallelProcessor implements Processor {
     @Override public void onInterrupt() throws Exception {
         if (closed.get()) return;
         Object reset = pendingReset.get();
+        try {
+            resetBranches();
+        } catch (Exception | Error failure) {
+            pendingReset.set(new Object());
+            throw failure;
+        }
+        if (reset != null) pendingReset.compareAndSet(reset, null);
+    }
+
+    private void resetBranches() throws Exception {
         Throwable failure = null;
         for (Owned owned : branches) {
             owned.lock().lockInterruptibly();
@@ -245,7 +257,6 @@ public final class ParallelProcessor implements Processor {
             } finally { owned.lock().unlock(); }
         }
         if (failure != null) throw branchFailure(failure);
-        if (reset != null) pendingReset.compareAndSet(reset, null);
     }
 
     @Override public void close() throws Exception {
