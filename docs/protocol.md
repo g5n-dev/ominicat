@@ -84,6 +84,8 @@ Nanosecond values describe a monotonic clock domain, not Unix timestamps. Client
 
 The transport does not synthesize a `turn_end`. Send needed application boundaries explicitly. An accepted `end` traverses the stages, allowing report emission or buffered output to flush before cleanup. If its input queue is full, the server returns `overloaded` and keeps intake open; retry `end` after reading pending output. No accepted frame is displaced to make room for it.
 
+Studio checks its local 2 MiB send budget for a complete turn. This cannot make two socket writes atomic. Server admission is independent for each frame. After an `overloaded` error, check whether the turn needs to be interrupted or a new session started before sending more buffered media.
+
 An `end` signal is not a barrier for independent asynchronous provider callbacks: it may reach a downstream stage before a delayed callback result. Graceful session completion waits for accepted asynchronous operations and their queued continuations. A stage requiring a complete-turn aggregate must coordinate its own operation completion before emitting a boundary; the transport cannot infer that relationship.
 
 After upgrade an optional `initializationTimeoutSeconds` budget covers processor creation. The default is `0` (disabled). Heartbeats, queued frames and `interrupt` do not restart it. Expiry requests a `1011` close. A client must reconnect and decide explicitly whether to send new work.

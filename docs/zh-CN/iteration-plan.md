@@ -405,6 +405,19 @@ python3 scripts/verify_interrupt.py /path/to/chromium
 
 Java 17 覆盖率与 SBOM 通过 699 项测试及 512 个压力种子。Java 21 通过 55 项专项测试。
 
+## Studio 轮次提交
+
+[Studio](studio.md) 在首帧发出前同时核对正文和 `turn_end` 所需的空间。原实现若差一个字节，会只发出首帧并清空编辑框。两次写入之间若发生意外失败，现在会关闭不完整的会话，不自动重放。服务端仍逐帧接纳。
+
+在 macOS arm64 的 Google Chrome 159.0.8154.113 中使用真实本机回显 WebSocket，以偏移量模拟已有排队流量。发送 40 字节多语言文本和 19 字节边界，空间差一个字节时，修复前原生 `bufferedAmount` 增加 40 字节，修复后为 0，刚好可容纳时为 59 字节。原页面有 5 项 Node 检查失败，现有 60 项全通过，涵盖裸帧和信封形式的文本、转写、录音、图片与套接字故障。两项 Chromium 打断检查也通过。Java 17 覆盖率与 SBOM 通过 699 项测试及 512 个压力种子，Java 21 通过 77 项专项测试。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_turn.py /path/to/chromium
+python3 scripts/verify_interrupt.py /path/to/chromium
+```
+
 ## 就绪队列
 
 ### 时间与注释语义

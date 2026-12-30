@@ -824,6 +824,89 @@ test('changing input mode retires an unanswered image read before re-entering im
   assert.equal(socket.sent.length, 1);
 });
 
+// Each native send increases bufferedAmount before JavaScript returns to the event loop.
+async function deliverTurn(h, kind) {
+  const value = '合计 € 😀\n"\\';
+  if (kind === 'image') {
+    const file = h.element('file');
+    file.files = [{type: 'image/png', size: 4, arrayBuffer: async () => new Uint8Array([3, 1, 4, 1]).buffer}];
+    await file.emit('change');
+  } else {
+    await mode(h, kind);
+    if (kind === 'audio') {
+      const recording = h.element('record').click(); await settle();
+      h.captures.at(-1).resolve(h.stream()); await recording;
+      await h.worklets.at(-1).port.emit('message', {data: new Float32Array(480).fill(0.25)});
+      await h.element('record').click();
+    } else {
+      h.element('speaker').value = '李';
+      h.element('start-time').value = '0';
+      h.element('end-time').value = '10';
+      await submit(h, value);
+    }
+  }
+  await settle();
+  return value;
+}
+
+for (const kind of ['text', 'transcript', 'image', 'audio']) {
+  test(kind + ' occupies the local send buffer together with its boundary or sends neither', async t => {
+    for (const envelope of [false, true]) {
+      const h = await harness(); t.after(() => h.dispose());
+      const socket = await connect(h);
+      h.element('use-envelope').checked = envelope;
+      const send = socket.send.bind(socket);
+      socket.send = json => { send(json); socket.bufferedAmount += Buffer.byteLength(json); };
+      await deliverTurn(h, kind);
+      assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', kind, 'turn_end']);
+      const used = socket.bufferedAmount;
+      const pending = h.element('pending-count').textContent;
+      socket.bufferedAmount = 2097152 - used + 1;
+      const value = await deliverTurn(h, kind);
+      assert.equal(socket.sent.length, 3, 'a one-byte shortage must not strand a payload');
+      assert.equal(h.element('pending-count').textContent, pending);
+      assert.equal(socket.readyState, 1);
+      if (kind === 'text' || kind === 'transcript') assert.equal(h.element('message').value, value);
+      socket.bufferedAmount = 2097152 - used;
+      await deliverTurn(h, kind);
+      assert.equal(socket.bufferedAmount, 2097152);
+      assert.equal(socket.sent.length, 5);
+      const [body, end] = socket.sent.slice(-2);
+      assert.equal(payload(body).type, kind);
+      assert.equal(payload(end).type, 'turn_end');
+      if (envelope) {
+        assert.equal(body.correlationId, end.correlationId);
+        assert.equal(body.turnId, end.turnId);
+        assert.notEqual(body.id, end.id);
+      }
+    }
+  });
+}
+
+test('an unexpected boundary failure disconnects the partial turn without replaying its payload', async t => {
+  for (const fault of ['closing', 'throws']) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    const send = socket.send.bind(socket);
+    socket.send = json => {
+      if (payload(JSON.parse(json)).type === 'turn_end') throw Error('simulated network failure');
+      send(json);
+      if (fault === 'closing') socket.readyState = 2;
+    };
+    await submit(h, 'synthetic');
+    assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'text']);
+    assert.notEqual(socket.readyState, 1);
+    assert.match(h.element('status').textContent, /轮次发送不完整/);
+    assert.equal(h.element('message').value, 'synthetic');
+    assert.equal(h.element('pending-count').textContent, '0');
+    const replacement = await connect(h);
+    assert.equal(replacement.sent.length, 1);
+    await submit(h, 'next');
+    assert.deepEqual(replacement.sent.map(payload).map(frame => frame.type), ['start', 'text', 'turn_end']);
+    assert.equal(payload(replacement.sent[1]).text, 'next');
+  }
+});
+
 test('RTT records only the first correlated reply; pending/log/particles stay bounded', async t => {
   const h = await harness(); t.after(() => h.dispose()); const socket = await connect(h);
   await mode(h, 'text'); await submit(h, 'synthetic request');
