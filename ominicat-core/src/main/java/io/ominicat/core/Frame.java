@@ -48,13 +48,24 @@ public interface Frame {
     record Image(ByteBuffer data, String mimeType) implements Frame {
         public Image {
             Objects.requireNonNull(mimeType, "mimeType");
-            if (!mimeType.matches("image/[A-Za-z0-9.+-]+")) {
+            if (!validType(mimeType)) {
                 throw new IllegalArgumentException("mimeType must be an image media type");
             }
             Objects.requireNonNull(data, "data");
             if (!data.hasRemaining()) throw new IllegalArgumentException("image payload must not be empty");
             data = snapshot(data);
         }
+        private static boolean validType(String type) {
+            if (!type.startsWith("image/") || type.length() == 6) return false;
+            for (int i = 6; i < type.length(); i++) {
+                char c = type.charAt(i);
+                if (c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+                        || c == '.' || c == '+' || c == '-') continue;
+                return false;
+            }
+            return true;
+        }
+
         @Override public ByteBuffer data() { return data.asReadOnlyBuffer(); }
     }
 
@@ -120,9 +131,10 @@ public interface Frame {
     enum Signal { START, END, INTERRUPT, TURN_END, SPEECH_STARTED, SPEECH_STOPPED }
 
     private static ByteBuffer snapshot(ByteBuffer source) {
-        ByteBuffer copy = ByteBuffer.allocate(source.remaining());
-        copy.put(source.duplicate()).flip();
-        return copy.asReadOnlyBuffer();
+        // Absolute bulk reads leave the source position, limit and mark untouched.
+        byte[] copy = new byte[source.remaining()];
+        source.get(source.position(), copy);
+        return ByteBuffer.wrap(copy).asReadOnlyBuffer();
     }
 
     private static void requireLabel(String value, String name, int maxLength) {

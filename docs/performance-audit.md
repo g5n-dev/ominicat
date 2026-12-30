@@ -1784,6 +1784,34 @@ python3 scripts/paired_workload.py reports/local/chat-upload.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/chat-upload-2026-12-30/paired.json
 ```
 
+## Immutable media construction
+
+`MediaSnapshotProbe` builds immutable frames from positioned heap views and a direct read-only PCM view. Sizes are 640 and 3840 bytes of 16 kHz mono PCM16 and 96 bytes, 64 KiB and 1 MiB of synthetic image data. Every operation checks metadata, read-only access, position and all payload bytes. The constructor cases modify the last byte of the source and check isolation. Separate decode cases use the public JSON codec on fixed 640-byte PCM and 96-byte and 64 KiB image payloads, including Base64 conversion. Invalid writes are checked in unit tests outside timing. This excludes transport, dispatch, microphone and image file decoding.
+
+Baseline `b9d8a05` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/media-snapshots-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `pcm-640` | 60.09 [59.44–60.57] | 58.91 [58.65–59.05] | 1.02× [1.01–1.02] | 752.00 → 752.00 |
+| `pcm-3840` | 278.96 [272.30–287.83] | 275.91 [272.30–281.03] | 1.01× [1.00–1.02] | 3952.00 → 3952.00 |
+| `direct-640` | 58.30 [58.18–58.67] | 58.64 [58.54–58.78] | 0.99× [0.99–1.00] | 752.00 → 752.00 |
+| `image-96` | 164.11 [162.63–165.65] | 21.80 [21.73–21.94] | 7.53× [7.49–7.59] | 2004.00 → 192.00 |
+| `image-64k` | 4531.68 [4508.44–4555.78] | 4317.74 [4298.80–4345.61] | 1.05× [1.05–1.05] | 67456.05 → 65632.05 |
+| `image-1m` | 72757.11 [71211.84–74105.54] | 71345.37 [70763.81–71690.24] | 1.02× [1.01–1.03] | 1050496.86 → 1048728.84 |
+| `decode-pcm` | 1164.85 [1157.24–1172.14] | 1150.01 [1141.98–1159.66] | 1.01× [1.01–1.02] | 4840.01 → 4784.01 |
+| `decode-thumbnail` | 525.41 [505.38–548.94] | 381.05 [370.71–387.26] | 1.38× [1.34–1.43] | 3856.01 → 2000.00 |
+| `decode-image` | 238575.53 [235691.99–242400.46] | 238635.03 [235209.50–243105.45] | 1.00× [0.99–1.01] | 527884.44 → 526013.76 |
+
+Absolute reads preserve the source cursor and mark. The result owns a private copy and exposes fresh read-only views. ASCII media type validation no longer compiles a regular expression per frame. For 640-byte PCM, heap and direct cases measured 1.02× [1.01–1.02] and 0.99× [0.99–1.00]. Heap allocation per operation in the former was 752 → 752 B/op. Images in increasing size order measured 7.53× [7.49–7.59], 1.05× [1.05–1.05] and 1.02× [1.01–1.03]. The smallest image allocated 2004 → 192 B/op. Complete JSON decoding measured 1.01× [1.01–1.02] for PCM and 1.38× [1.34–1.43] and 1.00× [0.99–1.01] for the two image sizes. Large payloads still require copying and full byte comparison.
+
+```sh
+git worktree add --detach reports/local/media-base b9d8a059ddf52ba1fa5b75d8a74d98fdca83e523
+(cd reports/local/media-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/media.json --base reports/local/media-base --collect media
+python3 scripts/paired_workload.py reports/performance-audit/media-snapshots-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

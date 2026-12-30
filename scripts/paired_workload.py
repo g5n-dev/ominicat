@@ -25,6 +25,11 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'media': dict(fixture='MediaSnapshotProbe', method='snapshot', parameter='scenario',
+                  scenarios=['pcm-640', 'pcm-3840', 'direct-640', 'image-96', 'image-64k', 'image-1m',
+                             'decode-pcm', 'decode-thumbnail', 'decode-image'],
+                  variants={'A': None, 'B': None}, source=CORE + 'Frame.java',
+                  shared=[TRANSPORT + 'FrameCodec.java']),
     'unicode-wire': dict(fixture='WireEncodeProbe', method='message', parameter='scenario',
                       scenarios=['text', 'unicode', 'transcript', 'text-envelope', 'ascii-64k', 'cjk-64k',
                                  'reject-utf8', 'audio-640'],
