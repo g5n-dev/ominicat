@@ -28,20 +28,41 @@ class SessionRoutingEvidenceTest(unittest.TestCase):
         for key in ['baseCommit', 'fixtureSourceSha256', 'host', 'settings', 'scenarios', 'forkOrder']:
             self.assertEqual(read('admission.json')[key], read('eager-admission.json')[key])
 
-    def test_resets_compare_the_pre_retirement_runtime_to_session_routing(self):
+    @staticmethod
+    def read_pair(label):
         folder = workload.ROOT / 'reports/performance-audit'
 
-        def read(label):
-            path = folder / (label + '-2026-12-30') / 'paired.json'
-            data = workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))
-            with redirect_stdout(StringIO()):
-                workload.summarize(data)
-            return data
+        path = folder / (label + '-2026-12-30') / 'paired.json'
+        data = workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        return data
 
-        control = read('async-releases')
-        repeated = read('session-releases')
-        routing = read('session-routing')
-        longer = read('session-warmup')
+    def test_release_cases_pin_both_artifacts_and_the_earlier_reset_control(self):
+        current = self.read_pair('release-batch')
+        callbacks = self.read_pair('release-callback')
+        cumulative = self.read_pair('release-total')
+        earlier = self.read_pair('async-releases')
+        for result, key in [(current, 'release'), (callbacks, 'callback'), (cumulative, 'cancel-cycle')]:
+            self.assertEqual(key, result['workload'])
+            self.assertEqual(current['hashes']['probe'], result['hashes']['probe'])
+            self.assertEqual(current['hashes']['variants']['B']['jar'], result['hashes']['variants']['B']['jar'])
+            for field in ('host', 'heap', 'args'):
+                self.assertEqual(current[field], result[field])
+        self.assertEqual(current['hashes']['fixture'], cumulative['hashes']['fixture'])
+        self.assertEqual(earlier['hashes']['fixture'], cumulative['hashes']['fixture'])
+        self.assertEqual(earlier['hashes']['variants']['A'], cumulative['hashes']['variants']['A'])
+        new = current['hashes']['variants']
+        for side in 'AB':
+            self.assertEqual(new[side]['jar'], callbacks['hashes']['variants'][side]['jar'])
+        for path, hash_a in new['A']['sources'].items():
+            self.assertEqual(path.endswith('/PipelineSession.java'), hash_a != new['B']['sources'][path])
+
+    def test_resets_compare_the_pre_retirement_runtime_to_session_routing(self):
+        control = self.read_pair('async-releases')
+        repeated = self.read_pair('session-releases')
+        routing = self.read_pair('session-routing')
+        longer = self.read_pair('session-warmup')
         self.assertEqual('routing-steady', longer['workload'])
         self.assertEqual(routing['hashes'], longer['hashes'])
         self.assertEqual(routing['host'], longer['host'])

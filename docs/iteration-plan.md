@@ -313,6 +313,12 @@ Java 17 coverage and SBOM passed 638 tests and 512 stress seeds. Java 21 passed 
 
 Three core regressions reproduced against the parent. A fourth [loopback HTTP test](../ominicat-providers/src/test/java/io/ominicat/providers/ResponseIdleTimeoutTest.java) stalls chat while its sibling buffers speech text. The baseline sent the earlier chunks with the replacement. The next speech request now contains only the replacement. Java 17 coverage and SBOM passed 644 tests and 512 stress seeds. Java 21 passed 111 targeted tests.
 
+## Cancellation registration and release
+
+[Cancellation registration and release](performance-audit.md#cancellation-registration-and-release) tests expired registrations, repeated interruption, an interruptible first release during close and ordered failures. Across 132 fresh JVMs, resetting one operation measured 13.46 → 13.44 µs against the immediate parent and 12.36 → 13.37 µs against `d930174`. Resetting 64 measured 1.04× and 1.60× respectively. The largest increase in mean time was 0.6% for `raw-async-4`.
+
+Java 17 coverage and SBOM passed 647 tests and 512 stress seeds. Java 21 passed 97 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

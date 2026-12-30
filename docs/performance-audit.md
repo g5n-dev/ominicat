@@ -1508,6 +1508,60 @@ python3 scripts/paired_workload.py reports/local/fork-failure.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/failed-join-2026-12-30/paired.json
 ```
 
+## Cancellation registration and release
+
+Only the session worker may read or close the cancellation registration scope on each handle. Checking the thread first keeps that flag worker-local. Publishing the action to a live handle or deferring it after cancellation still takes the session lock.
+
+`ResetCycleProbe` includes every submission, registration, release, reset hook and a stale callback check for nonempty cycles. The zero case interrupts an idle session. No network, retries or provider clocks enter these timings.
+
+Baseline `d3d6d74` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/release-batch-2026-12-30/paired.json) and [second fixture](../reports/performance-audit/release-callback-2026-12-30/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6673.34 [6425.59–6867.01] | 6677.58 [6265.03–6893.13] | 1.00× [0.99–1.01] | 32.09 → 32.09 |
+| `1` | 13460.18 [12909.26–13826.99] | 13442.69 [13020.81–13677.89] | 1.00× [0.98–1.01] | 128.17 → 128.18 |
+| `4` | 12092.00 [11909.39–12282.49] | 12309.29 [12165.33–12479.39] | 0.98× [0.97–0.99] | 320.16 → 320.16 |
+| `64` | 22854.18 [22584.55–23478.72] | 21991.12 [21910.99–22075.84] | 1.04× [1.03–1.05] | 4160.50 → 4160.61 |
+
+With one registered action the complete cycle measured 13.46 → 13.44 µs (1.00× [0.98–1.01]) and 128 → 128 B/op. With 64 it measured 1.04× [1.03–1.05] and 4160 → 4161 B/op. The largest increase in mean time was 1.8% for `4`. The following `SessionRoutingProbe` comparisons keep four stages and one outstanding request. The first runs synchronously and the other two resume from a provider thread.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-session-4` | 6793.35 [6539.96–6929.04] | 6770.95 [6368.80–7130.45] | 1.00× [0.96–1.04] | 296.11 → 280.12 |
+| `raw-async-4` | 6499.39 [6427.31–6586.85] | 6539.77 [6483.93–6618.70] | 0.99× [0.99–1.00] | 352.11 → 352.10 |
+| `envelope-async-4` | 6253.21 [6183.84–6383.18] | 6289.74 [6228.69–6418.27] | 0.99× [0.98–1.01] | 1188.10 → 1192.10 |
+
+The callback cases measured 0.99× [0.99–1.00] raw and 0.99× [0.98–1.01] with envelopes. The largest increase in mean time was 0.6% for `raw-async-4`.
+
+```sh
+git worktree add --detach reports/local/release-base d3d6d748c7738b78e419fcee71388dfc9a381fa9
+(cd reports/local/release-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in release callback; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/release-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/release-batch-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/release-callback-2026-12-30/paired.json
+```
+
+### Cumulative release cost
+
+The [cumulative comparison](../reports/performance-audit/release-total-2026-12-30/paired.json) retains the earlier baseline `d930174` and `ResetCycleProbe` fixture from the [session routing trial](#rechecking-single-operation-reset). Both reset tables use the same candidate, host and settings. The one-operation cycle measured 0.92× [0.90–0.94] with 368 → 128 B/op, and the 64-operation cycle measured 1.60× [1.57–1.64] with 13506 → 4161 B/op. This includes handle retirement, routing, queueing and cleanup changes. The largest increase in mean time was 8.2% for `1`.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6769.59 [6616.43–6879.83] | 6568.89 [6332.34–6768.40] | 1.03× [0.99–1.06] | 85.62 → 32.09 |
+| `1` | 12361.38 [12231.19–12673.81] | 13372.13 [12747.36–13637.53] | 0.92× [0.90–0.94] | 368.36 → 128.17 |
+| `4` | 12491.06 [12149.25–12844.26] | 12130.86 [11975.20–12524.95] | 1.03× [1.02–1.04] | 992.31 → 320.16 |
+| `64` | 35153.71 [34436.39–35914.57] | 21916.82 [21689.34–22131.69] | 1.60× [1.57–1.64] | 13505.95 → 4160.62 |
+
+```sh
+git worktree add --detach reports/local/previous-reset d930174158aeca9ff70e9af419e0c0dc0f70d2ff
+(cd reports/local/previous-reset && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_workload.py reports/local/release-total.json --base reports/local/previous-reset --collect cancel-cycle
+python3 scripts/paired_workload.py reports/performance-audit/release-total-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

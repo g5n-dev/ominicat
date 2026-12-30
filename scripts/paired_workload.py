@@ -157,6 +157,11 @@ WORKLOADS['inbox'] = dict(WORKLOADS['routing'], scenarios=WORKLOADS['routing']['
                           source=CORE + 'PipelineSession.java', added=[CORE + 'SessionQueue.java'],
                           shared=[CORE + name + '.java' for name in (
                               'Pipeline', 'EnvelopeProcessor', 'Frame', 'WorkerThreads', 'SynchronousSink')])
+# Hold the FIFO implementation fixed for the incremental release and callback comparisons.
+WORKLOADS['release'] = dict(WORKLOADS['cancel-cycle'],
+                            shared=[*WORKLOADS['cancel-cycle']['shared'], CORE + 'SessionQueue.java'])
+WORKLOADS['callback'] = dict(WORKLOADS['inbox'], scenarios=['raw-session-4', 'raw-async-4', 'envelope-async-4'],
+                             added=[], shared=[*WORKLOADS['inbox']['shared'], CORE + 'SessionQueue.java'])
 # Separate the warmup sensitivity of all three synchronous session depths.
 WORKLOADS['routing-steady'] = dict(WORKLOADS['routing'], warmup_iterations=16,
                                    scenarios=['raw-session-1', 'raw-session-4', 'raw-session-16'])

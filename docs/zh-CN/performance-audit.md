@@ -1508,6 +1508,60 @@ python3 scripts/paired_workload.py reports/local/fork-failure.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/failed-join-2026-12-30/paired.json
 ```
 
+## 取消动作的注册与释放
+
+每个句柄的取消注册作用域只允许会话工作线程读取或关闭。先检查线程归属，使这个标志只由工作线程访问。向活动句柄发布动作或在取消后推迟执行仍需持有会话锁。
+
+`ResetCycleProbe` 计入所有提交、注册、释放、重置钩子以及非空周期的过期回调校验。零操作场景打断空闲会话。无网络、重试或提供方计时。
+
+基线 `d3d6d74`（A）和候选版（B）共用[第一组夹具](../../reports/performance-audit/release-batch-2026-12-30/paired.json)和[第二组夹具](../../reports/performance-audit/release-callback-2026-12-30/paired.json)，分别加载各自的服务端 JAR。两份归档均含各次测量、源码和制品的 SHA-256 指纹。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、固定 512 MiB 堆，单调用线程，开启 GC 分析。每个 JVM 预热 3 × 500 ms，再测量 5 × 500 ms。有工作线程的夹具单独归档包含收尾的第 6 轮。耗时为每侧 6 个 JVM 均值的平均值和范围，A/B 为 3 个区组比值的平均值与范围（ABBA、BAAB、ABBA）。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6673.34 [6425.59–6867.01] | 6677.58 [6265.03–6893.13] | 1.00× [0.99–1.01] | 32.09 → 32.09 |
+| `1` | 13460.18 [12909.26–13826.99] | 13442.69 [13020.81–13677.89] | 1.00× [0.98–1.01] | 128.17 → 128.18 |
+| `4` | 12092.00 [11909.39–12282.49] | 12309.29 [12165.33–12479.39] | 0.98× [0.97–0.99] | 320.16 → 320.16 |
+| `64` | 22854.18 [22584.55–23478.72] | 21991.12 [21910.99–22075.84] | 1.04× [1.03–1.05] | 4160.50 → 4160.61 |
+
+注册一个动作时完整周期耗时 13.46 → 13.44 微秒（1.00× [0.98–1.01]），分配量为 128 → 128 B/op。64 个动作时为 1.04× [1.03–1.05]，分配量为 4160 → 4161 B/op。耗时均值最大增幅为 `4` 的 1.8%。下表 `SessionRoutingProbe` 对照使用四阶段和单个在途请求。第一项为同步处理，其余两项由提供方线程恢复。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-session-4` | 6793.35 [6539.96–6929.04] | 6770.95 [6368.80–7130.45] | 1.00× [0.96–1.04] | 296.11 → 280.12 |
+| `raw-async-4` | 6499.39 [6427.31–6586.85] | 6539.77 [6483.93–6618.70] | 0.99× [0.99–1.00] | 352.11 → 352.10 |
+| `envelope-async-4` | 6253.21 [6183.84–6383.18] | 6289.74 [6228.69–6418.27] | 0.99× [0.98–1.01] | 1188.10 → 1192.10 |
+
+回调场景中，原始帧为 0.99× [0.99–1.00]，信封为 0.99× [0.98–1.01]。耗时均值最大增幅为 `raw-async-4` 的 0.6%。
+
+```sh
+git worktree add --detach reports/local/release-base d3d6d748c7738b78e419fcee71388dfc9a381fa9
+(cd reports/local/release-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in release callback; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/release-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/release-batch-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/release-callback-2026-12-30/paired.json
+```
+
+### 释放动作的累计成本
+
+[累计对照](../../reports/performance-audit/release-total-2026-12-30/paired.json)沿用[会话路由试验](#复测单操作重置)中更早的基线 `d930174` 和 `ResetCycleProbe` 夹具。两张重置表使用相同的候选版、主机与设置。单操作周期测得 0.92× [0.90–0.94]，分配量为 368 → 128 B/op。64 个操作为 1.60× [1.57–1.64]，分配量为 13506 → 4161 B/op。结果包含句柄退出、路由、队列与清理多项变化。耗时均值最大增幅为 `1` 的 8.2%。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6769.59 [6616.43–6879.83] | 6568.89 [6332.34–6768.40] | 1.03× [0.99–1.06] | 85.62 → 32.09 |
+| `1` | 12361.38 [12231.19–12673.81] | 13372.13 [12747.36–13637.53] | 0.92× [0.90–0.94] | 368.36 → 128.17 |
+| `4` | 12491.06 [12149.25–12844.26] | 12130.86 [11975.20–12524.95] | 1.03× [1.02–1.04] | 992.31 → 320.16 |
+| `64` | 35153.71 [34436.39–35914.57] | 21916.82 [21689.34–22131.69] | 1.60× [1.57–1.64] | 13505.95 → 4160.62 |
+
+```sh
+git worktree add --detach reports/local/previous-reset d930174158aeca9ff70e9af419e0c0dc0f70d2ff
+(cd reports/local/previous-reset && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_workload.py reports/local/release-total.json --base reports/local/previous-reset --collect cancel-cycle
+python3 scripts/paired_workload.py reports/performance-audit/release-total-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

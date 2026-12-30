@@ -291,11 +291,7 @@ public final class PipelineSession implements AutoCloseable {
             handle = operations.register(frameGeneration, nextStage);
         } finally { lock.unlock(); }
         try { processor.processAsync(frame, handle); }
-        finally {
-            lock.lock();
-            try { handle.registrationOpen = false; }
-            finally { lock.unlock(); }
-        }
+        finally { handle.registrationOpen = false; }
     }
 
     private boolean hasOperationsLocked() {
@@ -414,6 +410,7 @@ public final class PipelineSession implements AutoCloseable {
         private Handle previous;
         private Handle next;
         private volatile Outcome outcome = Outcome.ACTIVE;
+        // Read and written only on the session worker.
         private boolean registrationOpen = true;
         private AutoCloseable cancellation;
         private boolean cancellationRegistered;
@@ -462,11 +459,13 @@ public final class PipelineSession implements AutoCloseable {
             Objects.requireNonNull(action, "cancellation");
             PipelineSession session = owner.get();
             if (session == null) throw new IllegalStateException("async operation no longer has a session");
+            // The worker owns the registration scope. Only publication of
+            // the action needs to serialize with external cancellation.
+            if (Thread.currentThread() != session.worker || !registrationOpen) {
+                throw new IllegalStateException("register cancellation during processAsync on the session worker");
+            }
             session.lock.lock();
             try {
-                if (Thread.currentThread() != session.worker || !registrationOpen) {
-                    throw new IllegalStateException("register cancellation during processAsync on the session worker");
-                }
                 if (cancellationRegistered) throw new IllegalStateException("cancellation already registered");
                 cancellationRegistered = true;
                 // Invalidation marks every live handle under this lock. A retired
