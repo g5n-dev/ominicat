@@ -13,6 +13,7 @@ import io.ominicat.core.FrameEnvelope;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Set;
 
 /** Explicit wire protocol: no Java class names or polymorphic deserialization from clients. */
 public final class FrameCodec {
@@ -20,6 +21,15 @@ public final class FrameCodec {
             .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(16).maxStringLength(16 * 1024 * 1024).maxNumberLength(24).build())
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    private final Set<Class<? extends Frame>> directResults;
+
+    /** Keep the public codec independent of installed plugins. */
+    public FrameCodec() { this(Set.of()); }
+
+    FrameCodec(Set<Class<? extends Frame>> directResults) {
+        this.directResults = Set.copyOf(directResults);
+    }
 
     public Frame decode(String json) throws JsonProcessingException {
         JsonNode node = mapper.readTree(json);
@@ -91,7 +101,10 @@ public final class FrameCodec {
             node.set("frame", encodeNode(value.frame()));
         } else {
             node.put("type", frame.getClass().getSimpleName());
-            node.set("data", mapper.valueToTree(frame));
+            // Generic plugin values may depend on tree normalization, for example
+            // decimal scale. Only the exact configured class can skip this conversion.
+            if (directResults.contains(frame.getClass())) node.putPOJO("data", frame);
+            else node.set("data", mapper.valueToTree(frame));
         }
         return node;
     }

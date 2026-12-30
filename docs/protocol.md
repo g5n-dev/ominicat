@@ -112,6 +112,8 @@ Custom Java `Frame` implementations use an output-only envelope:
 
 The example illustrates the shape; actual fields depend on the plugin. The type is the implementation's simple class name and is not a stable global schema namespace. Applications that need a versioned external contract should supply a dedicated transport codec. Custom inbound frame class names are not accepted.
 
+The server writes the bundled `EvaluationFrame` and `StepFlowProcessor.StepEvent` values directly inside `data`. Class identity selects this path. Other plugins, including types with the same simple name, retain the default `FrameCodec` JSON tree conversion. Output shape and byte limits are unchanged.
+
 ## Limits and error handling
 
 Audio and image outputs can fail early when the base64 payload alone exceeds the message limit. Text and transcripts use the text length as a lower bound. Outputs that pass this first check must still fit with all JSON metadata and escapes. The [outbound measurements](performance-audit.md#outbound-media-encoding) include exact-limit and one-byte overflow checks.

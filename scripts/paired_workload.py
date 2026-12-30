@@ -25,6 +25,14 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'result-codec': dict(fixture='ResultEncodingProbe', method='encode', parameter='scenario',
+                         scenarios=['step', 'small', 'wide', 'wrapped', 'dense', 'foreign'],
+                         variants={'A': 'tree', 'B': 'direct'}, source=TRANSPORT + 'FrameCodec.java',
+                         extra=TRANSPORT + 'BundledFrames.java',
+                         shared=[TRANSPORT + 'OminiCatServer.java', TRANSPORT + 'OutboundFrames.java',
+                                 CORE + 'FrameEnvelope.java', *[CONVERSATION + cls + '.java' for cls in (
+                                     'EvaluationFrame', 'ConversationMetrics', 'RuleResult', 'Evidence',
+                                     'flow/StepFlowProcessor')]]),
     'wire-text': dict(fixture='WireEncodeProbe', method='message', parameter='scenario',
                       scenarios=['text', 'unicode', 'transcript', 'text-envelope', 'ascii-64k', 'cjk-64k',
                                  'reject-utf8', 'audio-640'],

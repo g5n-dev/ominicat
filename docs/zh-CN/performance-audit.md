@@ -954,6 +954,31 @@ python3 scripts/paired_workload.py reports/local/wire-text.json --base reports/l
 python3 scripts/paired_workload.py reports/performance-audit/text-buffer-2026-12-30/paired.json
 ```
 
+## 内置结果编码
+
+`ResultEncodingProbe` 每次生成完整输出字符串并与公开编解码器的输出比对。六类输入包括步骤事件、3 条与 66 条规则的报告、封装在信封中的同一份 66 条规则报告、每条均有证据的 129 条规则报告，以及包含小数的独立插件。较小的两份报告都在两条规则上携带证据。每条命中规则含八条 Unicode 引文。基准从结果构建完成后开始，到 UTF-8 转换、WebSocket 写入和网络传输之前结束。
+
+基线 `0f0ae94`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/result-encoding-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `step` | 400.87 [396.92–408.28] | 239.18 [221.37–258.44] | 1.68× [1.66–1.70] | 1896.00 → 928.00 |
+| `small` | 8907.57 [8726.49–9241.23] | 3167.30 [3093.01–3320.91] | 2.81× [2.73–2.89] | 24760.10 → 9272.04 |
+| `wide` | 32767.89 [32411.64–33004.85] | 11249.86 [10925.42–11949.72] | 2.91× [2.85–2.95] | 87984.39 → 28120.13 |
+| `wrapped` | 33354.91 [33122.17–33728.59] | 11614.86 [11466.05–11711.24] | 2.87× [2.86–2.89] | 89240.39 → 29376.14 |
+| `dense` | 488843.19 [481382.89–495495.19] | 208439.66 [207041.55–209816.16] | 2.35× [2.33–2.37] | 1955368.54 → 1167035.73 |
+| `foreign` | 288.55 [279.17–300.31] | 291.42 [279.52–297.04] | 0.99× [0.97–1.00] | 1896.00 → 1896.00 |
+
+服务端编解码器可以直接写出确切的 `EvaluationFrame` 和 `StepFlowProcessor.StepEvent` 类型，省去属性树中间表示。公开编解码器实例仍执行树转换。第三方类型即使同名也使用原有转换，保留小数规范化行为。步骤事件和小报告分别为 1.68× [1.66–1.70] 和 2.81× [2.73–2.89]。66 条规则报告测得 2.91× [2.85–2.95]，分配量为 86 → 27 KiB/op。加上信封元数据后为 2.87× [2.86–2.89]。密集报告为 2.35× [2.33–2.37]，分配量为 1910 → 1140 KiB/op。第三方结果测得 0.99× [0.97–1.00]。
+
+```sh
+git worktree add --detach reports/local/result-codec-base 0f0ae9471bf9206f12f0176f5a22973270650e17
+(cd reports/local/result-codec-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/result-codec.json --base reports/local/result-codec-base --collect result-codec
+python3 scripts/paired_workload.py reports/performance-audit/result-encoding-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

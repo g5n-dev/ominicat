@@ -954,6 +954,31 @@ python3 scripts/paired_workload.py reports/local/wire-text.json --base reports/l
 python3 scripts/paired_workload.py reports/performance-audit/text-buffer-2026-12-30/paired.json
 ```
 
+## Bundled result encoding
+
+`ResultEncodingProbe` encodes the complete output string and compares it with the public codec on each operation. The six inputs are a step event, reports with 3 and 66 rules, the same 66-rule report in an envelope, 129 rules with evidence on every rule and a separate plugin with a decimal value. The smaller reports include evidence on two rules. Each matching rule carries eight Unicode excerpts. This isolates encoding after result construction, before UTF-8 conversion, WebSocket writes and network latency.
+
+Baseline `0f0ae94` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/result-encoding-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `step` | 400.87 [396.92–408.28] | 239.18 [221.37–258.44] | 1.68× [1.66–1.70] | 1896.00 → 928.00 |
+| `small` | 8907.57 [8726.49–9241.23] | 3167.30 [3093.01–3320.91] | 2.81× [2.73–2.89] | 24760.10 → 9272.04 |
+| `wide` | 32767.89 [32411.64–33004.85] | 11249.86 [10925.42–11949.72] | 2.91× [2.85–2.95] | 87984.39 → 28120.13 |
+| `wrapped` | 33354.91 [33122.17–33728.59] | 11614.86 [11466.05–11711.24] | 2.87× [2.86–2.89] | 89240.39 → 29376.14 |
+| `dense` | 488843.19 [481382.89–495495.19] | 208439.66 [207041.55–209816.16] | 2.35× [2.33–2.37] | 1955368.54 → 1167035.73 |
+| `foreign` | 288.55 [279.17–300.31] | 291.42 [279.52–297.04] | 0.99× [0.97–1.00] | 1896.00 → 1896.00 |
+
+The server codec can write the exact `EvaluationFrame` and `StepFlowProcessor.StepEvent` classes without first materializing their property trees. Public codec instances retain tree conversion. Third-party types keep the same conversion even if a class name matches. This preserves decimal normalization. Step events and small reports measured 1.68× [1.66–1.70] and 2.81× [2.73–2.89]. The 66-rule report measured 2.91× [2.85–2.95] with 86 → 27 KiB/op. With envelope metadata it measured 2.87× [2.86–2.89]. The dense report measured 2.35× [2.33–2.37] with 1910 → 1140 KiB/op. Third-party output measured 0.99× [0.97–1.00].
+
+```sh
+git worktree add --detach reports/local/result-codec-base 0f0ae9471bf9206f12f0176f5a22973270650e17
+(cd reports/local/result-codec-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/result-codec.json --base reports/local/result-codec-base --collect result-codec
+python3 scripts/paired_workload.py reports/performance-audit/result-encoding-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
