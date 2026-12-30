@@ -1718,6 +1718,44 @@ python3 scripts/paired_transport.py reports/performance-audit/reset-deadline-202
 python3 scripts/paired_workload.py reports/performance-audit/reset-overhead-2026-12-30/paired.json
 ```
 
+## Scoped calls to synchronous children
+
+`SynchronousSink` now owns the call and its cleanup for fallback, envelope and parallel children. An emission attempt on the owner thread counts even when the downstream sink throws. A rejected cross-thread call does not count. Both references are cleared before fallback can run. The fallback path no longer needs a captured lambda and a one-element array to track an attempt.
+
+Baseline `d4450a0` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/composite-calls-2026-12-30/paired.json) and [second fixture](../reports/performance-audit/branch-calls-2026-12-30/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `single` | 4.08 [4.07–4.09] | 1.79 [1.78–1.79] | 2.28× [2.28–2.29] | 48.00 → 0.00 |
+| `multi` | 4.12 [4.08–4.15] | 1.76 [1.74–1.76] | 2.35× [2.34–2.35] | 48.00 → 0.00 |
+| `silent` | 2.92 [2.89–2.98] | 1.17 [1.16–1.17] | 2.50× [2.48–2.54] | 48.00 → 0.00 |
+| `captured` | 7.26 [7.22–7.30] | 4.11 [4.03–4.16] | 1.77× [1.76–1.79] | 72.00 → 24.00 |
+| `timeout` | 9.88 [9.80–10.07] | 8.29 [8.24–8.31] | 1.19× [1.19–1.20] | 48.00 → 0.00 |
+| `new-timeout` | 656.38 [649.75–669.60] | 660.40 [651.75–678.84] | 0.99× [0.98–1.01] | 768.01 → 720.01 |
+| `envelope` | 20.12 [19.42–20.41] | 17.98 [16.81–18.42] | 1.12× [1.11–1.12] | 112.00 → 88.00 |
+| `raw` | 1.58 [1.57–1.58] | 1.64 [1.63–1.66] | 0.96× [0.96–0.96] | 0.00 → 0.00 |
+
+`CompositeCallProbe` checks the output identity or full envelope and exact multiplicity on every invocation. Primary delivery of one or eight frames measured 2.28× [2.28–2.29] and 2.35× [2.34–2.35]. When the processor keeps the last sink, the result was 1.77× [1.76–1.79] and 72 → 24 B/op. A reused `TimeoutException` isolates transfer to the backup (1.19× [1.19–1.20]). Constructing a fresh exception for each attempt includes stack capture (0.99× [0.98–1.01]). Neither case waits on a clock or provider. Deriving an envelope with deterministic time and ID measured 1.12× [1.11–1.12]. The following `ParallelJoinProbe` controls include branch scheduling, joining and exact ordered outputs.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 6842.75 [6807.07–6881.11] | 6836.35 [6737.68–6948.04] | 1.00× [0.99–1.01] | 416.54 → 416.38 |
+| `4-1` | 9696.36 [9625.17–9851.08] | 9560.15 [9385.39–9787.80] | 1.01× [1.01–1.02] | 975.99 → 879.58 |
+| `2-4096` | 42324.29 [42033.92–42857.01] | 39473.88 [39281.54–39665.81] | 1.07× [1.07–1.08] | 66485.87 → 66437.60 |
+
+Four branches with one frame each measured 1.01× [1.01–1.02]. Two branches producing 4096 frames each measured 1.07× [1.07–1.08]. The largest mean increase was 4.0% for `raw`.
+
+```sh
+git worktree add --detach reports/local/composite-base d4450a0680c03888af5e4dbc972768cf845d65ad
+(cd reports/local/composite-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in composite branch-call; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/composite-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/composite-calls-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/branch-calls-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

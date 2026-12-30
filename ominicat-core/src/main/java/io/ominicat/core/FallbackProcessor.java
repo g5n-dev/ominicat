@@ -24,12 +24,12 @@ public final class FallbackProcessor implements Processor {
     }
     @Override public void process(Frame frame, FrameSink next) throws Exception {
         if (closed.get()) throw new IllegalStateException("fallback processor is closed");
-        boolean[] emitted = {false};
+        var invocation = new SynchronousSink(next);
         try {
-            invoke(primary, frame, output -> { emitted[0] = true; next.accept(output); });
+            invocation.invoke(primary, frame);
         } catch (Exception first) {
-            if (emitted[0] || Thread.currentThread().isInterrupted() || causedByInterruption(first)) throw first;
-            try { invoke(secondary, frame, next); }
+            if (invocation.outputAttempted() || Thread.currentThread().isInterrupted() || causedByInterruption(first)) throw first;
+            try { new SynchronousSink(next).invoke(secondary, frame); }
             catch (Exception last) { if (last != first) last.addSuppressed(first); throw last; }
         }
     }
@@ -49,11 +49,6 @@ public final class FallbackProcessor implements Processor {
         }
     }
 
-    private static void invoke(Processor processor, Frame frame, FrameSink next) throws Exception {
-        SynchronousSink invocation = new SynchronousSink(next);
-        try { processor.process(frame, invocation); }
-        finally { invocation.invalidate(); }
-    }
     @Override public void onInterrupt() throws Exception {
         if (closed.get()) return;
         Throwable failure = null;

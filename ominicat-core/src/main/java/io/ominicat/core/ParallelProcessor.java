@@ -185,9 +185,7 @@ public final class ParallelProcessor implements Processor {
                 return EMPTY;
             }
             BranchOutput output = new BranchOutput(owned.branch().name(), maximumFrames);
-            SynchronousSink invocation = new SynchronousSink(output);
-            try { owned.branch().processor().process(frame, invocation); }
-            finally { invocation.invalidate(); }
+            new SynchronousSink(output).invoke(owned.branch().processor(), frame);
             // No branch has access to the private result array after sink retirement.
             return output.result();
         } catch (Exception failure) {
