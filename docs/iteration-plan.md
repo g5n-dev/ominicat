@@ -277,6 +277,14 @@ Java 17 coverage and SBOM passed 622 tests and 512 stress seeds. Java 21 passed 
 
 Three [idle-close regressions](performance-audit.md#closing-an-idle-websocket) showed TCP EOF before `1009`. The read timer reports once and protocol handlers own shutdown. Tests cover heartbeat renewal, outbound-only traffic, delayed initialization, failure counts, reconnect and release. Java 17 passed 625 tests, coverage, SBOM and 512 stress seeds. Java 21 passed 103 focused tests. Normal traffic used two sets of 48 JVMs plus two longer comparisons of sixteen stages in 24 more JVMs. The two full-session P99 measurements were 567.36 → 567.33 µs and 571.78 → 594.69 µs. Results for the earlier event-based alternative are archived separately. In the shorter sixteen-stage checks P99 was 1377.86 → 1920.50 µs and 1786.03 → 1690.87 µs.
 
+## Session routing and invocation scope
+
+[Session routing and invocation scope](performance-audit.md#session-routing-and-invocation-scope) keeps routing state in the session and removes per-dispatch callback captures. Each invocation still enforces thread ownership, retirement and generation validity. The worker moves from a direct permit to a condition on the first producer wait for capacity. Accounting and selecting the next frame use a single lock acquisition. Across 108 JMH forks the four-stage raw session measured 1.02× [1.00–1.04] with 528 → 352 B/op (33.33% less allocation). External asynchronous callbacks measured 1.01× raw and 1.03× with envelopes. Twelve additional JVMs measured session setup and release. A separate worker allocation control (12 JVMs) covers zero, one and 16 inputs per session. With 36 further JVMs and longer warmup, the 16-stage case measured 0.98× [0.98–0.98]. The 72-JVM [queue comparison](performance-audit.md#queued-work-and-waiting-producers) measured 1.22× for 16 producers with 64 slots, and 1.04× with 384 producers sharing one slot. The largest increase in the mean P99 was 2.5% at 16 writers and capacity 1. The [longer comparison](performance-audit.md#longer-queues-under-contention) repeated the two highest writer counts in 48 JVMs. With 384 writers, P99 went from 6.11 to 10.25 ms with an eager wake. The selected handoff measured 6.03 → 6.89 ms.
+
+The cumulative [reset comparison](performance-audit.md#rechecking-single-operation-reset) against `d930174` measured 0.91× for one operation and 1.58× for 64. A single reset still took longer in the mean.
+
+Java 17 coverage and SBOM passed 634 tests with 512 stress seeds. Java 21 passed 86 focused tests. Checks include retained invalid handles, asynchronous reentry, interrupt during dispatch, close, stale output and weak references. Java 17 also passed `-Xint` checks for reset priority, spurious wakes, final callback release, sink retirement and idle frame collection.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

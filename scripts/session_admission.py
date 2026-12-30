@@ -21,13 +21,15 @@ ENTRY = 'io.ominicat.benchmarks.SessionAdmissionProbe'
 SETTINGS = ['-Xms512m', '-Xmx512m']
 SCENARIOS = [[1, 1, 20000, 60000], [1, 64, 100000, 500000], [16, 64, 16000, 32000],
              [16, 1, 1024, 2048], [128, 1, 64, 128], [384, 1, 32, 64]]
+# Repeat the heaviest one-slot cases after a longer startup at each level of contention.
+SUSTAINED = [[128, 1, 256, 512], [384, 1, 256, 512]]
 COLUMNS = ['writers', 'capacity', 'warmupPerWriter', 'measuredPerWriter']
 ORDER = 'ABBA per scenario, reverse scenario order in block 2'
 
 
-def schedule():
+def schedule(cases=SCENARIOS):
     for block in range(1, 4):
-        for scenario in (SCENARIOS[::-1] if block == 2 else SCENARIOS):
+        for scenario in (cases[::-1] if block == 2 else cases):
             for fork, side in enumerate('ABBA', 1):
                 yield block, fork, side, scenario
 
@@ -43,7 +45,7 @@ def fingerprints(roots):
                           for side, root in roots.items()})
 
 
-def collect(base):
+def collect(base, *, cases=SCENARIOS):
     roots = {'A': base, 'B': ROOT}
     hashes = fingerprints(roots)
     jvm = subprocess.check_output(['java', '-version'], text=True, stderr=subprocess.STDOUT).strip().splitlines()
@@ -54,8 +56,8 @@ def collect(base):
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
     host = dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
     report = dict(**hashes, host=host, settings=SETTINGS, entry=ENTRY, columns=COLUMNS,
-                  scenarios=SCENARIOS, blocks=3, forkOrder=ORDER, rows=[])
-    for block, fork, side, scenario in schedule():
+                  scenarios=cases, blocks=3, forkOrder=ORDER, rows=[])
+    for block, fork, side, scenario in schedule(cases):
         core = hashes['variants'][side]['coreJarSha256']
         probe = hashes['probeSha256']
         command = ['java', *SETTINGS, '-Dominicat.directState.coreSha256=' + core,
@@ -71,9 +73,9 @@ def collect(base):
     return report
 
 
-def summarize(data):
+def summarize(data, *, cases=SCENARIOS):
     if (data['entry'], data['settings'], data['scenarios'], data['columns'], data['blocks'], data['forkOrder']) != (
-            ENTRY, SETTINGS, SCENARIOS, COLUMNS, 3, ORDER):
+            ENTRY, SETTINGS, cases, COLUMNS, 3, ORDER):
         raise ValueError('unexpected workload')
     if (not re.fullmatch('[0-9a-f]{40}', data['baseCommit']) or not data['host']['jvm']
             or not re.match(r'(?:openjdk|java) version "17[."]', data['host']['jvm'][0])):
@@ -87,9 +89,9 @@ def summarize(data):
     if any(data['variants']['A'][k] == data['variants']['B'][k] for k in ('PipelineSession.java', 'coreJarSha256')):
         raise ValueError('expected distinct kernel revisions')
     groups = {}
-    if len(data['rows']) != len(SCENARIOS) * 3 * 4:
+    if len(data['rows']) != len(cases) * 3 * 4:
         raise ValueError('expected all 72 forks')
-    for row, (block, fork, side, scenario) in zip(data['rows'], schedule(), strict=True):
+    for row, (block, fork, side, scenario) in zip(data['rows'], schedule(cases), strict=True):
         writers, capacity, warmup, count = scenario
         if (row['block'], row['fork'], row['variant'], row['writers'], row['capacity'], row['warmup'], row['frames']) != (
                 block, fork, side, writers, capacity, writers * warmup, writers * count):
@@ -114,12 +116,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('file', type=Path)
     parser.add_argument('--collect', type=Path, metavar='BASELINE', help='run fresh forks with a built baseline checkout')
+    parser.add_argument('--sustained', action='store_true',
+                        help='repeat the two most contended one-slot cases with more frames per writer')
     args = parser.parse_args()
+    cases = SUSTAINED if args.sustained else SCENARIOS
     if args.collect and args.file.exists():
         parser.error('refusing to overwrite existing results')
-    content = ((json.dumps(collect(args.collect.resolve()), indent=2) + '\n').encode()
+    content = ((json.dumps(collect(args.collect.resolve(), cases=cases), indent=2) + '\n').encode()
                if args.collect else args.file.read_bytes())
-    summarize(parse_json('admission', privacy_check('admission', content)))
+    summarize(parse_json('admission', privacy_check('admission', content)), cases=cases)
     if args.collect:
         with args.file.open('xb') as destination:
             destination.write(content)

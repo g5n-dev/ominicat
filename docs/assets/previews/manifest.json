@@ -54,9 +54,9 @@
     },
     {
       "source": "docs/assets/locking-boundaries.svg",
-      "source_sha256": "37984609404f9b6d80318394327918b1f69da9809453c8a06fbd9f29afb0df7f",
+      "source_sha256": "c07eefdad0ba35b72aaba1e7e9d27f0a1a8715b6211401862c3b3b8bcbddb328",
       "preview": "docs/assets/previews/locking-boundaries.png",
-      "preview_sha256": "f88dcc77a8c041c104150e4bce692697642577de5e7fe6131c2eb351659c9ef4",
+      "preview_sha256": "3711bf6aa08f54c2ab8d45d3e38e4ba3c0eb23ac85ae72f7287021e5372a0bf5",
       "pixels": [
         2880,
         2620
@@ -1164,9 +1164,9 @@
     },
     {
       "source": "docs/assets/zh-CN/locking-boundaries.svg",
-      "source_sha256": "80c8ea6620165e9365fe1170d986ebfc6b2f2aaffc0058a1e00695ad6c81430f",
+      "source_sha256": "f424cb71a50c378517ed0aeba7b3fd27fe94c7389b7e8b8d5eba2b78e0602921",
       "preview": "docs/assets/previews/locking-boundaries-zh-CN.png",
-      "preview_sha256": "74fe880b88c9200471fcc1c35787df9a075b915b2911a9c71b0fb7aa61f39b94",
+      "preview_sha256": "1e4fcd65d8b3a82c984331e3cc65ec79f0c5623891988e83f6fd8b50170a5831",
       "pixels": [
         2880,
         2620

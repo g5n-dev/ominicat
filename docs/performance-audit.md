@@ -1084,11 +1084,208 @@ python3 scripts/paired_transport.py reports/local/idle-tail-repeat.json --base r
 python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-tail-repeat-2026-12-30/paired.json
 ```
 
+## Session routing and invocation scope
+
+`SessionRoutingProbe` reuses `DirectStateProbe` and `AsyncContinuationProbe` with one outstanding request. The session cases include admission, dispatch, terminal acknowledgment and processed-count settlement. The async cases include one external worker callback, generation checks and reentry. Envelope cases check identities and clocks. Direct controls keep audio and image construction outside timed dispatch. A sixth interval per fork, which can include worker teardown, is kept separate. Provider simulation is local and excludes models and the network.
+
+Baseline `186a586` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/session-routing-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-direct-4` | 30.49 [30.31–30.64] | 30.60 [30.40–30.82] | 1.00× [0.99–1.00] | 256.00 → 256.00 |
+| `raw-session-1` | 6826.64 [6702.53–6932.65] | 6729.03 [6410.04–6973.04] | 1.01× [1.00–1.04] | 312.11 → 216.12 |
+| `raw-session-4` | 6772.41 [6627.81–6877.46] | 6653.69 [6441.68–6792.17] | 1.02× [1.00–1.04] | 528.11 → 352.11 |
+| `raw-session-16` | 6332.68 [6270.11–6395.43] | 6495.12 [6399.00–6530.12] | 0.98× [0.96–0.99] | 1392.09 → 888.10 |
+| `envelope-session-4` | 6251.34 [6161.66–6387.07] | 6087.81 [5904.18–6232.11] | 1.03× [1.02–1.04] | 1320.09 → 1200.10 |
+| `raw-async-4` | 6544.27 [6444.04–6652.71] | 6502.89 [6275.79–6644.01] | 1.01× [0.99–1.02] | 640.10 → 392.11 |
+| `envelope-async-4` | 6432.64 [6393.18–6525.09] | 6257.31 [6167.77–6368.36] | 1.03× [1.02–1.05] | 1424.09 → 1236.10 |
+| `audio-direct-4` | 25.68 [25.41–25.96] | 25.54 [25.40–25.98] | 1.01× [1.00–1.01] | 96.00 → 96.00 |
+| `image-direct-4` | 25.54 [25.41–26.02] | 25.53 [25.34–25.74] | 1.00× [1.00–1.00] | 96.00 → 96.00 |
+
+`SessionDispatch` binds routing once per session. Generation validity follows the active dispatch on its worker. Every synchronous call still gets a fresh sink, checks its owner and clears references in `finally`. The direct, session and branch paths share one owner check. Before any producer waits for capacity, a single worker uses a permit to avoid allocating condition nodes. On the first full-queue wait, subsequent worker waits move to a dedicated condition on the admission lock. At that transition the FIFO is full, so the first enqueue has already signalled any prior direct wait. It records its wait under the session lock, waits, then rechecks the predicates including reset priority. It selects queued work under the same lock acquisition as accounting. Capacity waiters still use a condition and share one timeout budget across lock and queue waits. The primary four-stage raw request measured 1.02× [1.00–1.04], with 528 → 352 B/op (33.33% less allocation). At one and sixteen stages the raw cases measured 1.01× [1.00–1.04] and 0.98× [0.96–0.99]. Envelope sessions measured 1.03× [1.02–1.04]. With an external callback, raw and envelope cases measured 1.01× [0.99–1.02] and 1.03× [1.02–1.05], allocating 640 → 392 B/op and 1424 → 1236 B/op. Direct controls never create a session. The incremental targets use candidate/baseline per block. For `raw-session-4` the allocation ceiling was 0.90, with a measured mean and range of 0.667 [0.636–0.682]. Across all nine cases, the highest time ratio was 1.0364 for `raw-session-16` against a ceiling of 1.05. The highest allocation ratio was 1.0000 for `raw-direct-4` against 1.01. Every block met the targets. This comparison leaves the earlier Linux experiment on different revisions unchanged.
+
+A separate `raw-session-4` JFR run per build includes startup, two one-second warmups and three one-second measurements in-process. CPU samples in the top 15 leaves (14 → 8) are sparse. The sampled `SessionInvocation` allocation weight was 109.6 → 28.5 MiB. GC count was 3 → 2 and sum of GC pauses 4.72 → 3.85 ms. These diagnostics include startup and do not normalize by completed requests. The JMH table above gives bytes per operation.
+
+```sh
+git worktree add --detach reports/local/routing-base 186a586a6f7422d81a8e9356ea8ce4742a098ecf
+(cd reports/local/routing-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/routing.json --base reports/local/routing-base --collect routing
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### Opening and releasing a new session
+
+The [setup control](../reports/performance-audit/session-routing-2026-12-30/setup.json) uses the same two JARs and 12 fresh JVMs in the same order, with 300 warmups and five groups of 100 sessions per JVM. A new four-stage pipeline is built before each timer starts. `callerBytes` counts only the calling thread while opening. It excludes the routing state allocated on the worker in B. `openNs` covers the open call. `joinedNs` also includes one request, finish, exact output, close-order and counter checks, and joining the worker thread. Times are converted from ns to µs. The columns use the same six-process and three-block summaries as above.
+
+| Metric | A | B | A/B |
+| --- | ---: | ---: | ---: |
+| `callerBytes` | 928.00 [928.00–928.00] | 904.00 [904.00–904.00] | 1.03 [1.03–1.03] |
+| `openNs` | 28.33 [27.05–29.36] | 29.30 [28.03–29.78] | 0.97 [0.95–1.00] |
+| `joinedNs` | 58.89 [57.25–60.29] | 60.53 [58.00–64.26] | 0.97 [0.94–1.00] |
+
+```sh
+python3 scripts/paired_session_setup.py reports/local/routing-setup.json --paired reports/local/routing.json --base reports/local/routing-base
+python3 scripts/paired_session_setup.py reports/performance-audit/session-routing-2026-12-30/setup.json --paired reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### Allocation on the session worker
+
+The [worker control](../reports/performance-audit/session-routing-2026-12-30/worker.json) measures the part missing from the caller count. In 12 more JVMs on the same builds and host, a four-stage session holds the factory until all frames and the finish signal are in place. The worker reads `ThreadMXBean` immediately before returning the pipeline and at the end of the last stage close. Each process warms up 300 sessions per frame count and measures five groups of 100. The fixture verifies identity, order, cleanup, worker exit and terminal counts. The table gives mean bytes per session and range over six processes per side. This excludes worker creation, admission and waiting for input. Binding costs 64 B with no traffic. Even one frame recovers that cost in this control. Caller and worker results use different input schedules and cannot be added.
+
+| Frames | A (B) | B (B) | B minus A (B) |
+| ---: | ---: | ---: | ---: |
+| 0 | 0.00 [0.00–0.00] | 64.00 [64.00–64.00] | +64.00 |
+| 1 | 184.00 [184.00–184.00] | 160.00 [160.00–160.00] | -24.00 |
+| 16 | 2944.32 [2944.32–2944.32] | 206.10 [64.00–378.88] | -2738.22 |
+
+```sh
+python3 scripts/paired_session_worker.py reports/local/routing-worker.json --paired reports/local/routing.json --base reports/local/routing-base
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/worker.json --paired reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### Session depth after longer warmup
+
+A [second pass](../reports/performance-audit/session-warmup-2026-12-30/paired.json) repeats all three raw session depths after 16 × 500 ms of warmup in 36 fresh JVMs. The builds, host, heap and measurement intervals match the first run. For `raw-session-16` the ratio of overall mean times (B/A) was 1.0257 in the original run and 1.0188 with the longer warmup. The largest individual B/A block in this second comparison was 1.0214. These ratios use the reverse direction from the table. Both series are retained.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-session-1` | 6897.59 [6848.31–6991.56] | 6623.67 [6471.92–6778.10] | 1.04× [1.03–1.06] | 312.10 → 216.12 |
+| `raw-session-4` | 6779.11 [6707.94–6858.43] | 6800.52 [6646.29–6897.12] | 1.00× [0.99–1.00] | 528.10 → 320.11 |
+| `raw-session-16` | 6249.59 [6182.63–6293.68] | 6367.27 [6286.34–6446.24] | 0.98× [0.98–0.98] | 1392.09 → 888.10 |
+
+```sh
+python3 scripts/paired_workload.py reports/local/routing-steady.json --base reports/local/routing-base --collect routing-steady
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/paired.json
+```
+
+### Continuous emissions on the worker
+
+The [fan-out comparison](../reports/performance-audit/session-routing-2026-12-30/burst.json) separates repeated synchronous delivery from queue and acknowledgement costs. A trigger inside a real session cycles through 256 prebuilt inputs for 524288 emissions per pass through 1, 4 or 16 downstream stages on its worker. It checks stage order, output identity and owner on every emission. Close order, accounting and thread exit are checked outside timing. Each depth uses 12 fresh JVMs with the same crossover, heap, JARs and host as the single-request comparison. Each worker warms up six passes, measures five, and reads its own CPU time and allocation counters. The first two time columns give the mean and range across six process means. Ratios summarize three paired blocks. The elapsed, CPU and byte counts are per emission. This workload excludes queue wakeups between emissions and cannot predict single-request latency.
+
+| Stages | A ns | B ns | A/B | CPU ns (A → B) | Bytes (A → B) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 13.93 [11.61–14.47] | 6.71 [6.66–6.75] | 2.07× [1.95–2.14] | 13.92 → 6.71 | 40.00 → 0.00 |
+| 4 | 34.36 [33.44–34.96] | 21.62 [21.43–21.95] | 1.59× [1.57–1.60] | 34.09 → 21.60 | 160.00 → 48.00 |
+| 16 | 96.39 [78.37–114.49] | 54.51 [53.74–55.89] | 1.77× [1.75–1.79] | 95.00 → 53.85 | 640.00 → 192.00 |
+
+```sh
+python3 scripts/paired_session_worker.py reports/local/routing-burst.json --burst --paired reports/local/routing.json --base reports/local/routing-base
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/burst.json --burst --paired reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### Rechecking single-operation reset
+
+The [earlier retirement change](#asynchronous-handle-ownership) raised the single-operation reset mean by 4.6%. This [repeat with 48 fresh JVMs](../reports/performance-audit/session-releases-2026-12-30/paired.json) uses the same `ResetCycleProbe` source, pre-retirement baseline `d930174` and the same candidate JAR and settings as the routing table. It includes both ownership and routing changes. The ratios cannot isolate either one. A single reset still took longer in the mean. Allocation was 360 → 192 B/op for one operation and 13506 → 6241 B/op for 64.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6662.44 [6461.11–6835.48] | 6293.25 [6056.42–6565.57] | 1.06× [1.05–1.07] | 85.61 → 64.08 |
+| `1` | 12195.43 [12076.35–12467.12] | 13350.50 [13196.26–13496.00] | 0.91× [0.90–0.93] | 360.41 → 192.17 |
+| `4` | 12420.77 [12267.99–12580.63] | 11910.20 [11637.36–12145.60] | 1.04× [1.02–1.06] | 976.35 → 480.19 |
+| `64` | 35441.75 [35226.09–35868.33] | 22478.15 [22268.78–22806.03] | 1.58× [1.56–1.59] | 13505.89 → 6241.01 |
+
+```sh
+git worktree add --detach reports/local/release-base d930174158aeca9ff70e9af419e0c0dc0f70d2ff
+(cd reports/local/release-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_workload.py reports/local/session-releases.json --base reports/local/release-base --collect cancel-cycle
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/paired.json
+```
+
+### Earlier routing trial
+
+The [first binding](../reports/performance-audit/session-routing-2026-12-30/first.json) kept a separate owner reference on every invocation. The four-stage request measured 1.01× [0.98–1.03] with 528 → 440 B/op. At sixteen stages, 0.96× [0.95–0.98] included a B/A block of 1.0511, just above the 1.05 ceiling despite a mean within the target. This was an uncertain result. With [longer warmup](../reports/performance-audit/session-warmup-2026-12-30/first.json) the same deep case measured 0.98× [0.97–0.99]. The [single-operation reset comparison](../reports/performance-audit/session-releases-2026-12-30/first.json) measured 0.96× [0.94–0.97]. The first two trials used `6823c48` for single sessions and the same `d930174` reset baseline as above. The WebSocket idle-close change affected the packaged server before the final comparison. The routing sources on the baseline side and all fixture sources were identical. Each pair used one probe JAR. Shaded runtime classes also change the probe JAR digest between designs. The final implementation keeps the worker only on the session binding. The worker cannot change between synchronous calls.
+
+To reproduce the first variant, apply this [source patch](../reports/performance-audit/session-routing-2026-12-30/first.patch) in a separate checkout of the reporting revision, restore `OminiCatServer.java` from `6823c48` in that checkout, rebuild and repeat the three collections with new output names. Check the resulting hashes against the first-trial files.
+
+```sh
+git apply reports/performance-audit/session-routing-2026-12-30/first.patch
+git restore --source=6823c48 -- ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/first.json
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/first.json
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/first.json
+```
+
+### Worker ownership without the waiting change
+
+The [intermediate build](../reports/performance-audit/session-routing-2026-12-30/owner.json) kept the worker on the binding and left waiting unchanged. It used the same controls, host, fixture and crossover settings. The primary raw result was 0.99× [0.98–1.00] at 528 → 376 B/op. The [continuous 16-stage emissions](../reports/performance-audit/session-routing-2026-12-30/owner-burst.json) used 100.39 → 54.08 ns of worker CPU per emission. For one outstanding request at that depth, the overall mean B/A time ratio was 1.0503 with a worst block of 1.0634. This missed the 1.05 target. [Longer warmup](../reports/performance-audit/session-warmup-2026-12-30/owner.json) measured 0.99× [0.95–1.04] in the opposite direction (A/B). The [single-operation reset](../reports/performance-audit/session-releases-2026-12-30/owner.json) measured 0.97× [0.96–0.99]. The [setup](../reports/performance-audit/session-routing-2026-12-30/owner-setup.json) and [worker allocation](../reports/performance-audit/session-routing-2026-12-30/owner-worker.json) controls are retained. To reconstruct this build, apply its [patch](../reports/performance-audit/session-routing-2026-12-30/owner.patch) to a fresh reporting checkout and restore the same server source as in the first variant before building.
+
+```sh
+git apply reports/performance-audit/session-routing-2026-12-30/owner.patch
+git restore --source=6823c48 -- ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/owner.json
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/owner.json
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/owner.json
+python3 scripts/paired_session_setup.py reports/performance-audit/session-routing-2026-12-30/owner-setup.json --paired reports/performance-audit/session-routing-2026-12-30/owner.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/owner-worker.json --paired reports/performance-audit/session-routing-2026-12-30/owner.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/owner-burst.json --burst --paired reports/performance-audit/session-routing-2026-12-30/owner.json
+```
+
+### Queued work and waiting producers
+
+The [fixed-work matrix](../reports/performance-audit/session-routing-2026-12-30/admission.json) uses the same host and JVM with the two core JARs and the shared probe. It repeats the [admission experiment](#session-admission-under-contention) in 72 fresh JVMs with identical warmup and sample counts per producer. Each case uses three ABBA blocks with case order reversed in the second. Elapsed time per frame is the reciprocal of total throughput. The ratio is the mean and range of A/B per block. CPU and allocated bytes are process totals per frame. P50 and P99 measure submit to output latency for each frame.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.01× [1.00–1.03] | 5.84 → 5.76 | 7.19 → 6.69 | 408.84 → 255.83 | 8.61 → 8.46 | 18.20 → 16.38 |
+| 1 / 64 | 1.22× [1.16–1.28] | 0.33 → 0.27 | 0.69 → 0.59 | 316.56 → 169.73 | 15.73 → 12.42 | 48.67 → 26.74 |
+| 16 / 64 | 1.22× [1.19–1.24] | 1.49 → 1.23 | 1.89 → 1.55 | 338.52 → 173.68 | 94.33 → 64.24 | 302.90 → 186.96 |
+| 16 / 1 | 1.02× [1.00–1.03] | 6.33 → 6.23 | 7.75 → 7.66 | 429.81 → 255.97 | 109.15 → 106.67 | 167.22 → 171.40 |
+| 128 / 1 | 0.98× [0.94–1.01] | 8.75 → 8.91 | 11.09 → 11.50 | 430.91 → 256.46 | 1133.74 → 1123.49 | 1527.38 → 1535.08 |
+| 384 / 1 | 1.04× [1.02–1.06] | 14.54 → 14.03 | 18.53 → 18.55 | 440.49 → 256.56 | 5531.98 → 5319.62 | 6383.02 → 5902.47 |
+
+```sh
+python3 scripts/session_admission.py reports/local/routing-admission.json --collect reports/local/routing-base
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/admission.json
+```
+
+With room for 64 frames, throughput measured 1.22× at one producer and 1.22× at sixteen. For 384 producers sharing one slot, throughput measured 1.04× and the mean P99 was 6.38 → 5.90 ms. The largest increase in the mean P99 was 2.5% at 16 writers and capacity 1. These are separate closed workloads. The routing allocation target covers one outstanding request.
+
+### A wakeup that hurt the tail
+
+The [next trial](../reports/performance-audit/session-routing-2026-12-30/eager.json) used the same worker binding and combined accounting with the next selection. It issued `LockSupport.unpark` while the submitting thread held the session lock. The four-stage request measured 1.01× [1.00–1.02] with 528 → 336 B/op. Sixteen stages measured 0.98× [0.96–1.00] and 0.98× [0.97–0.98] after [longer warmup](../reports/performance-audit/session-warmup-2026-12-30/eager.json). The [single-operation reset](../reports/performance-audit/session-releases-2026-12-30/eager.json) measured 0.94× [0.93–0.95]. Each control below uses the same protocol as the retained version, including [setup](../reports/performance-audit/session-routing-2026-12-30/eager-setup.json), [worker allocation](../reports/performance-audit/session-routing-2026-12-30/eager-worker.json) and [repeated emissions](../reports/performance-audit/session-routing-2026-12-30/eager-burst.json).
+
+With 384 timed producers competing for one slot, [fixed-work throughput](../reports/performance-audit/session-routing-2026-12-30/eager-admission.json) measured 1.04× by total elapsed time. Yet the mean P99 rose from 6.40 to 10.41 ms. The chosen implementation measured 6.38 → 5.90 ms against a fresh baseline on the same host. This is a cross-thread timing result. Allocation alone would have missed it. Apply the [earlier implementation](../reports/performance-audit/session-routing-2026-12-30/eager.patch) to a fresh checkout of this reporting revision, rebuild and rerun the same controls to reproduce the earlier pair.
+
+```sh
+git apply reports/performance-audit/session-routing-2026-12-30/eager.patch
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/eager.json
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/eager.json
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/eager.json
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/eager-admission.json
+python3 scripts/paired_session_setup.py reports/performance-audit/session-routing-2026-12-30/eager-setup.json --paired reports/performance-audit/session-routing-2026-12-30/eager.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/eager-worker.json --paired reports/performance-audit/session-routing-2026-12-30/eager.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/eager-burst.json --burst --paired reports/performance-audit/session-routing-2026-12-30/eager.json
+```
+
+### Longer queues under contention
+
+A second pass sets 256 warmup and 512 measured submissions per writer at each of the two highest writer counts. Both comparisons repeat the fixed-work protocol with one slot, six processes per side per case and the same artifacts within each pair. With 384 writers the mean of P99 values was 6.11 → 10.25 ms for the [direct wake](../reports/performance-audit/session-routing-2026-12-30/eager-sustained.json), and 6.03 → 6.89 ms for the [condition handoff](../reports/performance-audit/session-routing-2026-12-30/sustained.json). Work from a timed producer waiting on a full FIFO now puts later worker waits on a condition. The first waiting producer cannot strand a previous direct wait because the first enqueue already signalled that worker under the same lock.
+
+#### Direct wake under load
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 1 | 1.05× [1.04–1.06] | 8.87 → 8.46 | 10.20 → 10.32 | 429.70 → 224.26 | 1128.19 → 1078.81 | 1357.08 → 1462.58 |
+| 384 / 1 | 1.01× [0.99–1.02] | 13.63 → 13.52 | 16.72 → 17.10 | 429.58 → 224.21 | 5211.00 → 5166.98 | 6112.86 → 10251.41 |
+
+#### Condition handoff under load
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 1 | 1.05× [1.05–1.06] | 8.79 → 8.34 | 10.14 → 9.69 | 429.68 → 256.02 | 1117.31 → 1065.26 | 1382.80 → 1300.60 |
+| 384 / 1 | 0.97× [0.97–0.98] | 13.40 → 13.75 | 16.38 → 16.85 | 440.01 → 256.02 | 5118.67 → 5212.28 | 6034.01 → 6893.45 |
+
+```sh
+python3 scripts/session_admission.py reports/local/routing-long.json --collect reports/local/routing-base --sustained
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/eager-sustained.json --sustained
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/sustained.json --sustained
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
 | --- | --- | --- |
-| Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
 | Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
 
 ## Acceptance and follow-up

@@ -1,0 +1,1033 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "hashes": {
+    "probe": "89988608777e90e64294ffb0231806cb1c72f9bd71bbccd1697a6b129fbfde3e",
+    "fixture": {
+      "SessionRoutingProbe.java": "e16328072d569b60357278bb8a0e1a297c48de75932d5873ed4b010aa2876696",
+      "DeploymentProbe.java": "b465f5e44b0a4aaf16e15bec02628166ecff1d629b99604328dcfda2a157f660",
+      "DirectStateProbe.java": "657f73a61671b65150e05b9ca7197dd2fda27c74408b70c07b2e19828399b8d9",
+      "AsyncContinuationProbe.java": "485ffb7e05ce4e97705b77a746f6a25a862bbaec43c61886a5e57f7b74742424",
+      "SessionSetupProbe.java": "029640fa29169806fe403ac6e133b4fa6235d90ba4557fcb971fe507cfc3b686"
+    },
+    "variants": {
+      "A": {
+        "jar": "5f5631720f63b06db72dc54f0483239fc902be386218289c198963794fde5aed",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "3231d43f39ef9ee52de477973312aaf783265821459b3edd1a79b5605a03f145",
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "795502360afc6d4cdce3a863f604a4d99af1da643899dc6ae472f56c555c5c7d",
+          "ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java": "cdb01f8141bff2762d1f8c75488160efac00ccf68d8a72af5267aa3a8dbbf69b",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+          "ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java": "9d22b891c7efc690c348ce1fe5127b5074567d6750fdca10bd50f259d1f5a594"
+        }
+      },
+      "B": {
+        "jar": "5d0c28e77b336c3dd10410f37bc027bb5c9da977df93d1b158ae8725cab0d9de",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "0fc23baf96735f37c3f419035b18510eaaf86d126e22d57e3c28bd3602c0f6d0",
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "ab24887dbe517dd3dae5ac9d1766958c48ecce5dec3e46b76011872ccfc73310",
+          "ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java": "cdb01f8141bff2762d1f8c75488160efac00ccf68d8a72af5267aa3a8dbbf69b",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+          "ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java": "1ae3032b37896ce1b9879c11159fb4db272e2e65bb545e4c04ace4135e0d5bbe"
+        }
+      }
+    }
+  },
+  "runner": "49f0007bdbbc1254f957d383d11df6a5919673bb83dede03e8c03a164cf85962",
+  "probe": "SessionWorkerBytes",
+  "fixture": "532f696f95818acdd5aa8a844a4738ccab8a61f9a34d27b834eff43cfa21fff7",
+  "heap": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "warmup": 300,
+  "rows": [
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294680
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 136960
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 160000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294560
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294560
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 133888
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294520
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294560
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 130816
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 16000
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 142336
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 6400
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 0,
+          "sessions": 100,
+          "bytes": 0
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 1,
+          "sessions": 100,
+          "bytes": 18400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294560
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        },
+        {
+          "frames": 16,
+          "sessions": 100,
+          "bytes": 294400
+        }
+      ]
+    }
+  ],
+  "compiled": {
+    "SessionWorkerBytes$Stage.class": "52466da89d6a49c46918c63ced1deeb7749bd401d83d673b5a33f7d3eccc072d",
+    "SessionWorkerBytes.class": "76455b46d37204decd396b19e92a225e0550386e9ae794105e57cfc47953c41c"
+  }
+}

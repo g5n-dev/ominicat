@@ -8,15 +8,18 @@ final class SynchronousSink implements FrameSink {
     SynchronousSink(FrameSink delegate) { this.delegate = delegate; }
 
     @Override public void accept(Frame frame) throws Exception {
-        Thread invocationOwner = owner;
+        requireOwner(owner);
+        // Only the invocation thread reaches this point, so it also serializes invalidation.
+        delegate.accept(frame);
+    }
+
+    static void requireOwner(Thread invocationOwner) {
         if (invocationOwner == null) {
             throw new IllegalStateException("synchronous sink is no longer valid after process returns");
         }
         if (Thread.currentThread() != invocationOwner) {
             throw new IllegalStateException("synchronous sink may only emit on its invocation thread; use AsyncProcessor for callbacks");
         }
-        // Only the invocation thread reaches this point, so it also serializes invalidation.
-        delegate.accept(frame);
     }
 
     void invalidate() {
