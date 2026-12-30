@@ -39,7 +39,7 @@ class HttpBodyCancellationTest {
                 assertEquals(101, client.status);
                 client.text("{\"type\":\"text\",\"text\":\"first request\"}");
                 assertEquals("{\"type\":\"text\",\"text\":\"first chunk\"}", client.read().text());
-                blockedWorker = peer.awaitBodyWait(idleMillis);
+                blockedWorker = peer.awaitBodyWait();
                 peer.assertFirstBodyStillHeldOpen();
                 cancelledAt = System.nanoTime();
             }
@@ -66,7 +66,7 @@ class HttpBodyCancellationTest {
             assertEquals(101, client.status);
             client.text("{\"type\":\"text\",\"text\":\"old generation\"}");
             assertEquals("{\"type\":\"text\",\"text\":\"first chunk\"}", client.read().text());
-            Thread blockedWorker = peer.awaitBodyWait(idleMillis);
+            Thread blockedWorker = peer.awaitBodyWait();
             peer.assertFirstBodyStillHeldOpen();
             long interruptedAt = System.nanoTime();
             client.text("{\"type\":\"interrupt\"}");
@@ -154,8 +154,8 @@ class HttpBodyCancellationTest {
             return new OminiCatServer(new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 60, null, stages), registry);
         }
 
-        private Thread awaitBodyWait(int idleMillis) throws InterruptedException {
-            await(() -> bodyWait(firstWorker.get(), idleMillis), WATCHDOG,
+        private Thread awaitBodyWait() throws InterruptedException {
+            await(() -> bodyWait(firstWorker.get()), WATCHDOG,
                     "Processor did not reach the HTTP body wait, stack=" + stack(firstWorker.get()));
             return firstWorker.get();
         }
@@ -165,11 +165,12 @@ class HttpBodyCancellationTest {
             assertEquals(1, firstHandlerFinished.getCount(), "Provider fixture sent EOF before cancellation completed");
         }
 
-        private static boolean bodyWait(Thread worker, int idleMillis) {
+        private static boolean bodyWait(Thread worker) {
             if (worker == null) return false;
+            // Even with idle timing disabled the whole-body deadline bounds this wait.
             StackTraceElement[] trace = worker.getStackTrace();
             boolean waiting = Arrays.stream(trace).anyMatch(frame -> frame.getClassName().endsWith("$ConditionObject")
-                    && frame.getMethodName().equals(idleMillis == 0 ? "await" : "awaitNanos"));
+                    && frame.getMethodName().equals("awaitNanos"));
             boolean body = Arrays.stream(trace).anyMatch(frame ->
                     frame.getClassName().equals("io.ominicat.providers.PublisherInputStream"));
             return waiting && body;

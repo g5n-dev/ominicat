@@ -68,6 +68,8 @@ stages:
 
 示例为聊天阶段启用了 5000 毫秒的响应体读取空闲限制。省略 `bodyIdleTimeoutMillis` 时，默认值为 `0`，关闭此限制。设置范围为 `0..300000`。每次读取到字节后，下次读取重新计时。`timeoutSeconds` 仍分别限制请求和响应体总时长。WebSocket ping 可以刷新连接的 `idleTimeoutSeconds`，不会刷新提供方时限。详见 [HTTP 设置](ominicat-providers/README.md#http-设置)。
 
+从响应头到达时起按实际经过时间计算响应体总时限。读到字节只重置空闲时限。已输出部分文本的请求若失败，不会再发出表示成功的 `TURN_END`。后续请求独立计时。
+
 内置工厂包括 `echo`、`rms-vad`、`audio-channel-split`、`transcript-gate`、`openai-transcribe`、`openai-chat`、`openai-speech`、`conversation-evaluator`、`prompt-template` 和 `step-flow`。各自的选项与帧行为见[插件文档](plugins.md)和[会话基础组件](ominicat-conversation/README.md)。不同提供方阶段可以使用不同端点、模型和凭据环境变量。
 
 基于片段的语音路径应按转写 → 聊天 → 语音合成排列。发送 PCM 块后再发送 `turn_end`，以刷新缓冲的转写音轨。聊天在 SSE 响应结束时输出 `TURN_END`；语音合成将文本缓冲到该边界。这不会让 HTTP 转写适配器变成连续流式 ASR。RMS 阶段检测能量事件，但这些事件不会自动中断播放。

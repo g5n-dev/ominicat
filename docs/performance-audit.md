@@ -650,6 +650,31 @@ python3 scripts/paired_workload.py reports/local/cancel-cycle.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/cancellation-reset-2026-12-30/paired.json
 ```
 
+## Response deadlines during delayed cancellation
+
+`ProviderDeadlineProbe` issues a fresh loopback POST through a reused processor. Chat reads a chunked response with 1 or 128 ordered Unicode deltas and a completion event. Speech reads 640 or 48000 seeded PCM bytes with a fixed length. Every exchange checks the request count, each output and its order, all PCM bytes, sample rate and channels, and the turn boundary. All cases use a 10 s body limit. The `-idle` cases also set a 5000 ms idle limit. Measurements include both HTTP peers, request serialization and all checks. Each fork includes an extra sixth measurement with worker teardown, archived separately. No live provider or model ran.
+
+Baseline `bc073c0` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/body-deadline-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 130841.76 [129687.57–132823.57] | 133719.40 [125208.56–155642.54] | 0.98× [0.92–1.02] | 82228.22 → 82065.97 |
+| `chat-128` | 190446.80 [187805.64–192597.89] | 195614.26 [193002.25–198145.70] | 0.97× [0.96–0.98] | 328105.32 → 328146.68 |
+| `chat-128-idle` | 191815.01 [188754.22–200242.45] | 194046.22 [190673.38–199530.90] | 0.99× [0.96–1.01] | 327945.02 → 328025.46 |
+| `speech-640` | 128324.67 [123548.91–131611.21] | 127795.92 [124539.16–130685.45] | 1.00× [0.98–1.03] | 51082.34 → 51192.20 |
+| `speech-48000` | 139232.34 [137329.01–141721.02] | 138923.90 [136204.50–140234.91] | 1.00× [1.00–1.00] | 194296.49 → 194112.65 |
+| `speech-48000-idle` | 143506.94 [136516.61–159885.98] | 142062.34 [136628.15–150901.39] | 1.01× [0.97–1.09] | 194408.69 → 193906.40 |
+
+A test holds the scheduled cancellation worker. On A, stalled reads with and without idle timeout were still waiting after three times the one-second body budget. Buffered bytes and late SSE output were accepted. B checks the same elapsed budget in blocking waits and before delivering buffered data or declaring success. Scheduled close remains available to release a stalled connection while the worker is busy. With one and 128 deltas, normal chat exchanges measured 0.98× [0.92–1.02] and 0.97× [0.96–0.98]. The same 128 deltas with the idle limit enabled measured 0.99× [0.96–1.01]. Speech with 640 and 48000 bytes measured 1.00× [0.98–1.03] and 1.00× [1.00–1.00], with 1.01× [0.97–1.09] for 48000 bytes with idle timing. Interpreting these as isolated clock costs would ignore HTTP scheduling and peer work.
+
+```sh
+git worktree add --detach reports/local/deadline-base bc073c0c39ef9acb0e0b813a782772422b28bf4c
+(cd reports/local/deadline-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/deadline.json --base reports/local/deadline-base --collect deadline
+python3 scripts/paired_workload.py reports/performance-audit/body-deadline-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

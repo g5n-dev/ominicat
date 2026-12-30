@@ -25,6 +25,12 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'deadline': dict(fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario', worker_teardown=True,
+                     scenarios=['chat-1', 'chat-128', 'chat-128-idle', 'speech-640', 'speech-48000', 'speech-48000-idle'],
+                     variants={'A': None, 'B': None}, source=BODY + 'CompatibleClient.java',
+                     shared=[BODY + name + '.java' for name in [
+                         'PublisherInputStream', 'ChatFactory', 'SpeechFactory', 'SseLines']],
+                     extra=BODY + 'BodyDeadline.java'),
     'cancel-cycle': dict(fixture='ResetCycleProbe', method='cycle', parameter='handles', worker_teardown=True,
                   scenarios=['0', '1', '4', '64'], variants={'A': None, 'B': None},
                   source=CORE + 'PipelineSession.java',

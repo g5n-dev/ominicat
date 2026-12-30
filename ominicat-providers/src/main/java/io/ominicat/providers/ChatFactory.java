@@ -52,8 +52,7 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
             if (length < 0) throw new IOException("provider stream ended before DONE");
             consumed += length + 1;
             if (consumed > response.maxBytes() / 4) throw new IOException("provider stream exceeded character budget");
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("provider stream interrupted");
-            if (response.timedOut()) throw new IOException("provider response deadline exceeded");
+            checkActive(response);
             if (length == 0) {
                 if (event.isEmpty()) continue;
                 String payload = event.toString(); event.setLength(0);
@@ -61,10 +60,18 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
                 JsonNode json = CompatibleClient.JSON.readTree(payload);
                 if (json.has("error")) throw new ProviderException("provider reported a stream error", 502);
                 JsonNode content = json.path("choices").path(0).path("delta").path("content");
-                if (content.isTextual() && !content.asText().isEmpty()) next.accept(new Frame.Text(content.asText()));
+                if (content.isTextual() && !content.asText().isEmpty()) {
+                    checkActive(response);
+                    next.accept(new Frame.Text(content.asText()));
+                }
             } else {
                 lines.appendData(event);
             }
         }
+    }
+
+    private static void checkActive(CompatibleClient.Response response) throws IOException, InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("provider stream interrupted");
+        if (response.timedOut()) throw new IOException("provider response deadline exceeded");
     }
 }

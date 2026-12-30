@@ -650,6 +650,31 @@ python3 scripts/paired_workload.py reports/local/cancel-cycle.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/cancellation-reset-2026-12-30/paired.json
 ```
 
+## 定时取消延迟时的响应时限
+
+`ProviderDeadlineProbe` 复用处理器，每次通过回环 HTTP 发起新的 POST。聊天读取分块响应，含 1 或 128 个有序 Unicode 增量和结束事件。语音按固定长度读取 640 或 48000 个固定种子生成的 PCM 字节。每次核对请求次数、输出顺序与内容、全部 PCM 字节、采样率、声道和轮次边界。所有场景设置 10 秒总时限，`-idle` 场景另设 5000 毫秒空闲限制。计时包含 HTTP 两端、请求序列化和全部校验。每个独立进程另有包含工作线程收尾的第六次测量，单独归档。未调用真实供应商或模型。
+
+基线 `bc073c0`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/body-deadline-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 130841.76 [129687.57–132823.57] | 133719.40 [125208.56–155642.54] | 0.98× [0.92–1.02] | 82228.22 → 82065.97 |
+| `chat-128` | 190446.80 [187805.64–192597.89] | 195614.26 [193002.25–198145.70] | 0.97× [0.96–0.98] | 328105.32 → 328146.68 |
+| `chat-128-idle` | 191815.01 [188754.22–200242.45] | 194046.22 [190673.38–199530.90] | 0.99× [0.96–1.01] | 327945.02 → 328025.46 |
+| `speech-640` | 128324.67 [123548.91–131611.21] | 127795.92 [124539.16–130685.45] | 1.00× [0.98–1.03] | 51082.34 → 51192.20 |
+| `speech-48000` | 139232.34 [137329.01–141721.02] | 138923.90 [136204.50–140234.91] | 1.00× [1.00–1.00] | 194296.49 → 194112.65 |
+| `speech-48000-idle` | 143506.94 [136516.61–159885.98] | 142062.34 [136628.15–150901.39] | 1.01× [0.97–1.09] | 194408.69 → 193906.40 |
+
+测试有意占住定时取消线程。A 在开启和关闭空闲限制的两种情形下，响应体总时限为一秒，三秒后读取仍在等待。已缓冲的字节和迟到的 SSE 输出也被接受。B 在阻塞等待、交付已缓冲数据和确认成功前检查同一份剩余时间。工作线程繁忙时仍保留定时关闭机制，用于释放停滞的连接。正常聊天交互在 1 和 128 个增量时为 0.98× [0.92–1.02] 和 0.97× [0.96–0.98]，128 个增量再开启空闲限制时为 0.99× [0.96–1.01]。640 与 48000 字节的语音分别为 1.00× [0.98–1.03]、1.00× [1.00–1.00]，48000 字节另启用空闲计时为 1.01× [0.97–1.09]。这些比值包含 HTTP 调度和两端工作，不能直接视为读时钟的单独开销。
+
+```sh
+git worktree add --detach reports/local/deadline-base bc073c0c39ef9acb0e0b813a782772422b28bf4c
+(cd reports/local/deadline-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/deadline.json --base reports/local/deadline-base --collect deadline
+python3 scripts/paired_workload.py reports/performance-audit/body-deadline-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
