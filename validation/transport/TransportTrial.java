@@ -1,0 +1,63 @@
+package io.ominicat.server;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.management.OperatingSystemMXBean;
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/** Shared measurement boundaries for one outstanding loopback exchange. */
+final class TransportTrial {
+    @FunctionalInterface interface Exchange {
+        /** Return the nanoTime when the first response was verified, after verifying all responses. */
+        long run(int index) throws Exception;
+    }
+
+    private TransportTrial() { }
+
+    static void run(String scenario, int responses, int warmup, int samples, Exchange exchange) throws Exception {
+        var bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        var os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+        var allocation = ThreadMXBean.class.getMethod("getTotalThreadAllocatedBytes");
+        if ((long) allocation.invoke(bean) < 0) throw new IllegalStateException("allocation counter unavailable");
+        long[] first = new long[samples], complete = new long[samples];
+        long cold = System.nanoTime();
+        exchange.run(0);
+        cold = System.nanoTime() - cold;
+        for (int i = 1; i < warmup; i++) exchange.run(i);
+        long bytes = (long) allocation.invoke(bean);
+        long cpu = os.getProcessCpuTime();
+        for (int i = 0; i < samples; i++) {
+            long start = System.nanoTime();
+            first[i] = exchange.run(warmup + i) - start;
+            complete[i] = responses == 1 ? first[i] : System.nanoTime() - start;
+            if (first[i] > complete[i]) throw new IllegalStateException("invalid measurement boundary");
+        }
+        cpu = os.getProcessCpuTime() - cpu;
+        bytes = (long) allocation.invoke(bean) - bytes;
+        if (bytes <= 0 || cpu <= 0) throw new IllegalStateException("missing counters");
+        System.out.println(new ObjectMapper().writeValueAsString(Map.of(
+                "scenario", scenario, "warmup", warmup, "samples", samples, "responses", responses,
+                "first", stats(first), "complete", stats(complete), "cpuNs", cpu, "allocatedBytes", bytes,
+                "coldNs", cold)));
+    }
+
+    private static Map<String, Long> stats(long[] values) {
+        Arrays.sort(values);
+        if (values[0] <= 0) throw new IllegalStateException("invalid timing");
+        return Map.of("totalNs", Arrays.stream(values).sum(), "p50Ns", values[(values.length - 1) / 2],
+                "p99Ns", values[(int) Math.ceil(0.99 * values.length) - 1], "maxNs", values[values.length - 1]);
+    }
+
+    static void awaitRelease(OminiCatServer server) throws InterruptedException {
+        long start = System.nanoTime();
+        var empty = new OminiCatServer.Resources(0, 0, 0, 0, 0);
+        while (!server.resources().equals(empty)) {
+            if (System.nanoTime() - start > TimeUnit.SECONDS.toNanos(3)) throw new IllegalStateException("server leak");
+            java.util.concurrent.locks.LockSupport.parkNanos(25_000L);
+            if (Thread.interrupted()) throw new InterruptedException();
+        }
+    }
+}

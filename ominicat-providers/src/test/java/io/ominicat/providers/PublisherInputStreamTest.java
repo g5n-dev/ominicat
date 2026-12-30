@@ -3,6 +3,7 @@ package io.ominicat.providers;
 import io.ominicat.core.WorkerThreads;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -11,11 +12,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PublisherInputStreamTest {
     @Test void requestsExactlyOneWholeBatchAndDoesNotPrefetch() throws Exception {
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             var subscription = new Subscription();
             stream.onSubscribe(subscription);
             assertEquals(1, subscription.requests.get());
@@ -39,7 +42,7 @@ class PublisherInputStreamTest {
     }
 
     @Test void completionWithoutFurtherDemandPreservesQueuedDataAndStickyEof() throws Exception {
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             var subscription = new Subscription();
             stream.onSubscribe(subscription);
             stream.onNext(List.of(ByteBuffer.wrap(new byte[] {11, 12})));
@@ -52,7 +55,7 @@ class PublisherInputStreamTest {
     }
 
     @Test void upstreamErrorFollowsAllPreviouslyDeliveredBytesAndRemainsSticky() throws Exception {
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             stream.onSubscribe(new Subscription());
             stream.onNext(List.of(ByteBuffer.wrap(new byte[] {21}), ByteBuffer.wrap(new byte[] {22, 23})));
             assertEquals(21, stream.read());
@@ -65,8 +68,10 @@ class PublisherInputStreamTest {
         }
     }
 
-    @Test void closeWakesBlockedReaderAndCancelsOnlyOnce() throws Exception {
-        var stream = new CompatibleClient.PublisherInputStream();
+    @ParameterizedTest
+    @ValueSource(ints = {0, 30_000})
+    void closeWakesBlockedReaderAndCancelsOnlyOnce(int idleMillis) throws Exception {
+        var stream = new PublisherInputStream(idleMillis);
         var subscription = new Subscription();
         stream.onSubscribe(subscription);
         var result = new CompletableFuture<Throwable>();
@@ -88,8 +93,10 @@ class PublisherInputStreamTest {
         assertFalse(worker.isAlive());
     }
 
-    @Test void interruptedBlockedReaderCancelsAndRestoresInterruptFlag() throws Exception {
-        var stream = new CompatibleClient.PublisherInputStream();
+    @ParameterizedTest
+    @ValueSource(ints = {0, 30_000})
+    void interruptedBlockedReaderCancelsAndRestoresInterruptFlag(int idleMillis) throws Exception {
+        var stream = new PublisherInputStream(idleMillis);
         var subscription = new Subscription();
         stream.onSubscribe(subscription);
         var result = new CompletableFuture<Throwable>();
@@ -117,13 +124,13 @@ class PublisherInputStreamTest {
     }
 
     @Test void closeBeforeSubscriptionAndDuplicateSubscriptionCancelIncomingOnly() throws Exception {
-        var closed = new CompatibleClient.PublisherInputStream();
+        var closed = new PublisherInputStream(0);
         closed.close();
         var late = new Subscription();
         closed.onSubscribe(late);
         assertEquals(0, late.requests.get());
         assertEquals(1, late.cancels.get());
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             var first = new Subscription();
             var duplicate = new Subscription();
             stream.onSubscribe(first);
@@ -138,7 +145,7 @@ class PublisherInputStreamTest {
     }
 
     @Test void failedDemandCancelsAndSurfacesAsIOException() throws Exception {
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             var subscription = new Subscription();
             subscription.onRequest = () -> { throw new IllegalStateException("synthetic demand failure"); };
             stream.onSubscribe(subscription);
@@ -149,7 +156,7 @@ class PublisherInputStreamTest {
     }
 
     @Test void overproductionCancelsAndPreservesTheDemandedBatchBeforeError() throws Exception {
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             var subscription = new Subscription();
             stream.onSubscribe(subscription);
             stream.onNext(List.of(ByteBuffer.wrap(new byte[] {31, 32})));
@@ -163,7 +170,7 @@ class PublisherInputStreamTest {
     }
 
     @Test void subscriptionCallsPermitCallbacksFromAnotherThreadBeforeTheyReturn() throws Exception {
-        try (var stream = new CompatibleClient.PublisherInputStream()) {
+        try (var stream = new PublisherInputStream(0)) {
             var subscription = new Subscription();
             subscription.onRequest = () -> callbackBeforeReturning(() ->
                     stream.onNext(List.of(ByteBuffer.wrap(new byte[] {41}))));
@@ -175,6 +182,66 @@ class PublisherInputStreamTest {
             assertEquals(41, stream.read());
             stream.close();
             assertEquals(1, subscription.cancels.get());
+        }
+    }
+
+    @Test void emptyBatchesDoNotRefreshReadBudgetAndLateDataCannotResurrectTheBody() throws Exception {
+        var subscription = new Subscription();
+        try (var stream = new PublisherInputStream(100)) {
+            subscription.onRequest = () -> {
+                if (subscription.requests.get() > 20) {
+                    stream.onNext(List.of(ByteBuffer.wrap(new byte[] {9})));
+                    return;
+                }
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                stream.onNext(List.of(ByteBuffer.allocate(0)));
+            };
+            stream.onSubscribe(subscription);
+            assertEquals(0, stream.read(new byte[0]));
+            assertEquals(1, subscription.requests.get());
+            var failure = assertThrows(HttpTimeoutException.class, stream::read);
+            assertEquals("provider response body idle timeout", failure.getMessage());
+            assertTrue(subscription.requests.get() < 21);
+            stream.onNext(List.of(ByteBuffer.wrap(new byte[] {99})));
+            stream.onComplete();
+            assertThrows(IOException.class, stream::read);
+        }
+        assertEquals(1, subscription.cancels.get());
+    }
+
+    @Test void idleExpiryCancelsOutsideTheLockAndPreservesCleanupFailures() throws Exception {
+        try (var stream = new PublisherInputStream(25)) {
+            var subscription = new Subscription();
+            subscription.onCancel = () -> {
+                callbackBeforeReturning(stream::onComplete);
+                throw new IllegalStateException("synthetic cancellation failure");
+            };
+            stream.onSubscribe(subscription);
+            var failure = assertThrows(HttpTimeoutException.class, () -> stream.read(new byte[5]));
+            assertEquals(1, subscription.cancels.get());
+            assertEquals(1, failure.getSuppressed().length);
+            assertInstanceOf(IllegalStateException.class, failure.getSuppressed()[0].getCause());
+            stream.close();
+            assertEquals(1, subscription.cancels.get());
+        }
+    }
+
+    @Test void timeSpentDownstreamDoesNotConsumeTheNextReadBudget() throws Exception {
+        try (var stream = new PublisherInputStream(100)) {
+            var subscription = new Subscription();
+            stream.onSubscribe(subscription);
+            stream.onNext(List.of(ByteBuffer.wrap(new byte[] {10, 11})));
+            assertEquals(10, stream.read());
+            Thread.sleep(125);
+            assertEquals(11, stream.read());
+            subscription.onRequest = () -> {
+                stream.onNext(List.of(ByteBuffer.wrap(new byte[] {12})));
+                stream.onComplete();
+            };
+            assertEquals(12, stream.read());
+            assertEquals(-1, stream.read());
+            assertEquals(2, subscription.requests.get());
+            assertEquals(0, subscription.cancels.get());
         }
     }
 

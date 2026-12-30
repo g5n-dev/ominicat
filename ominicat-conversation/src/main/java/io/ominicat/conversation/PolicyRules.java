@@ -2,12 +2,11 @@ package io.ominicat.conversation;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.ToIntFunction;
 
 /** Small, deterministic policies. Literal matching is case-insensitive and speaker-specific. */
 public final class PolicyRules {
-    private static final int MAX_EVIDENCE = 8;
+    static final int MAX_EVIDENCE = 8;
 
     private PolicyRules() {}
 
@@ -24,50 +23,97 @@ public final class PolicyRules {
         if (phrase == null || phrase.isBlank()) {
             throw new IllegalArgumentException("phrase must not be blank");
         }
-        Pattern pattern = Pattern.compile(Pattern.quote(phrase), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-        return (snapshot, speaker) -> {
-            List<Turn> turns = snapshot.turnsBySpeaker(speaker);
-            if (turns.isEmpty()) {
-                return notApplicable(ruleId);
-            }
-            List<Evidence> matches = new ArrayList<>();
-            for (Turn turn : turns) {
-                Matcher matcher = pattern.matcher(turn.text());
-                if (matcher.find() && matches.size() < MAX_EVIDENCE) {
-                    matches.add(Evidence.around(turn, matcher.start()));
-                }
-            }
-            boolean found = !matches.isEmpty();
-            boolean passed = required == found;
-            String explanation = (required ? "Required" : "Prohibited") + " phrase "
-                    + (found ? "was found" : "was not found") + " in retained turns: " + phrase;
-            return new RuleResult(ruleId, passed ? RuleResult.Status.PASS : RuleResult.Status.FAIL,
-                    passed ? 1.0 : 0.0, explanation, matches);
-        };
+        return new Phrase(ruleId, phrase, required);
     }
 
-    /** Counts turns containing '?' or '？'; this is a textual heuristic, not semantic intent detection. */
+    /** Counts turns containing '?' or '？'. This is a textual heuristic. */
     public static PolicyRule minimumQuestionRatio(String ruleId, double minimumRatio) {
         validateId(ruleId);
         if (!Double.isFinite(minimumRatio) || minimumRatio < 0 || minimumRatio > 1) {
             throw new IllegalArgumentException("minimumRatio must be between 0 and 1");
         }
-        return (snapshot, speaker) -> {
-            List<Turn> turns = snapshot.turnsBySpeaker(speaker);
-            if (turns.isEmpty()) {
-                return notApplicable(ruleId);
+        return new Questions(ruleId, minimumRatio);
+    }
+
+    /** Only these built-ins can be reduced to per-turn membership. Application rules always see the full snapshot. */
+    sealed interface Indexed extends PolicyRule permits Phrase, Questions {
+        // A fresh scanner belongs to one evaluation, even when sessions share a rule.
+        ToIntFunction<String> scanner();
+        boolean needsAllMatches();
+        RuleResult result(int selected, int hits, List<Evidence> evidence);
+
+        @Override default RuleResult evaluate(ConversationSnapshot snapshot, String speaker) {
+            ToIntFunction<String> scan = null;
+            List<Evidence> evidence = new ArrayList<>();
+            int selected = 0;
+            int hits = 0;
+            for (Turn turn : snapshot.turns()) {
+                if (!turn.speaker().equals(speaker)) continue;
+                selected++;
+                if (scan == null) scan = scanner();
+                int position = scan.applyAsInt(turn.text());
+                if (position < 0) continue;
+                hits++;
+                if (hits <= MAX_EVIDENCE) evidence.add(Evidence.around(turn, position));
+                if (hits == MAX_EVIDENCE && !needsAllMatches()) break;
             }
-            List<Turn> questions = turns.stream()
-                    .filter(turn -> turn.text().contains("?") || turn.text().contains("？")).toList();
-            double ratio = (double) questions.size() / turns.size();
+            return result(selected, hits, evidence);
+        }
+    }
+
+    private static final class Phrase implements Indexed {
+        private final String ruleId;
+        private final String phrase;
+        private final boolean required;
+        private final LiteralSearch search;
+
+        private Phrase(String ruleId, String phrase, boolean required) {
+            this.ruleId = ruleId;
+            this.phrase = phrase;
+            this.required = required;
+            search = new LiteralSearch(phrase);
+        }
+
+        @Override public ToIntFunction<String> scanner() { return search.scanner(); }
+
+        @Override public boolean needsAllMatches() { return false; }
+
+        @Override public RuleResult result(int selected, int hits, List<Evidence> evidence) {
+            if (selected == 0) return notApplicable(ruleId);
+            boolean found = hits > 0;
+            boolean passed = required == found;
+            String explanation = (required ? "Required" : "Prohibited") + " phrase "
+                    + (found ? "was found" : "was not found") + " in retained turns: " + phrase;
+            return new RuleResult(ruleId, passed ? RuleResult.Status.PASS : RuleResult.Status.FAIL,
+                    passed ? 1.0 : 0.0, explanation, evidence);
+        }
+    }
+
+    private static final class Questions implements Indexed {
+        private final String ruleId;
+        private final double minimumRatio;
+
+        private Questions(String ruleId, double minimumRatio) {
+            this.ruleId = ruleId;
+            this.minimumRatio = minimumRatio;
+        }
+
+        private static int question(String text) {
+            return Math.max(text.indexOf('?'), text.indexOf('？'));
+        }
+
+        @Override public ToIntFunction<String> scanner() { return Questions::question; }
+
+        @Override public boolean needsAllMatches() { return true; }
+
+        @Override public RuleResult result(int selected, int hits, List<Evidence> evidence) {
+            if (selected == 0) return notApplicable(ruleId);
+            double ratio = (double) hits / selected;
             boolean passed = ratio >= minimumRatio;
-            List<Evidence> evidence = questions.stream().limit(MAX_EVIDENCE)
-                    .map(turn -> Evidence.around(turn, Math.max(turn.text().indexOf('?'), turn.text().indexOf('？'))))
-                    .toList();
             return new RuleResult(ruleId, passed ? RuleResult.Status.PASS : RuleResult.Status.FAIL,
                     minimumRatio == 0 ? 1.0 : Math.min(1.0, ratio / minimumRatio),
                     "Question-mark turn ratio " + ratio + "; minimum " + minimumRatio, evidence);
-        };
+        }
     }
 
     private static RuleResult notApplicable(String ruleId) {

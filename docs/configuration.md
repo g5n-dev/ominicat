@@ -37,6 +37,7 @@ stages:
 | `maxConnections` | `max(32, 2 * maxSessions)` | `1..1000000` accepted TCP connections, including incomplete HTTP/WebSocket handshakes |
 | `maxFrameBytes` | `1048576` | `1024..16777216` bytes per complete WebSocket JSON message |
 | `idleTimeoutSeconds` | `60` | `1..86400` seconds without incoming socket activity |
+| `drainTimeoutSeconds` | `0` | `0..86400` seconds after accepted `end` to complete processing and cleanup. Zero disables this deadline. |
 | `tokenEnv` | absent | Name of a required bearer-token environment variable |
 | `stages` | one `echo` stage | Ordered list of `1..64` plugin definitions |
 
@@ -45,6 +46,8 @@ Limits are per session and do not establish a machine-wide memory budget. Media 
 Pong and data output share that finite budget. Output pressure cancels processing immediately, and a socket with an unflushable close frame is forcibly closed after two seconds. A plugin that ignores interruption keeps its admission slot until cleanup completes, so reconnecting cannot create unlimited orphan workers. Transport shutdown cannot forcibly kill arbitrary Java code; retained worker/admission gauges remain visible.
 
 `idleTimeoutSeconds` measures inbound activity. A long-running request with no incoming traffic can exceed this timeout; send WebSocket pings or increase the value when needed.
+
+An optional `drainTimeoutSeconds` deadline starts once the server accepts `end`. A rejected request starts no timer. Pings renew the inbound idle timeout only. Further frames, including `interrupt` during drain, cannot extend the drain deadline. On expiry the server cancels the pipeline and requests a `1011` close. A slow or blocked processor still holds its admission slot through cleanup. The deadline applies to WebSocket sessions. Direct kernel callers still control their own cancellation.
 
 ## Plugin options
 
@@ -56,11 +59,14 @@ stages:
       apiKeyEnv: OPENAI_API_KEY
       baseUrl: https://api.openai.com/v1
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "5000"
       maxOutputTokens: "1024"
       systemPrompt: "Respond concisely."
 ```
 
 The `type` is an installed `ProcessorFactory.type()`. Plugin options use strings, including numeric and boolean settings. `apiKeyEnv` is the **name** of an environment variable, not its secret value. Model names are selected by the caller; availability and modality support depend on the chosen provider. The compatible HTTP client requires HTTPS, except for loopback endpoints used for local development and tests. HTTP redirects are not followed.
+
+The example opts into a 5000 ms body read-idle limit for chat. The range for `bodyIdleTimeoutMillis` is `0..300000` and it defaults to `0` (disabled). Each successful byte read renews the next read's budget. The separate request and whole-body limits from `timeoutSeconds` still apply. WebSocket pings refresh the connection's `idleTimeoutSeconds` only. See the [HTTP settings](../ominicat-providers/README.md#http-settings).
 
 The built-in factories are `echo`, `rms-vad`, `audio-channel-split`, `transcript-gate`, `openai-transcribe`, `openai-chat`, `openai-speech`, `conversation-evaluator`, `prompt-template`, and `step-flow`. Refer to [plugin documentation](plugins.md) and [conversation primitives](../ominicat-conversation/README.md) for individual options and frame behavior. Different provider stages can use different endpoints, models and credential environment variables.
 

@@ -8,6 +8,8 @@ This audit examines local framework work, excluding model and network latency. I
 
 ## Verified prompt rendering increment
 
+These Linux results describe a historical change. See [compiled prompt templates](#compiled-prompt-templates) for the subsequent measurement on a separate host.
+
 The original prompt path called `ConversationWindow.snapshot()` only to obtain turns. That also recomputed interval unions and per-speaker statistics. It assembled every retained history line before discarding old lines, even when a template omitted history. These costs are unnecessary for producing the same prompt.
 
 The optimized path reads an immutable turn-only snapshot, caches the number of history placeholders, and constructs only the complete history suffix that fits the configured character budget. A template without history returns after its base-prompt limit check. Transcript retention, deduplication, error messages, interruption, UTF-16 budgets and single-pass substitution retain their existing behavior. Public evaluation snapshots still calculate their full metrics.
@@ -67,17 +69,545 @@ All six direct cases meet the unchanged rules in every block: primary allocation
 
 There is a setup tradeoff. Separate eight-JVM diagnostics observe approximately **136 B/op more** for constructing a four-stage pipeline and **32 B/op more** for construction plus its first direct call. Both use warmed JVMs, not OS/JVM cold starts; synchronous session-only pipelines also pay for the prebound plan. Their two-fork ranges remain available and do not alter main acceptance. Do not subtract construction and steady-state probes to infer an exact amortization point or capacity. Main media cases use prebuilt immutable frames and do not measure snapshot construction or codecs. The verified slice is direct synchronous dispatch; broader session/async allocation and media construction remain separate work.
 
+## Session admission under contention
+
+The shared condition on `fbfa5b0` woke every waiting submitter when the worker freed a single slot. Enqueues and async completions could wake the same waiters again. In the updated [session](../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java), the worker waits for work separately from producers waiting for capacity. Generation changes wake all waiters, and the worker checks the published generation without contending for the queue lock. [Regression tests](../ominicat-core/src/test/java/io/ominicat/core/SessionAdmissionTest.java) exercise lock timeouts, interrupted callers, stale submissions, failure, close and drain.
+
+The [fixed-work probe](../ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/SessionAdmissionProbe.java) uses one session, four arithmetic stages and a closed set of concurrent producers calling `submit`. Each producer must deliver its entire sequence in order with the expected value. Each fork checks accepted and processed counts, empty queue, zero rejection, cancellation and failure, and successful cleanup. The timer spans release of the warmed writers through the last checked output and producer return. Latency includes time waiting for admission. Process CPU and total JVM thread allocation include the harness. These results apply to embedded producers sharing a session. The WebSocket event loop uses `trySubmit` and does not wait for capacity.
+
+The [paired observations](../reports/performance-audit/session-admission-2026-12-29/paired.json) record the exact warmup and frame counts, environment, source and JAR hashes. A and B use the same probe JAR and different kernel JARs. Each case runs in three ABBA blocks with a reversed case order in the middle block, for six fresh JVMs per side. Speedup is the mean of baseline time divided by candidate time within each block. Ranges show all three block ratios. The other columns average the six fork measurements per side, including the per-fork percentiles. These are observations on a shared host without confidence bounds.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.12× [1.06–1.19] | 12.11 → 10.92 | 11.46 → 10.67 | 419.32 → 418.66 | 12.38 → 11.62 | 77.51 → 62.40 |
+| 1 / 64 | 1.35× [1.20–1.58] | 0.68 → 0.50 | 1.15 → 0.77 | 323.36 → 326.32 | 26.51 → 17.68 | 127.23 → 92.01 |
+| 16 / 64 | 1.35× [1.18–1.64] | 2.99 → 2.24 | 3.23 → 2.47 | 330.97 → 356.78 | 150.76 → 121.38 | 1049.85 → 572.26 |
+| 16 / 1 | 6.25× [5.89–6.65] | 95.66 → 15.55 | 85.75 → 13.67 | 810.40 → 419.77 | 142.88 → 194.60 | 35226.82 → 1027.56 |
+| 128 / 1 | 26.54× [17.36–36.63] | 641.00 → 29.26 | 584.45 → 18.76 | 2940.38 → 398.87 | 1238.47 → 2660.30 | 1400156.22 → 18224.10 |
+| 384 / 1 | 109.61× [96.24–124.18] | 2363.01 → 22.26 | 2576.10 → 26.83 | 7353.66 → 412.59 | 5442.53 → 7984.69 | 17639548.56 → 17103.91 |
+
+The host was an Apple M2 Pro running macOS 26.3 and Homebrew Java 17.0.21.1. From `fbfa5b0` to `227f64c`, only 384 producers competing for 1 slot averaged over 100×, with one block below that target. At capacity 1 with multiple writers, P99 dropped sharply while P50 increased. At capacity 64, allocation per frame rose slightly. These runs establish neither fairness guarantees nor network or model latency.
+
+**Normal-load controls.** In the [sequential profiles and loopback checks](../reports/performance-audit/session-admission-2026-12-29/diagnostics.json), `scripts/profile.sh quick` showed the four-stage single-outstanding round trip rising from 7.46 to 21.70 µs. The unchanged direct path fell from 54.14 to 26.92 million operations/s, indicating substantial interference in this comparison. The JFR load went from 2.25 to 2.05 million frames/s, with total GC pauses rising from 36.80 to 152.65 ms. In both recordings `LockSupport.unpark` led CPU leaf samples and `Pipeline$SessionInvocation` led sampled allocation weight. Each side had one recording including warmup and harness costs.
+
+The [interleaved check](../reports/performance-audit/session-admission-2026-12-29/controls.json) kept the probe JAR fixed with each kernel JAR first on the classpath. Each step in `ABBABAAB` ran four-stage JMH (1 fork per case, 3 × 1 s warmup, 5 × 1 s measurement with GC profiling), then `CoreLoad` in a fresh JVM (16 sessions, at most 32 frames in flight per session, 100000 warmup and 25000000 measured frames, JFR off). The table shows means and ranges across four observations per side. The record includes arguments and individual errors.
+
+| Metric | Baseline | Candidate |
+| --- | ---: | ---: |
+| Direct, million ops/s | 15.78 [13.19–17.89] | 19.20 [9.84–29.57] |
+| Round trip, µs | 21.05 [17.64–23.87] | 25.34 [20.68–33.49] |
+| Round trip, B/op | 422.08 [420.93–422.60] | 420.92 [418.88–422.35] |
+| Bounded load, million frames/s | 2.11 [1.93–2.30] | 2.23 [1.87–2.48] |
+| Bounded load P99, µs | 2154.06 [1740.21–2816.33] | 2033.66 [1745.58–2635.29] |
+
+Four short ABBA WebSocket loopback runs validated 4335 frames without failures and drained all tracked resources. Steady-connection P99 histogram upper bounds were 2.64, 11.25, 19.39 and 16.20 ms in order. Both versions showed variable tails. These checks give no evidence of a transport latency improvement.
+
+Use Java 17.0.21.1 and Python 3.10+ in a clean checkout. Revision `b98d2fd` includes the measured probe and archived observations. A subsequent compiler compatibility fix reads the same `getTotalThreadAllocatedBytes` counter reflectively at preflight and measurement boundaries to support newer compilers targeting `--release 17`. It produces a different probe JAR and fails before measurement if the counter is missing.  The last command recomputes the published comparison without running the workload.
+
+```sh
+git worktree add --detach reports/local/admission-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/admission-base && ./mvnw -B -ntp -pl ominicat-core -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-benchmarks -am -DskipTests clean package
+python3 scripts/session_admission.py reports/local/admission.json --collect reports/local/admission-base
+python3 scripts/session_admission.py reports/performance-audit/session-admission-2026-12-29/paired.json
+```
+
+## HTTP body reads and idle expiry
+
+The [body reader](../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) replaces queue entries with one demanded batch and independent terminal state. A single-buffer batch needs no iterator. Only an unmet read with the idle limit enabled starts the clock. Each response still has a single scheduled whole-body deadline. The [loopback regressions](../ominicat-providers/src/test/java/io/ominicat/providers/ResponseIdleTimeoutTest.java) cover sustained progress, a held-open stall, the next request and the hard limit.
+
+The [read probe](../ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/BodyReadProbe.java) uses a synchronous synthetic publisher that supplies one reusable buffer per demand. It checks all bytes, counts, excess requests, EOF and cancellation. An operation includes a request, a read and the output checks. It excludes stream construction, networking, thread handoff, parsing and blocking. A runs the original reader on `efa7726`, B uses the new defaults and C enables `bodyIdleTimeoutMillis=1000`.
+
+The [observations](../reports/performance-audit/body-read-2026-12-29/paired.json) used one probe JAR with the corresponding deployed server JAR first on the classpath on an Apple M2 Pro, macOS 26.3, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. JMH 1.37 ran 3 blocks in `ABCCBA`, `BCAACB`, `CABBAC` order for 6 fresh JVMs per variant and size. Each fork used one thread, 3 × 500 ms warmup, 5 × 500 ms measurement and GC profiling. Times show means and ranges of fork averages. Ratios show the mean and range of the within-block divisions of baseline time by variant time.
+
+| Bytes | Variant | ns/op [range] | B/op | Relative to A [range] |
+| ---: | --- | ---: | ---: | ---: |
+| 64 | A | 48.12 [45.35–52.35] | 56.001 | 1.00× [1.00–1.00] |
+| 64 | B | 28.50 [27.45–30.86] | 0.000 | 1.69× [1.59–1.78] |
+| 64 | C | 62.99 [59.09–67.64] | 0.001 | 0.76× [0.72–0.79] |
+| 4096 | A | 193.13 [180.32–205.43] | 56.002 | 1.00× [1.00–1.00] |
+| 4096 | B | 174.99 [168.89–181.66] | 0.002 | 1.10× [1.07–1.16] |
+| 4096 | C | 215.87 [195.47–233.71] | 0.003 | 0.89× [0.87–0.92] |
+
+Both configurations removed about 56 B per synthetic single-buffer operation. The near-zero estimates include profiler noise. The optional idle limit adds clock reads. These shared-host timing ranges do not establish service throughput or model latency. Reproduce in a clean checkout or use the last command alone to summarize the archive.
+
+```sh
+git worktree add --detach reports/local/body-base efa7726ff8e0c213ac77fb1e1d2ad0c615ae84ca
+(cd reports/local/body-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/body.json --base reports/local/body-base --collect body
+python3 scripts/paired_workload.py reports/performance-audit/body-read-2026-12-29/paired.json
+```
+
+## Transcript reset and partial revisions
+
+`TranscriptResetProbe` fills a `transcript-gate` to capacity. A pair such as `10000-8` means 10000 retained IDs including eight unfinished ones. Each timed operation interrupts, replays all unfinished transcripts and verifies suppression of one retained final when available. Every output is checked by identity. The separate `commit` control cycles 512 IDs through 256 slots with a partial, a final and a duplicate per operation, without resetting.
+
+Baseline `a8ea111` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/transcript-reset-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `256-0` | 1259.78 [873.82–2275.95] | 21.92 [11.60–41.61] | 65.73× [44.37–84.69] | 0.01 → 0.00 |
+| `256-1` | 1531.76 [708.93–3243.30] | 97.61 [47.68–175.60] | 15.79× [14.62–16.77] | 40.02 → 40.00 |
+| `10000-0` | 50067.36 [32691.55–66661.66] | 35.68 [15.21–79.36] | 1973.17× [738.30–2648.48] | 0.58 → 0.00 |
+| `10000-1` | 82747.16 [37594.43–124675.77] | 106.75 [48.56–288.06] | 957.02× [565.55–1393.63] | 72.95 → 40.00 |
+| `10000-8` | 65269.18 [40503.03–98787.58] | 616.84 [283.40–1281.04] | 131.91× [72.65–170.23] | 320.76 → 320.01 |
+| `10000-33` | 114278.89 [54835.98–215617.57] | 2537.69 [986.68–6487.01] | 50.87× [38.13–59.16] | 1321.32 → 1320.03 |
+| `10000-100` | 129093.85 [69207.47–203704.61] | 6337.43 [3071.91–13996.77] | 23.73× [15.16–37.79] | 4001.48 → 4000.07 |
+| `10000-101` | 146058.25 [71752.46–204343.70] | 145876.05 [50672.94–348012.88] | 1.21× [0.72–1.59] | 4041.68 → 4041.66 |
+| `10000-2048` | 269814.43 [132895.30–560302.59] | 287373.85 [134502.88–607121.82] | 0.95× [0.89–1.03] | 81923.11 → 81923.33 |
+| `256-256` | 11318.76 [6326.71–14298.74] | 10085.79 [4468.76–20918.80] | 1.19× [0.87–1.47] | 10240.13 → 10240.12 |
+| `commit` | 156.34 [71.41–254.73] | 158.21 [95.96–269.24] | 0.96× [0.77–1.11] | 40.00 → 40.00 |
+
+The [first fixed index](../reports/performance-audit/transcript-reset-2026-12-29/fixed-32.json) stopped at 32 IDs. Its eight-case run showed 0.83× at `10000-33`. The final bound uses the larger of 32 and the integer square root of capacity, limiting linear removal work to 100 IDs. A mixed window above the bound still needs a scan. At 10000 slots with one unfinished ID, each block exceeds 100×. With eight unfinished IDs the mean exceeds 100× but the slowest block falls below it. Default capacity improves less. The 2048-partial and ordinary commit controls have slightly slower means. All overflow and commit block ranges straddle parity. Host load varied substantially, so small ratios remain inconclusive. The probe excludes session scheduling, media and provider latency.
+
+```sh
+git worktree add --detach reports/local/reset-base a8ea1118eb5fc9167e4e8ea433a90cfac76a6222
+(cd reports/local/reset-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/reset.json --base reports/local/reset-base --collect reset
+python3 scripts/paired_workload.py reports/performance-audit/transcript-reset-2026-12-29/paired.json
+```
+
+## Parallel cancellation and ordered join
+
+`ParallelJoinProbe` runs one outstanding request through the actual parallel processor and checks every output identity in declaration order. Each scenario gives branch count and frames per branch. For instance, `2-4096` joins 8192 frames. Workers, inputs and immutable outputs are created before timing. The measurement includes scheduling, synchronous sink checks, the join and output validation. It excludes networks and provider inference. A first five-iteration run was rejected because two final iterations lacked normalized allocation. For the complete rerun a sixth iteration was added to every fork. Worker shutdown overlaps this final profiler snapshot. The archive records it separately under `teardown` (null for unavailable allocation). Only the five preceding complete iterations contribute to either metric.
+
+Baseline `3e03bf4` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/parallel-recovery-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 46274.98 [26621.89–74165.63] | 53628.55 [29244.39–98110.42] | 0.88× [0.68–1.02] | 747.17 → 432.51 |
+| `1-1` | 55677.35 [41783.16–81365.84] | 50844.55 [32548.43–94857.09] | 1.19× [0.77–1.51] | 910.37 → 536.85 |
+| `4-1` | 79760.87 [48098.03–117501.54] | 78382.70 [42771.75–117228.75] | 1.16× [0.63–1.95] | 2027.43 → 1297.21 |
+| `8-4` | 147112.60 [62957.55–419292.19] | 115624.34 [69833.03–219115.21] | 1.41× [0.68–2.47] | 3801.88 → 2372.81 |
+| `4-256` | 127150.95 [79945.23–175747.21] | 152113.71 [84075.54–325727.10] | 0.96× [0.51–1.36] | 28025.20 → 23313.85 |
+| `2-4096` | 597838.05 [267581.17–789089.01] | 531511.06 [394566.88–735501.35] | 1.14× [0.92–1.40] | 167184.93 → 133974.53 |
+
+The processor cancels the actual enqueued task. Its completion signal no longer needs an outer task. It transfers results as exact-length private arrays, so an interrupted or failed round cannot expose a mutable buffer. All six workloads allocated less. The four-branch case with one output each moved from 2027 → 1297 B/op. The largest join used 167185 → 133975 B/op. All three-block timing ranges cross parity. One empty branch and the 4 × 256 join had slower mean times. The deployment decision relies on recovery, ordering and lower allocation.
+
+```sh
+git worktree add --detach reports/local/parallel-base 3e03bf4b43fcc21e5889c137b1a4ca3ea8782c9b
+(cd reports/local/parallel-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/parallel.json --base reports/local/parallel-base --collect parallel
+python3 scripts/paired_workload.py reports/performance-audit/parallel-recovery-2026-12-29/paired.json
+```
+
+## WebSocket drain deadline
+
+Compare baseline `1c3f221` (A), the candidate with the default disabled timer (B) and the same candidate with `drainTimeoutSeconds: 5` (C). One [synthetic loopback client](../validation/drain/GracefulDrain.java) opens a real WebSocket and sends `end`. The processor waits for the client to receive a pong before it can finish. This forces the server to return from handling the accepted command with work pending. Each iteration checks the pong, exact end echo, `1000` close and zero remaining connections, sessions, reservations, workers and pending bytes.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 256 MiB heap and 128 MiB direct-memory limit. Each of 18 fresh JVMs runs 96 warmup sessions and 256 measured sessions. The [observations and SHA-256 fingerprints](../reports/performance-audit/websocket-drain-2026-12-29/paired.json) include three crossover blocks, ABCCBA, BCAACB and CABBAC. Entries are the mean and range of six fork results. Time, CPU and allocation include the client, upgrade, drain and resource checks in the same JVM. Percentiles cover the client interval from sending `end` to receiving the close. The probe measures successful drains. It does not measure provider latency or the duration of a stuck cleanup.
+
+| Case | µs/session | CPU µs/session | B/session | End P50 µs | End P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 2506.11 [2203.19–2773.26] | 3077.81 [2828.32–3262.68] | 44362.33 [44321.00–44395.41] | 864.79 [790.79–940.71] | 5148.62 [3761.00–6604.75] |
+| B | 2093.24 [1807.83–2535.11] | 2988.33 [2661.43–3129.32] | 44394.18 [44352.66–44427.62] | 742.24 [652.04–817.83] | 5760.30 [2633.00–16594.04] |
+| C | 2383.84 [1846.54–2946.70] | 3051.88 [2868.48–3437.29] | 44453.18 [44397.69–44503.00] | 829.92 [696.83–1005.50] | 4812.65 [2272.00–9037.12] |
+
+All 4608 measured sessions drained. The switch buys a bounded wait for cooperative shutdown. Read the spread before attributing a cost to timer management.
+
+```sh
+git worktree add --detach reports/local/drain-base 1c3f2211d82e63f2a940052f650e01285b6ed4c7
+(cd reports/local/drain-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 validation/drain.py reports/local/drain.json --base reports/local/drain-base
+python3 validation/drain.py reports/performance-audit/websocket-drain-2026-12-29/paired.json
+```
+
+## Conversation rules and interval metrics
+
+`EvaluationProbe` checks literal evidence, target-speaker selection and question ratio over a frozen 10000-turn window. The first five cases cover many early matches, a single late match, an absent prohibited phrase, an absent speaker and a full ratio scan. The other cases run the factory-equivalent evaluation processor. `turn-256` and `turn-10000` each append one final turn, evict the oldest and evaluate three rules at `TURN_END`. `dense-10000` uses eight matching phrase rules. `repeat-10000` runs three rules at a boundary with no new data. Outputs, order, scores, eviction, timing unions and up to eight evidence excerpts per rule are checked inside the measurement.
+
+Baseline `747814f` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/conversation-evaluation-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `early` | 1938621.14 [491044.15–3583201.07] | 3354.73 [1665.50–5898.00] | 524.54× [289.38–688.39] | 695078.19 → 1688.04 |
+| `late` | 1738500.12 [757474.79–2999355.87] | 1676929.89 [842549.02–3107693.25] | 1.01× [0.91–1.10] | 1053995.80 → 643.05 |
+| `absent` | 3024358.80 [770964.80–5399838.20] | 2059326.20 [784448.54–3573980.93] | 1.37× [1.03–1.77] | 693786.16 → 423.50 |
+| `missing` | 112871.40 [16208.54–229909.37] | 60897.26 [24005.17–114589.92] | 1.59× [0.68–2.19] | 361.29 → 32.70 |
+| `ratio` | 275699.48 [103516.59–482810.54] | 182367.74 [75730.43–340428.73] | 1.46× [1.30–1.68] | 82539.41 → 1594.09 |
+| `turn-256` | 157131.93 [56413.57–212321.26] | 118391.13 [49405.70–211005.86] | 1.30× [1.19–1.42] | 54452.71 → 6921.80 |
+| `turn-10000` | 6692818.23 [2419857.50–11284843.24] | 4511796.34 [1963531.13–7623851.12] | 1.47× [1.05–2.12] | 2548021.38 → 85122.98 |
+| `dense-10000` | 23870152.56 [5695478.74–41993160.87] | 589721.68 [123058.56–1135458.68] | 40.36× [35.25–46.44] | 6397275.51 → 95022.71 |
+| `repeat-10000` | 8184741.71 [2096392.89–15046575.16] | 4141590.54 [1309190.96–6689311.07] | 1.77× [0.99–2.82] | 2307823.31 → 4012.66 |
+
+Short-circuiting applies only after eight literal matches. The ratio still visits every selected turn. A chronological pass accumulates the interval unions. Out-of-order input uses one sorted copy without changing evidence order. Each unchanged window can retain one immutable snapshot with up to one reference per retained turn plus per-speaker metrics. Rule results and matcher state are never shared across evaluations. Early literal matches averaged 524.54× [289.38–688.39]. The same search with a single late match averaged 1.01×. At 10000 turns the dense eight-rule boundary averaged 40.36×, while three mixed rules on a changing window averaged 1.47× with 2488 → 83 KiB/op. Full-window scans for absent matches and question counts remain important. The host was busy and several block ranges span parity.
+
+```sh
+git worktree add --detach reports/local/evaluation-base 747814f00357e1ff1eac98c4a0992f0acc0f22dd
+(cd reports/local/evaluation-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/evaluation.json --base reports/local/evaluation-base --collect evaluation
+python3 scripts/paired_workload.py reports/performance-audit/conversation-evaluation-2026-12-29/paired.json
+```
+
+## Rolling conversation evaluation
+
+The same `EvaluationProbe` runs the nine workloads above against the scan-only revision. The first five measure standalone rules. The remaining four include report generation and verification for a moving or unchanged window. Only built-in rules participate in this test. Initialization is warmed up. The socket experiment below records the first two boundaries separately.
+
+Baseline `67d07c1` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/rolling-evaluation-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `early` | 1997.40 [1194.24–2907.47] | 1451.30 [947.23–2368.65] | 1.45× [1.08–2.01] | 1692.02 → 1696.02 |
+| `late` | 1119656.66 [492391.29–2153311.78] | 713291.04 [469054.89–1402246.78] | 1.78× [1.00–3.16] | 636.88 → 648.25 |
+| `absent` | 1868226.01 [708486.08–4108482.91] | 980158.82 [649954.91–1377324.02] | 1.95× [1.31–2.81] | 421.30 → 427.25 |
+| `missing` | 52066.42 [26177.98–115020.96] | 38115.10 [22470.72–59074.41] | 1.34× [1.03–1.75] | 32.60 → 54.68 |
+| `ratio` | 91052.39 [56561.08–126311.51] | 93441.40 [62570.60–178198.81] | 1.01× [0.84–1.32] | 1593.06 → 1545.09 |
+| `turn-256` | 63825.02 [38030.37–83437.88] | 4989.93 [3047.87–6682.67] | 13.40× [8.14–16.98] | 6945.30 → 4651.09 |
+| `turn-10000` | 3098998.80 [1522207.96–5517833.19] | 5320.14 [3000.84–7752.51] | 622.64× [351.92–896.10] | 85107.69 → 4606.21 |
+| `dense-10000` | 194250.72 [144403.72–257691.50] | 20258.43 [12364.45–31162.77] | 9.70× [8.21–10.73] | 95082.60 → 14720.03 |
+| `repeat-10000` | 2162821.90 [1194745.08–3077200.17] | 3448.68 [2220.09–5895.55] | 641.33× [540.55–787.47] | 3989.82 → 4394.71 |
+
+The per-session index applies to repeated evaluations with `evaluateOnTurnEnd` and 1–129 built-in rules. It holds one extra turn reference per configured slot and up to one logical membership bit per rule and slot. Bit set storage grows in machine words and may reserve extra space when it doubles. An append overwrites any expired slot. At the next evaluation each rule refreshes its surviving new slots, counts membership and rechecks at most eight matching turns for exact excerpt positions. Disjoint durations use rolling speaker totals. Out-of-order or overlapping input falls back to full interval unions until offending pairs leave the window. Restoring a snapshot discards the index. User code continues to receive complete immutable snapshots at every boundary. The mixed moving window gave 13.40× at 256 turns and 622.64× [351.92–896.10] at 10000 turns, with 83 → 4 KiB/op in the latter case. Eight early-matching phrases gave 9.70×. An unchanged window cost about 405 additional B/op despite shorter evaluation time. Standalone rules bypass the index. Their timing spread and the wide ranges on this shared host preclude attributing their differences to incremental updates.
+
+```sh
+git worktree add --detach reports/local/rolling-base 67d07c13ac00cf7e1865ec33dc7b89aec9754c0e
+(cd reports/local/rolling-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/rolling.json --base reports/local/rolling-base --collect rolling
+python3 scripts/paired_workload.py reports/performance-audit/rolling-evaluation-2026-12-29/paired.json
+```
+
+### Evaluation over a real WebSocket
+
+This comparison uses the server **before both evaluation changes** at `747814f` (A) and the current indexed implementation (B). It directly measures the combined change. The [loopback probe](../validation/turns/TurnRoundTrip.java) uses a real TCP upgrade, the configured conversation evaluator and an alternating synthetic caller and agent. Each round encodes a new final transcript, then times sending it and `turn_end` through receiving all three replies. It checks the exact echo, complete evaluation and boundary in order after timing. A unique segment slides into the window on every round. There is one required phrase, one question-ratio rule and the indicated number of absent prohibited phrases for the agent. The caller deliberately uses a prohibited word. The 64-phrase case exercises the configured limit. No provider, model or external network participates.
+
+The [observations, class and source hashes](../reports/performance-audit/rolling-evaluation-2026-12-29/turns.json) cover 60 fresh JVMs with the same host, Java 17 and 512 MiB heap as above. Each case uses ABBA, BAAB and ABBA, with one client and one server in each process. Each fork first fills the window, then runs 48 warmup and 160 measured exchanges. This gives 9600 measured reports. The client requests a 64 KiB receive buffer. Every session checks the final report, `end` echo, `1000` close and zero outstanding resources. Time is the mean and range of six fork means. P50 and P99 average nearest-rank percentiles per fork. Allocation includes both peers, input construction, parsing and assertions. The first and second warmup exchanges include first-use costs, including index construction on the second candidate evaluation. All speedups use the three block ratios.
+
+| Turns | Prohibited | Side | Mean µs | P50 µs | P99 µs | KiB/op | First ms | Second ms | A/B |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 1 | A | 3390.66 [2637.84–3887.03] | 2028.22 | 29412.83 | 193.18 | 125.74 | 14.41 | — |
+| 256 | 1 | B | 2291.87 [1724.52–2663.93] | 1433.40 | 19479.94 | 126.40 | 115.92 | 26.26 | 1.48 [1.32–1.71] |
+| 256 | 8 | A | 6727.81 [4938.35–10132.25] | 3558.94 | 51937.95 | 405.33 | 135.01 | 28.18 | — |
+| 256 | 8 | B | 2662.51 [1696.10–4937.40] | 1507.72 | 19876.33 | 155.18 | 100.53 | 22.73 | 2.68 [2.05–3.16] |
+| 10000 | 1 | A | 8998.97 [4490.03–17451.74] | 6939.74 | 41436.27 | 2492.06 | 139.75 | 32.84 | — |
+| 10000 | 1 | B | 1345.00 [356.36–2865.56] | 701.69 | 12305.56 | 126.02 | 93.93 | 48.66 | 6.97 [5.79–8.60] |
+| 10000 | 8 | A | 18249.56 [14919.21–23326.82] | 17268.15 | 30639.50 | 9838.47 | 98.33 | 36.50 | — |
+| 10000 | 8 | B | 507.44 [246.27–1067.51] | 364.35 | 3403.62 | 154.06 | 98.90 | 61.99 | 44.87 [23.61–64.59] |
+| 10000 | 64 | A | 189786.09 [136752.09–282731.93] | 168802.65 | 451886.92 | 67738.95 | 360.38 | 250.31 | — |
+| 10000 | 64 | B | 1063.33 [532.52–2051.89] | 723.54 | 5858.19 | 451.68 | 363.34 | 372.89 | 192.05 [116.57–261.25] |
+
+Short windows leave more time in framing, transport and scheduling. With eight prohibited phrases the block speedup was 2.68× at 256 turns and 44.87× at 10000. At the 64-phrase limit it was 192.05× [116.57–261.25]. The ratio of overall means is 178.48×. Only the last workload exceeded 100× over the socket. At that limit the second boundary regressed from 250.31 to 372.89 ms while constructing the index. The first two exchanges, window fill and cold starts are outside the steady-state ratio. The session must process enough subsequent boundaries to amortize initialization. These are single-client synthetic exchanges on a shared host. Ranges cover the observed runs and are not confidence intervals.
+
+```sh
+git worktree add --detach reports/local/turns-base 747814f00357e1ff1eac98c4a0992f0acc0f22dd
+(cd reports/local/turns-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_turns.py reports/local/turns.json --base reports/local/turns-base
+python3 scripts/paired_turns.py reports/performance-audit/rolling-evaluation-2026-12-29/turns.json
+```
+
+## Cancelled executor submissions
+
+`TaskCancellationProbe` measures one submit and wait, a FIFO batch, and three cancellation workloads. One worker is held while the queue is filled with a live task followed by the indicated number of tasks to cancel. The last case cancels in reverse order. Both sides attempt one replacement before releasing the worker. A rejects it and retries immediately after the first live task. B accepts it on the first attempt. This difference is asserted on every operation. The caller releases the worker and verifies every future and the exact number of task bodies executed. All batch times and allocations are per complete operation. The sixth measurement includes worker teardown and is archived separately on both sides.
+
+Baseline `0393352` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/worker-cancellation-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `single` | 7447.10 [6939.21–8026.89] | 7862.58 [6689.68–11247.00] | 0.96× [0.78–1.08] | 87.99 → 87.97 |
+| `batch-64` | 26398.94 [21613.89–30390.97] | 25166.62 [21773.75–31214.65] | 1.05× [1.01–1.12] | 2794.39 → 2790.38 |
+| `cancel-1` | 27520.03 [24722.99–33499.04] | 16034.85 [13562.11–18400.53] | 1.72× [1.67–1.77] | 5084.27 → 503.91 |
+| `cancel-64` | 28909.86 [26919.28–31574.77] | 17802.94 [16647.66–19756.29] | 1.62× [1.59–1.67] | 7306.31 → 2767.98 |
+| `reverse-1024` | 63468.71 [56955.63–71334.40] | 49398.58 [43537.77–61825.87] | 1.29× [1.17–1.41] | 41880.12 → 45664.40 |
+
+When a bounded queue is full, a submitter can reclaim cancelled direct submissions in one pass. Queue capacities through 128 use plain futures and a bounded scan. Larger queues use futures with one shared flag. The flag skips scans in the absence of cancellations and keeps no reference to the queue or pool. A batch cancelled in reverse order avoids repeated array shifts. Jobs in progress, caller-supplied wrappers and the processor-owned parallel branch tasks retain their individual lifecycle rules. Single submit and wait was 0.96× [0.78–1.08], with nearly unchanged allocation. Its overall mean rose by 0.42 µs. The ordinary 64-task batch was 1.05× [1.01–1.12]. The cancellation cases all avoided the initial rejection. Cancelling one queued job gave 1.72× [1.67–1.77] and 5084 → 504 B/op. At queue capacity 1025 the cancellation flag still adds a reference to each future. The reverse batch used about 3784 additional bytes per operation despite faster completion. These figures include the retry and synchronization costs.
+
+```sh
+git worktree add --detach reports/local/worker-base 03933525f9db5bcca7ecae67f1b7e01addb0fbc2
+(cd reports/local/worker-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/worker.json --base reports/local/worker-base --collect worker
+python3 scripts/paired_workload.py reports/performance-audit/worker-cancellation-2026-12-29/paired.json
+```
+
+### Fully occupied queues
+
+The [pressure control](../reports/performance-audit/worker-pressure-2026-12-29/paired.json) uses the identical before and after server JARs and the same settings as above. The same harness runs `FullQueueProbe`. Each operation attempts one additional direct submission with the sole worker paused and a full queue of live jobs. Every attempt must reject. Each fork then releases the worker, drains and checks the original task count. Measurements exclude the sixth iteration with worker shutdown.
+
+| Slots | A ns/op | B ns/op | A/B | B/op (A → B) |
+| ---: | ---: | ---: | ---: | ---: |
+| `1` | 1362.55 [1328.53–1410.59] | 1391.86 [1333.74–1456.31] | 0.98× [0.97–1.00] | 4404.41 → 4398.01 |
+| `64` | 1393.08 [1366.15–1426.07] | 1450.23 [1417.96–1480.11] | 0.96× [0.95–0.97] | 4429.99 → 4459.02 |
+| `65536` | 1415.17 [1391.05–1436.59] | 1415.43 [1353.93–1442.55] | 1.00× [0.98–1.03] | 4467.67 → 4463.22 |
+
+With all slots occupied by live jobs, paired ratios in capacity order were 0.98× [0.97–1.00], 0.96× [0.95–0.97], 1.00× [0.98–1.03]. The 64-slot rejection took 57 additional ns on average. At 65536 slots the means were within 1 ns. Every attempted overflow was rejected and every queued task ran.
+
+The [first implementation](../reports/performance-audit/worker-cancellation-2026-12-29/all-flag.json) used a cancellation flag at every capacity. Its cancellation ratios were 2.49×, 2.48×, 2.07× against the same baseline. A single ordinary submission rose from 87.98 to 95.89 B/op and time was 0.89× [0.76–1.00]. Its [saturation control](../reports/performance-audit/worker-pressure-2026-12-29/all-flag.json) used the same runtime with an expanded probe JAR. The final implementation limits per-future signalling to larger queues. The threshold bounds unconditional scans and is a tradeoff, with no claim of a universally optimal cutoff. The two campaigns were collected separately and their ratios cannot be compared directly.
+
+```sh
+python3 scripts/paired_workload.py reports/local/pressure.json --base reports/local/worker-base --collect pressure
+python3 scripts/paired_workload.py reports/performance-audit/worker-pressure-2026-12-29/paired.json
+```
+
+## Literal search and index construction
+
+`LiteralEvaluationProbe` measures standalone searches on 10000 turns and four two-report cycles. The first three standalone phrases miss for the target speaker. The next two cover early and late matches. A cycle restores an existing snapshot, runs a full evaluation with one required and eight prohibited phrases, appends one turn, builds the rolling index and evaluates again. Both reports including per-speaker totals, evidence, score, ordering and eviction counts must match independent expected values. Each timed cycle includes restoration, index construction and result checks. Rule construction and initial test data generation happen once per fork.
+
+Baseline `6baffb5` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/literal-search-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `ascii` | 581903.02 [564327.90–594747.14] | 168916.54 [165100.00–175149.23] | 3.45× [3.34–3.50] | 422.87 → 225.96 |
+| `han` | 1185351.86 [1166129.25–1201943.78] | 96734.99 [94491.42–98414.03] | 12.25× [12.19–12.34] | 477.79 → 265.13 |
+| `mixed` | 1360276.70 [1349349.42–1388151.51] | 1232243.34 [1208717.41–1255885.86] | 1.10× [1.09–1.12] | 431.82 → 438.32 |
+| `early` | 750.52 [727.42–766.26] | 419.33 [409.69–444.74] | 1.79× [1.75–1.82] | 1760.01 → 1568.00 |
+| `late` | 253558.98 [250615.17–256774.04] | 85055.02 [83754.56–86321.96] | 2.98× [2.97–2.99] | 660.74 → 465.00 |
+| `restore-256` | 383421.77 [275071.31–415435.66] | 109239.72 [106068.00–117583.06] | 3.51× [3.19–3.75] | 76574.12 → 73031.95 |
+| `restore-10000` | 11822986.83 [11459028.79–12148260.26] | 5061818.08 [4930306.51–5253896.81] | 2.34× [2.27–2.40] | 2441549.75 → 2437963.31 |
+| `han-10000` | 24044942.65 [23423330.69–24772207.39] | 3307156.64 [3191418.64–3366002.47] | 7.27× [7.21–7.32] | 2442614.17 → 2438656.17 |
+| `mixed-10000` | 24936898.90 [24564915.48–25237733.87] | 23506645.41 [22600242.77–25485449.87] | 1.06× [1.02–1.08] | 2442864.24 → 2442993.16 |
+
+ASCII literals compare the two possible cases of each character. If the scan encounters a non-ASCII candidate it restarts the Unicode matcher on the full text, preserving earlier Unicode equivalents. A phrase consisting exclusively of unified ideographs U+4E00 through U+9FFF uses exact substring search. Other phrases use the Unicode matcher directly. No normalized transcript or cross-session matcher state is retained. The isolated misses measured 3.45× in English and 12.25× for the Chinese phrase. Across both reports, the 256-turn English case gave 3.51×. At 10000 turns English, Chinese and the mixed prefix yielded 2.34×, 7.27× and 1.06×. Mixed text starts with Chinese characters and an emoji and takes the generic path. The mixed scan allocated 6.50 B/op more and the mixed cycle about 129 B/op more. Separate JFR runs of `restore-10000` (2 × 1 s warmup and 3 × 1 s measurement in one JVM per side, including startup in the recordings) found 352 of 394 baseline CPU samples in two regex methods and 309 of 393 candidate samples in the ASCII scanner. Turn records and map entries remained leading allocation samples. GC counts were 4 and 9, with 7.37 and 19.16 ms of pauses over the recordings. The faster side completed more cycles, so use the table for per-operation allocation.
+
+```sh
+git worktree add --detach reports/local/literal-base 6baffb54e604798e615f94f6b3c0c8ba878b5ea0
+(cd reports/local/literal-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/literal.json --base reports/local/literal-base --collect literal
+python3 scripts/paired_workload.py reports/performance-audit/literal-search-2026-12-29/paired.json
+```
+
+### First two WebSocket evaluations
+
+This repeats the same [real WebSocket workload](#evaluation-over-a-real-websocket) in 60 fresh JVMs using the two server JARs from the preceding table. The [complete observations](../reports/performance-audit/literal-search-2026-12-29/turns.json) use source profile `literal`. Both sides start with no index. Each first timed exchange follows the prefill. The second adds a different turn and constructs the index. These two exchanges include first-use and compilation costs, with one sample per fork. Their combined A/B ratio uses three crossover blocks. The steady measurements follow 48 warmup exchanges. P99 and KiB/op describe the 160 measured exchanges in each fork. All columns use six forks per side. Brackets show observed ranges.
+
+| Turns | Prohibited | Side | First ms | Second ms | Combined A/B | Steady µs | P99 µs | KiB/op |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 1 | A | 31.33 [30.71–32.04] | 4.32 [3.83–5.60] | — | 452.41 [411.61–605.53] | 1724.69 | 126.46 |
+| 256 | 1 | B | 32.45 [30.41–35.50] | 4.11 [3.51–5.04] | 0.98 [0.94–0.99] | 463.31 [430.96–513.88] | 1412.92 | 126.08 |
+| 256 | 8 | A | 33.71 [32.55–34.70] | 7.00 [6.60–7.43] | — | 483.45 [374.97–638.06] | 1551.64 | 155.10 |
+| 256 | 8 | B | 32.48 [31.45–34.33] | 5.64 [4.84–8.54] | 1.07 [1.02–1.12] | 444.70 [404.79–512.23] | 1028.51 | 153.56 |
+| 10000 | 1 | A | 55.07 [48.04–68.68] | 23.29 [19.29–33.08] | — | 296.46 [219.08–466.57] | 779.15 | 125.98 |
+| 10000 | 1 | B | 47.52 [47.03–48.52] | 20.74 [17.42–24.31] | 1.15 [1.03–1.23] | 282.74 [221.60–396.84] | 998.36 | 125.37 |
+| 10000 | 8 | A | 77.07 [73.54–85.20] | 50.91 [45.42–69.09] | — | 352.86 [240.28–710.46] | 2399.62 | 154.19 |
+| 10000 | 8 | B | 62.88 [60.08–66.27] | 29.46 [23.92–34.66] | 1.39 [1.29–1.52] | 282.09 [198.23–399.63] | 829.41 | 152.34 |
+| 10000 | 64 | A | 239.77 [189.95–314.82] | 233.43 [225.87–240.24] | — | 462.19 [371.71–629.34] | 1422.06 | 451.81 |
+| 10000 | 64 | B | 101.36 [98.13–106.96] | 87.72 [78.59–94.30] | 2.50 [2.27–2.63] | 421.57 [355.51–488.21] | 1105.37 | 439.61 |
+
+At 10000 turns and 64 prohibited phrases the first and second exchanges together gave 2.50× [2.27–2.63]. Index construction still scans every retained turn. The shortest 256-turn case with one prohibited phrase was slower at 0.98× [0.94–0.99] for the first pair. The steady-state ratio for each row pair in table order was 0.97× [0.93–1.02], 1.09× [0.98–1.27], 1.07× [0.84–1.22], 1.25× [0.94–1.48], 1.10× [1.04–1.20]. The steady means were 462.19 → 421.57 µs for the 64-phrase case. Steady results include scheduling and loopback variance. Each change has its own baseline. Do not multiply this ratio by the preceding rolling-window comparison.
+
+Use the two builds above to collect a fresh comparison.
+
+```sh
+python3 scripts/paired_turns.py reports/local/literal-turns.json --base reports/local/literal-base --profile literal
+python3 scripts/paired_turns.py reports/performance-audit/literal-search-2026-12-29/turns.json
+```
+
+## Studio task board updates
+
+Run the shipped HTML in Google Chrome 159.0.8154.113 on the same Apple M2 Pro, macOS 26.3 arm64. Three variants use isolated profiles. A is `3407f4b`. B changes JavaScript only. C also relies on the existing motion class on the body, removing two document-wide descendant selectors. The [observations and source hashes](../reports/performance-audit/studio-board-2026-12-29/browser.json) cover 36 fresh browser processes. Each stage count uses three balanced blocks (ABCCBA, BCAACB, CABBAC), six processes per variant. The page uses a 1440 × 900 window, six tasks, four with activity at every stage, and an open inspector. The fixture checks motion controls, visible links, a scrolled lane, expanded identity, focus, frame counts, current previews and the retained 64-event timeline.
+
+The browser runs the actual handlers and CSS with synthetic fetch and WebSocket inputs. Each operation forces layout. `idle` reads an empty activity page at the latest cursor, `metadata` updates runtime counters, `frame` receives a text frame and `append` adds one input with a new frame ID to the inspected task. Each process runs these cases in this order, with 16 warmups per case and five timed groups of 200 idle or 12 other operations. Groups reduce the effect of timer quantization. A separate untimed exchange counts element insertions in card lists, task paths and task details using a mutation observer. This is a DOM churn measure, not heap bytes. The results cover script, style and layout. Network waits, animation frame scheduling, paint, compositing and actual user latency are outside the measurement.
+
+Times are the mean and range of six process means in microseconds per update. Ratios show the mean and range of the three paired block ratios. B/C isolates the additional selector change.
+
+| Stages | Update | A µs | B µs | C µs | A/C | B/C | Elements A → C |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | `idle` | 11189.48 [10950.40–11562.80] | 8.05 [7.80–8.30] | 7.98 [7.70–8.30] | 1401.69 [1390.36–1415.65] | 1.01 [0.99–1.02] | 473 → 0 |
+| 4 | `metadata` | 35777.22 [35176.67–37188.33] | 1095.83 [1043.33–1155.00] | 125.28 [120.00–131.67] | 285.55 [282.09–291.08] | 8.75 [8.38–8.93] | 2103 → 0 |
+| 4 | `frame` | 14301.11 [13978.33–15041.67] | 2069.72 [2011.67–2176.67] | 135.28 [121.67–143.33] | 105.77 [100.81–110.15] | 15.31 [14.62–15.92] | 701 → 0 |
+| 4 | `append` | 21129.44 [20756.67–21966.67] | 4064.44 [3970.00–4270.00] | 552.50 [538.33–565.00] | 38.24 [37.52–39.47] | 7.36 [7.17–7.59] | 1445 → 87 |
+| 24 | `idle` | 92711.15 [91852.60–94692.10] | 7.50 [7.40–7.70] | 7.85 [7.60–8.20] | 11811.91 [11675.91–12058.54] | 0.96 [0.94–0.96] | 2208 → 0 |
+| 24 | `metadata` | 277169.72 [273728.33–288046.67] | 3558.06 [3530.00–3573.33] | 167.50 [163.33–173.33] | 1655.22 [1610.83–1705.53] | 21.25 [20.97–21.57] | 9828 → 0 |
+| 24 | `frame` | 99955.56 [98628.33–104200.00] | 7070.56 [7021.67–7168.33] | 122.78 [121.67–125.00] | 814.18 [799.46–829.23] | 57.59 [56.89–58.32] | 3276 → 0 |
+| 24 | `append` | 100545.28 [99190.00–104481.67] | 8221.94 [8080.00–8336.67] | 823.06 [805.00–845.00] | 122.16 [120.85–123.70] | 9.99 [9.97–10.01] | 2460 → 102 |
+
+At four stages the overall ratios in table order were 1401.69×, 285.55×, 105.77×, 38.24×. At 24 stages they were 11811.91×, 1655.22×, 814.18×, 122.16×. Empty cursors skip projection, so their ratios are especially sensitive to tiny candidate times. Changed input still pays for new history, card contents and handoffs. The selected stage card and the identity section remained mounted through all four cases on B and C. Closing the drawer returned keyboard focus to the current card. A attempted to focus a detached card in every case.
+
+Set `CHROME` to a Chrome or Chromium executable with headless support. The last command checks the saved run without starting a browser.
+
+```sh
+git worktree add --detach reports/local/board-base 3407f4b1374114ec38d0a0dfaf5deb6d8f02a701
+python3 scripts/paired_studio.py reports/local/board.json --base reports/local/board-base --browser "$CHROME"
+python3 scripts/paired_studio.py reports/performance-audit/studio-board-2026-12-29/browser.json
+```
+
+## Compiled prompt templates
+
+The earlier Linux report above describes a previous revision. This comparison uses the same `PromptCostProbe` through `PromptRenderProbe`. Each operation admits one new final transcript, evicts the oldest, renders the prompt and checks the entire expected string. The input has 32 characters and a unique segment ID. The three configurations omit history, render all retained turns or fit a 256-character prompt. The teardown checks the final window, eviction count and reset. Construction and initial seeding are outside the timed operation.
+
+Baseline `04b1ea4` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/prompt-template-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `32-none` | 975.48 [969.07–989.15] | 115.96 [113.73–119.26] | 8.41× [8.23–8.54] | 2248.04 → 600.01 |
+| `32-full` | 5569.79 [5479.06–5757.77] | 852.72 [841.43–871.86] | 6.53× [6.49–6.61] | 14700.26 → 3565.37 |
+| `32-trimmed` | 2516.71 [2462.56–2587.81] | 178.62 [173.71–189.61] | 14.09× [13.81–14.32] | 5408.12 → 864.01 |
+| `256-none` | 989.88 [975.33–1023.70] | 124.08 [120.58–130.19] | 7.98× [7.88–8.10] | 2248.05 → 600.01 |
+| `256-full` | 29281.23 [28664.66–30304.85] | 5508.79 [5403.70–5785.79] | 5.32× [5.27–5.41] | 83785.38 → 25152.26 |
+| `256-trimmed` | 2715.54 [2692.71–2741.77] | 186.09 [181.81–198.03] | 14.60× [14.29–14.77] | 7200.13 → 864.01 |
+| `10000-none` | 1146.66 [1127.67–1168.42] | 126.99 [124.18–130.93] | 9.03× [8.89–9.20] | 2248.09 → 600.01 |
+| `10000-full` | 928841.63 [920064.63–962549.22] | 189613.21 [184850.03–202000.41] | 4.90× [4.84–4.97] | 2824746.06 → 949646.50 |
+| `10000-trimmed` | 15208.74 [15065.48–15427.85] | 188.61 [184.65–195.57] | 80.63× [80.04–81.08] | 85153.18 → 904.01 |
+
+The processor owns transcript admission and interruption. Its immutable template parses placeholders once, checks the expanded fixed and transcript lengths using 64-bit arithmetic and fills one output builder. Only complete lines in the newest suffix that fits all history occurrences are collected. A full history still costs work proportional to the output. The 256-character case improved by 14.60× at 256 turns and 80.63× [80.04–81.08] at 10000 turns. In the latter case allocation fell from 85153 to 904 B/op. With all 10000 turns present in the output the ratio was 4.90× and allocation changed by 2759 → 927 KiB/op. These measurements include exact output comparison and exclude model inference.
+
+```sh
+git worktree add --detach reports/local/prompt-base 04b1ea4109c6a2c238fa4c575cf0c529adbd705d
+(cd reports/local/prompt-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/prompt.json --base reports/local/prompt-base --collect prompt
+python3 scripts/paired_workload.py reports/performance-audit/prompt-template-2026-12-29/paired.json
+```
+
+## Activity journal pages
+
+`JournalPageProbe` starts with 1024 synthetic events. It measures one append, empty polling at the latest cursor, repeated first-page reads, alternating two cursors, a moving 128-event page after one append and a reader competing with four sessions that each append 16 events. The concurrent case includes two barriers and all 64 appends per operation. Page shape is checked during measurement. Each iteration verifies sequence, string timestamps, cursor, gap status and the final tail. A sixth iteration that includes teardown is archived separately. These are in-process journal calls without HTTP or browser work.
+
+Baseline `0169a35` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/activity-journal-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `append` | 37.63 [34.95–40.92] | 35.81 [33.81–38.52] | 1.05× [1.00–1.08] | 128.05 → 104.04 |
+| `idle` | 487.92 [471.94–499.54] | 16.53 [15.84–18.44] | 29.54× [28.46–30.97] | 1600.68 → 0.02 |
+| `repeat` | 119038.38 [116093.87–122713.74] | 15.56 [15.04–16.44] | 7655.63× [7332.32–7891.30] | 698232.69 → 0.04 |
+| `alternating` | 119692.09 [110700.04–132689.12] | 87791.96 [79665.20–99274.10] | 1.37× [1.23–1.46] | 698553.47 → 556015.97 |
+| `rolling` | 126848.28 [115209.42–160822.26] | 86631.52 [82280.14–93397.08] | 1.47× [1.34–1.59] | 700580.37 → 559459.23 |
+| `concurrent` | 186885.15 [165730.37–205778.02] | 140548.07 [124686.53–151844.94] | 1.33× [1.24–1.45] | 710173.16 → 567211.48 |
+
+A reader snapshots page metadata and at most 128 immutable event references under the journal monitor. The JSON encoder runs after unlocking. Ring entries retain the existing immutable frame description. The same 16 fields are serialized into each flat JSON event, with different property ordering. The journal retains at most one encoded page, invalidates it on every append and drops a superseded encoding on publication. The idle and repeat cases measure reuse. Alternating cursors and active writers pay encoding costs. Alternating cursors and a changing page measured 1.37× and 1.47×. A moving page used 684 → 546 KiB/op. The synchronized writer/reader batch measured 1.33× [1.24–1.45]. Append alone took 37.63 → 35.81 ns/op (1.05× [1.00–1.08]). Repeated requests at the same cursor return a cached string. Their 7655.63× ratio excludes copying the string to a socket. The sixth interval lacked normalized allocation in 0 of 72 forks. All five pre-teardown values were present on both sides.
+
+The first [flat-copy version](../reports/performance-audit/activity-journal-2026-12-29/flat.json) copied six frame attributes into each event and measured 0.94× for append. Two independent 24-fork comparisons used that version as their baseline and the same `journal-write` subset with the settings above. [Checking for a non-null cache](../reports/performance-audit/activity-journal-2026-12-29/invalidate.json) before clearing it measured 0.94× for append and 0.93× for the moving page. We kept the unconditional clear. [Sharing the description](../reports/performance-audit/activity-journal-2026-12-29/description.json) measured 1.07× and 0.96× respectively. It reduces append allocation by 24 B/op while keeping one small description reachable per distinct event until eviction. The main table measures the final layout directly against A.
+
+```sh
+git worktree add --detach reports/local/journal-base 0169a354c0ce36c3d4e1d6da9b70a5432c58f68c
+(cd reports/local/journal-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/journal.json --base reports/local/journal-base --collect journal
+python3 scripts/paired_workload.py reports/performance-audit/activity-journal-2026-12-29/paired.json
+```
+
+## Bounded SSE line parsing
+
+`SseStreamProbe` opens a synthetic response, decodes strict UTF-8, assembles events, parses JSON, checks every emitted delta in order and requires `[DONE]`. Each operation processes a complete response. The one-event case has a single ASCII delta. The next four cases have 128 events with ASCII, Unicode and CR, seven-byte fragments and CRLF, or two data lines per event. Each long-input case contains eight deltas and either a 32 KiB comment per event or 16 KiB of text per event. Divide B/op by each event count for amortized allocation. This benchmark excludes HTTP, provider wait and model generation.
+
+Baseline `94d921a` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/sse-stream-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 1989.23 [1942.88–2023.73] | 1212.44 [1158.91–1254.62] | 1.64× [1.57–1.72] | 27776.02 → 26877.35 |
+| `ascii` | 129358.13 [125551.49–134387.35] | 47953.50 [44569.63–49014.76] | 2.70× [2.64–2.80] | 314361.53 → 246432.57 |
+| `unicode-cr` | 140839.05 [127453.97–175429.03] | 56900.46 [52719.70–59079.77] | 2.48× [2.27–2.65] | 392177.66 → 265000.67 |
+| `fragmented` | 156692.66 [147123.31–169008.73] | 71628.67 [67503.15–75767.60] | 2.19× [2.00–2.36] | 391145.85 → 265000.85 |
+| `multiline` | 154803.27 [146267.57–165661.79] | 48701.12 [42829.48–54533.99] | 3.18× [3.06–3.28] | 347273.82 → 246456.57 |
+| `comment-32k` | 3513642.91 [3147169.82–4488444.30] | 116136.83 [112211.11–126495.85] | 30.37× [25.84–34.22] | 899449.62 → 40862.70 |
+| `payload-16k` | 1714932.57 [1650334.99–1807865.16] | 196700.64 [189617.26–209749.07] | 8.72× [8.42–9.12] | 1010762.94 → 433026.33 |
+
+The reader owns delimiter state across chunks. A CR terminates the line immediately. It counts ignored comments without copying them, reads complete lines in place and reuses one bounded array for split fields. The lexer checks line and combined event limits. The chat parser retains JSON, delta emission and completion. One delta measured 1.64× [1.57–1.72]. For 128 deltas the ASCII, Unicode CR and fragmented cases measured 2.70×, 2.48× [2.27–2.65] and 2.19×. With long comments and large text the ratios were 30.37× and 8.72×. Large text used 987 → 423 KiB/op. A separate loopback run of `SseCrStreamingSoakIT` on each revision required each of 6000 Unicode deltas before the next producer write over 60 seconds, a single turn boundary, and completion before producer EOF. Both passed. These checks establish delivery and ordering. The producer controls the rate.
+
+The [first candidate](../reports/performance-audit/sse-stream-2026-12-29/initial.json) joined split lines with a new builder for each field. It measured 13.39× for long comments but increased allocation, 878 → 1182 KiB/op. The final table compares the bounded lexer directly to the same baseline. Counting comments in place changed that result to 878 → 40 KiB/op. The two experiments used 84 fresh JVMs each.
+
+```sh
+git worktree add --detach reports/local/sse-base 94d921a70b561d84ac01f454af7c5a39eba804d3
+(cd reports/local/sse-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/sse.json --base reports/local/sse-base --collect sse
+python3 scripts/paired_workload.py reports/performance-audit/sse-stream-2026-12-29/paired.json
+```
+
+## Whole-frame PCM energy decisions
+
+`VadFrameProbe` resets the detector before each prebuilt 16 kHz mono PCM16 frame. It verifies the onset decision against the original normalized sum, event order and identity of the forwarded audio. Sizes are 640, 3840 and 32000 bytes (20, 120 and 1000 ms). Quiet samples have magnitude below 64. Active samples range from 4096 to 20479 with deterministic random signs. Tail cases have active samples only in the last tenth. Near-threshold samples have magnitude 656. The threshold is 0.02. This measures synthetic frame decisions after reset. It excludes frame construction, microphone capture, transport, recognition quality and waiting for the PCM frame to arrive.
+
+Baseline `e10c602` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/pcm-energy-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `quiet-640` | 256.62 [249.39–260.77] | 147.95 [146.13–149.63] | 1.73× [1.72–1.76] | 0.00 → 0.00 |
+| `active-640` | 258.88 [253.47–262.80] | 6.61 [6.52–6.78] | 39.19× [38.71–39.49] | 0.00 → 0.00 |
+| `tail-640` | 257.38 [251.41–262.12] | 148.85 [146.30–154.53] | 1.73× [1.70–1.75] | 0.00 → 0.00 |
+| `quiet-3840` | 1712.09 [1660.35–1753.99] | 784.94 [771.26–810.81] | 2.18× [2.16–2.20] | 56.02 → 0.01 |
+| `active-3840` | 1709.39 [1672.68–1746.54] | 6.65 [6.56–6.73] | 257.17× [254.41–260.72] | 56.02 → 0.00 |
+| `tail-3840` | 1719.10 [1674.91–1763.54] | 715.72 [703.10–730.18] | 2.40× [2.38–2.42] | 56.02 → 0.01 |
+| `quiet-32000` | 14385.20 [14078.68–14692.24] | 6400.29 [6317.10–6485.11] | 2.25× [2.23–2.27] | 56.17 → 0.07 |
+| `active-32000` | 14419.03 [14064.70–15030.72] | 35.07 [34.42–36.33] | 411.16× [401.17–417.78] | 72.17 → 0.00 |
+| `tail-32000` | 14391.98 [14021.41–14688.17] | 5827.44 [5695.31–6015.84] | 2.47× [2.45–2.49] | 63.25 → 0.07 |
+| `near-32000` | 14453.32 [14015.37–14864.10] | 6435.19 [6303.69–6565.29] | 2.25× [2.21–2.31] | 63.18 → 0.07 |
+
+The squared sum of at most 8388608 PCM16 samples is at most 2 to the power of 53 and is exactly representable as a double. A packed read supplies four signed samples at a time. Each square is widened before summation. After the first 8 samples and every subsequent batch of up to 64, the detector checks partial sums against the denominator for the entire frame and confirms with the original inclusive RMS test. More samples cannot decrease the sum. Larger frames preserve sequential floating-point summation. Active frames measured 39.19× [38.71–39.49], 257.17× [254.41–260.72] and 411.16× [401.17–417.78] in increasing size order. Quiet frames at the shortest and longest sizes measured 1.73× [1.72–1.76] and 2.25× [2.23–2.27]. In the longest frame, activity confined to the tail measured 2.47× [2.45–2.49] and the near-threshold control measured 2.25× [2.21–2.31]. The largest gain requires enough early energy relative to the entire frame. The decision occurs after receipt of the full immutable frame.
+
+The [first candidate](../reports/performance-audit/pcm-energy-2026-12-29/initial.json) checked every 32 samples. It measured 15.12× and 1.70× for active and quiet 20 ms frames, 100.08× for 120 ms active frames and 448.58× for 1000 ms active frames. The revised batches favor the shorter active inputs. The first candidate had the higher mean ratio for 1000 ms active frames. The two experiments used 120 fresh JVMs each with the same baseline and probe. The table compares the revised batching directly to that baseline.
+
+```sh
+git worktree add --detach reports/local/vad-base e10c602fcd17cfebcb5d967c4a497caaa977338d
+(cd reports/local/vad-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/vad.json --base reports/local/vad-base --collect vad
+python3 scripts/paired_workload.py reports/performance-audit/pcm-energy-2026-12-29/paired.json
+```
+
+## Buffered provider responses
+
+`ResponseBytesProbe` opens a bounded synthetic response, reads the complete body, checks every byte and EOF and closes the response. The fixed cases provide an exact length to B. Chunked cases provide no length and return at most 4096 bytes per read. The fragmented case returns at most seven. Names give payload size in bytes. One 8 MiB budget applies per response. The test excludes HTTP parsing, scheduling, provider time, JSON decoding and immutable audio construction.
+
+Baseline `264a70d` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/buffered-response-2026-12-29/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `fixed-96` | 323.71 [318.08–328.37] | 30.55 [30.08–31.22] | 10.60× [10.53–10.68] | 8592.00 → 224.00 |
+| `fixed-640` | 473.55 [470.63–477.88] | 55.60 [53.75–57.64] | 8.52× [8.33–8.78] | 9680.01 → 768.00 |
+| `fixed-48000` | 9387.19 [9163.55–9677.92] | 2688.35 [2605.86–2795.94] | 3.49× [3.47–3.53] | 179328.11 → 48128.03 |
+| `fixed-1048576` | 175001.60 [172366.18–185788.46] | 100907.88 [100474.84–101550.16] | 1.73× [1.71–1.78] | 3146050.06 → 2031809.19 |
+| `chunked-96` | 324.26 [317.09–337.60] | 65.54 [64.34–66.75] | 4.95× [4.87–4.99] | 8592.00 → 752.00 |
+| `chunked-48000` | 8519.91 [8344.53–8636.54] | 7705.41 [7659.39–7763.57] | 1.11× [1.09–1.12] | 183440.10 → 178816.09 |
+| `chunked-1048576` | 150477.95 [149058.32–156010.27] | 103023.95 [102443.05–103350.27] | 1.46× [1.45–1.48] | 3150161.78 → 2096945.22 |
+| `fragmented-8192` | 10591.40 [10482.66–10893.22] | 7850.23 [7780.13–7943.20] | 1.35× [1.34–1.36] | 33024.12 → 16064.09 |
+
+Only speech and transcription materialize complete responses. An initial reservation is capped at 65536 bytes and grows only after receiving further data. A length hint cannot suppress the EOF check, truncate a response or override the byte limit. Both bulk reads and the extra byte check must still pass the interruption and deadline checks after EOF. Streaming chat keeps its incremental reader. Fixed 96-byte and 48000-byte responses measured 10.60× [10.53–10.68] and 3.49× [3.47–3.53]. Allocation for the latter was 179328 → 48128 B/op. At 1 MiB, fixed and chunked cases measured 1.73× [1.71–1.78] and 1.46× [1.45–1.48]. The 96-byte chunked case measured 4.95× [4.87–4.99] and seven-byte fragments measured 1.35× [1.34–1.36].
+
+```sh
+git worktree add --detach reports/local/response-base 264a70de019a56bfd99a239c0db4dc8c490352d6
+(cd reports/local/response-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/response.json --base reports/local/response-base --collect response
+python3 scripts/paired_workload.py reports/performance-audit/buffered-response-2026-12-29/paired.json
+```
+
+## Session construction and transport timers
+
+On `4a3342e` (A) factories ran on the Netty event loop after upgrade. Four of five initial socket tests failed with a blocked factory. Idle timeout, ping, drain timeout, reset during startup and transport shutdown must be able to progress. B moves construction onto the existing owner worker and uses the same bounded queue from the start. No extra executor or staging buffer is required. Both versions preflight synchronously before bind. The registry still serializes factory calls in this comparison.
+
+The [measurements and hashes](../reports/performance-audit/session-assembly-2026-12-29/paired.json) cover the two packaged server JARs and a common `SessionRoundTrip` client. Every operation opens TCP, checks HTTP upgrade and a tagged pong, checks the precise text and `end` echoes and close `1000`, then checks all server gauges returned to zero and each created stage closed exactly once. Release polling parks for 25 µs between checks. `one`, `four` and `sixteen` count identity stages. `delay` adds one synthetic 5 ms sleep to construction of a single stage. The first table covers that entire exchange. The second stops at the verified pong, including connection setup.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server startup.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 769.12 [753.79–785.36] | 779.94 [739.10–822.45] | 0.99 [0.95–1.04] | 735.18 → 749.24 | 1408.78 → 1416.57 | 1974.48 → 2021.11 | 46.17 → 46.18 | 53.90 → 52.70 |
+| `four` | 789.23 [747.91–857.07] | 781.55 [749.19–822.74] | 1.01 [0.95–1.07] | 736.15 → 743.43 | 1993.83 → 1422.83 | 2017.15 → 1997.65 | 47.53 → 47.56 | 53.64 → 53.48 |
+| `sixteen` | 766.53 [732.32–795.26] | 783.51 [745.61–814.09] | 0.98 [0.96–1.00] | 737.53 → 751.69 | 1469.71 → 1671.90 | 2174.19 → 2160.45 | 53.48 → 53.34 | 54.07 → 53.34 |
+| `delay` | 8737.21 [8649.77–8840.83] | 8814.93 [8735.30–8869.66] | 0.99 [0.99–0.99] | 8827.64 → 8752.68 | 13605.13 → 12038.01 | 4631.46 → 4517.81 | 46.18 → 46.10 | 61.46 → 55.38 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 486.73 [464.96–511.21] | 498.38 [448.60–535.92] | 0.98 [0.90–1.07] | 993.31 → 955.85 |
+| `four` | 499.42 [464.53–547.69] | 498.41 [463.36–543.38] | 1.00 [0.91–1.07] | 1341.71 → 972.50 |
+| `sixteen` | 480.42 [450.30–517.85] | 501.44 [460.70–533.53] | 0.96 [0.91–1.00] | 1061.37 → 1199.15 |
+| `delay` | 8184.89 [8070.85–8298.52] | 1177.02 [1105.88–1214.21] | 6.96 [6.82–7.09] | 12507.06 → 3546.36 |
+
+With the synthetic delay the first heartbeat improved 6.96×. The full exchange still waits for construction and took 78 µs longer on average. For sixteen cheap stages the full mean rose 17 µs and P99 rose 202 µs. The change keeps the event loop responsive to timers and control frames. No general throughput gain follows from these results. Separate JFR runs of the entire sixteen-stage process yielded only 7 and 6 CPU samples, too few for attribution. Byte arrays led sampled allocations in both. There were 3 and 2 GC pauses totaling 14.30 and 3.48 ms, including startup.
+
+```sh
+git worktree add --detach reports/local/assembly-base 4a3342e2de3c5106be9d1d5297dfe484a9e2bfcd
+(cd reports/local/assembly-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/assembly.json --base reports/local/assembly-base --collect assembly
+python3 scripts/paired_transport.py reports/performance-audit/session-assembly-2026-12-29/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
 | --- | --- | --- |
 | Session/async invocation allocation | [Session dispatch](../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) still uses captured continuations and scoped sinks. The direct-only representation change above leaves that path unchanged; samples alone do not give allocation per operation. | Matching raw/envelope external-callback probes with bounded work, cancellation, generation fences and reference release, plus paired time/allocation evidence. Do not extend the direct result to these paths; media construction also needs a separate probe. |
-| Generation validity reads | [Session validity](../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) takes the session lock at each stage boundary and final output. | Contended multi-submitter and bounded-inflight tests, paired CPU/latency/allocation evidence. A published per-generation ticket is an experiment; ordinary unsynchronized field reads cannot replace cancellation fencing. |
 | Outbound wire representations | [Frame encoding](../ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java) creates a JSON tree, Base64 data and a string before the [transport](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) measures UTF-8 bytes and creates the network frame. | Isolate text/audio/image encoding before trying an internal byte-oriented path. Preserve public encoding, Unicode, exact byte limits, ordering and buffer release. Keep immutable input snapshots. |
-| Activity journal lock scope | [Journal reads](../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java) serialize a whole event page while holding the same monitor used by traced writers. | Multi-session append plus concurrent pagination, exact cursor/gap checks and bounded immutable event snapshots. Measure observation-enabled workloads separately from default sessions. |
 | Transcription request copies | [Transcription buffering](../ominicat-providers/src/main/java/io/ominicat/providers/TranscriptionFactory.java) copies PCM through temporary chunks, accumulation, WAV and multipart materialization. Source inspection identifies at least six payload-length copies before upload, excluding growth, immutable input construction and HTTP internals. This is a copy count, not measured allocation or RSS. | Separate append, WAV and complete request construction with exact byte oracles, stream isolation, interruption and near-limit inputs. Preserve defensive ownership. |
-| SSE parsing | [Chat parsing](../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java) performs character scanning, line/event assembly and JSON-tree parsing for streamed text. | In-memory UTF-8 event fixtures with fragmented reads, per-event allocation and first-event delivery. Retain strict decoding, limits, cancellation, CR handling and the explicit completion marker. |
-| Parallel result copies and flush batching | [Branch joining](../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java) copies a private reference buffer; transport flushes each output. | Measure these separately. Reference transfer can retain excess capacity; flush batching can worsen single-frame tail latency. Preserve all-success ordered joins, deadlines and per-frame transport reservations. |
+| Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
 
 ## Acceptance and follow-up
 

@@ -6,12 +6,11 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,13 +36,13 @@ public final class ParallelProcessor implements Processor {
             }
         }
     }
-    private record Joined(int index, List<Frame> frames) { }
+    private static final Frame[] EMPTY = new Frame[0];
     private record Owned(Branch branch, ReentrantLock lock) { }
 
     private final List<Owned> branches;
     private final long timeoutNanos;
     private final int maximumFrames;
-    private final ExecutorService executor;
+    private final WorkerThreads.TaskExecutor executor;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     /**
@@ -86,42 +85,69 @@ public final class ParallelProcessor implements Processor {
         Objects.requireNonNull(frame, "frame");
         Objects.requireNonNull(next, "next");
         if (closed.get()) throw new IllegalStateException("parallel processor is closed");
-        CompletionService<Joined> completed = new ExecutorCompletionService<>(executor);
-        List<Future<Joined>> tasks = new ArrayList<>();
-        List<List<Frame>> results = new ArrayList<>();
-        for (int i = 0; i < branches.size(); i++) results.add(null);
         long started = System.nanoTime();
+        var completed = new ArrayBlockingQueue<BranchTask>(branches.size());
+        var tasks = new ArrayList<BranchTask>(branches.size());
         try {
-            for (int index = 0; index < branches.size(); index++) {
-                final int position = index;
-                tasks.add(completed.submit(() -> runBranch(position, frame)));
+            for (Owned owned : branches) {
+                remaining(started);
+                var task = new BranchTask(() -> runBranch(owned, frame, started), completed);
+                executor.execute(task);
+                tasks.add(task);
             }
-            for (int remaining = branches.size(); remaining > 0; remaining--) {
-                long budget = timeoutNanos - (System.nanoTime() - started);
-                if (budget <= 0) throw new TimeoutException("parallel branches exceeded their shared deadline");
-                Future<Joined> finished = completed.poll(budget, TimeUnit.NANOSECONDS);
-                if (finished == null) throw new TimeoutException("parallel branches exceeded their shared deadline");
-                Joined result;
-                try { result = finished.get(); }
+            // Observe failures in completion order. Nothing escapes until every branch succeeds.
+            for (int i = 0; i < tasks.size(); i++) {
+                BranchTask finished = completed.poll(remaining(started), TimeUnit.NANOSECONDS);
+                if (finished == null) throw expired();
+                remaining(started);
+                try { finished.get(); }
                 catch (ExecutionException failure) { throw branchFailure(failure.getCause()); }
-                results.set(result.index(), result.frames());
             }
-            for (List<Frame> result : results) {
-                for (Frame emitted : result) {
+            for (BranchTask task : tasks) {
+                for (Frame emitted : task.get()) {
                     if (closed.get()) throw new CancellationException("parallel processor closed during join");
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedException("parallel join interrupted");
                     next.accept(emitted);
                 }
             }
         } finally {
-            for (Future<Joined> task : tasks) if (!task.isDone()) task.cancel(true);
+            for (BranchTask task : tasks) if (task.cancel(true)) executor.removeQueued(task);
         }
     }
 
-    private Joined runBranch(int position, Frame frame) throws Exception {
-        Owned owned = branches.get(position);
-        owned.lock().lockInterruptibly();
+    private long remaining(long started) throws TimeoutException, InterruptedException {
+        if (Thread.interrupted()) throw new InterruptedException("parallel processing interrupted");
+        long budget = timeoutNanos - (System.nanoTime() - started);
+        if (budget <= 0) throw expired();
+        return budget;
+    }
+
+    private static TimeoutException expired() {
+        return new TimeoutException("parallel branches exceeded their shared deadline");
+    }
+
+    // Queue the same object we cancel. An outer completion-service wrapper could
+    // otherwise keep a cancelled request in the executor queue after timeout.
+    private static final class BranchTask extends FutureTask<Frame[]> {
+        private ArrayBlockingQueue<BranchTask> completed;
+
+        BranchTask(Callable<Frame[]> action, ArrayBlockingQueue<BranchTask> completed) {
+            super(action);
+            this.completed = completed;
+        }
+
+        // At most one completion per branch and exactly that many available slots.
+        @Override protected void done() {
+            var queue = completed;
+            completed = null;
+            queue.add(this);
+        }
+    }
+
+    private Frame[] runBranch(Owned owned, Frame frame, long started) throws Exception {
+        if (!owned.lock().tryLock(remaining(started), TimeUnit.NANOSECONDS)) throw expired();
         try {
+            remaining(started);
             if (closed.get()) throw new CancellationException("parallel processor closed");
             List<Frame> output = new ArrayList<>();
             SynchronousSink invocation = new SynchronousSink(emitted -> {
@@ -133,7 +159,8 @@ public final class ParallelProcessor implements Processor {
             });
             try { owned.branch().processor().process(frame, invocation); }
             finally { invocation.invalidate(); }
-            return new Joined(position, List.copyOf(output));
+            // No branch has access to the private result array after sink retirement.
+            return output.toArray(EMPTY);
         } catch (Exception failure) {
             throw new Exception("parallel branch '" + owned.branch().name() + "' failed", failure);
         } finally { owned.lock().unlock(); }
@@ -160,7 +187,10 @@ public final class ParallelProcessor implements Processor {
 
     @Override public void close() throws Exception {
         if (!closed.compareAndSet(false, true)) return;
-        executor.shutdownNow();
+        // A task removed before execution must still notify its waiting parent.
+        for (Runnable discarded : executor.shutdownNow()) {
+            if (discarded instanceof BranchTask task) task.cancel(false);
+        }
         Throwable failure = null;
         for (int index = branches.size() - 1; index >= 0; index--) {
             Owned owned = branches.get(index);

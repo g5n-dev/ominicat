@@ -38,6 +38,12 @@ Before forwarding `Control(END)`, the stage emits an `EvaluationFrame`. Setting 
 
 Policy matching is literal, case-insensitive, speaker-specific and confined to the retained window. Commas separate configured phrases; use the Java API for phrases containing commas. Each phrase option accepts up to 64 distinct entries. The optional question-ratio rule counts turns containing `?` or `？`; it is a punctuation heuristic. Rule scores range from zero to one. The aggregate is the mean of applicable scores. A missing target speaker or empty rule list produces `score: null`, rather than a passing score. Evidence includes up to eight excerpts per rule, speaker labels and transcript intervals.
 
+A phrase rule stops after collecting its first eight matching turns. The question ratio still uses all turns of the target speaker. The window reuses a single immutable snapshot while unchanged. New commits, reset and validated restore replace or invalidate it. Every evaluation that includes user code still calls every configured rule with the complete snapshot.
+
+With `evaluateOnTurnEnd` enabled and 1 to 129 built-in rules only, a second evaluation can build a per-session index. It retains one reference per turn slot and up to one membership bit per rule and slot, plus disjoint duration totals by speaker. A new report refreshes only the turns added since the preceding evaluation and locates the first eight matching excerpts in arrival order. All retained questions count towards the ratio. Overlapping or out-of-order intervals use the complete interval union until they leave the window. Successful restore discards the index. A rejected restore preserves it. The first evaluation and larger Java rule sets follow the full snapshot path.
+
+Phrase searches preserve the first match under the JDK literal matcher with `CASE_INSENSITIVE` and `UNICODE_CASE`. This includes Unicode equivalents such as the Kelvin sign for K. Offsets refer to the original text. See [literal search measurements](../docs/performance-audit.md#literal-search-and-index-construction) for the first two reports after loading history.
+
 Evidence excerpts keep at most 180 UTF-16 content units plus two optional ellipses. For well-formed input, cropping moves split surrogate-pair boundaries inward to retain complete Unicode code points; it does not expand the original window or define grapheme boundaries. Attribution and the whole turn's media interval remain unchanged.
 
 `EvaluationFrame.policyVersion` is the caller-supplied policy configuration label. `retainedTurns` and `evictedTurns` make the bounded scope explicit. Preserve the application version, configuration and input transcripts externally if evaluations must be reproduced later.
@@ -68,6 +74,8 @@ stages:
 `prompt-template` retains final transcripts from all speakers. Only transcripts entering this stage enter its history; downstream model replies are not fed back automatically. The default voice pipeline therefore does not maintain a complete user/assistant message history. Each new final transcript from `inputSpeaker` is consumed and replaced by one `Frame.Text` prompt; duplicate finals from that speaker emit nothing. Other frames, including partial transcripts and other speakers' transcripts, pass through. Placeholders are replaced in one pass, so transcript text containing `{{role}}`, dollar signs or backslashes stays literal data.
 
 Supported variables are `role`, `context`, `instruction`, `transcript`, `speaker` and `history`. Unknown variable names fail when the stage is created. History uses `speaker: text` lines. It drops the oldest complete lines when necessary to fit `maxPromptChars`; a latest turn or static template that cannot fit causes an explicit error. `Processor.onInterrupt()` clears prompt history and deduplication state at the serialized session interruption boundary. The evaluator retains its committed transcript window across an interruption.
+
+The template is compiled once per processor. The character limit counts UTF-16 code units. All occurrences of `history` receive the same suffix, with space budgeted for every occurrence. Values are inserted literally. Fixed content and `transcript` expansions are checked before rendering. A failed render retains the committed segment in the same way as other final transcripts.
 
 ## Java extension points
 

@@ -278,7 +278,7 @@ def bounded():
 def locking():
     p = Plate('locking-boundaries.svg', 1310, '04 / LOCKING', 'Locks guard state. Workers own execution.',
               'Independent synchronization boundaries; one owner worker per session.',
-              'Submitters, lifecycle callers and asynchronous emitters use the session ReentrantLock to update a bounded FIFO, generation and handles. Processor, output and cancellation calls run after this lock is released. Registry, observation, HTTP body and transport locks have separate scopes; this is not a lock-free runtime.')
+              'Submitters, lifecycle callers and asynchronous emitters use the session ReentrantLock to update a bounded FIFO, generation and handles. Processor, output and cancellation calls run after this lock is released. The WebSocket output lock orders generation invalidation against write submission. The interrupt acknowledgment enters the Netty task queue after previously submitted writes.')
     p.text(56, 197, 'CONCURRENT CALLERS', 13, MUTED, 700, spacing=1.5)
     entries = ((224, 'Application / driver', ('trySubmit(frame) / submit(...)',), TEAL),
                (348, 'External callback', ('tryEmit / complete / fail',), BLUE),
@@ -288,11 +288,11 @@ def locking():
         p.path(f'M406 {y+48}H462', color)
         p.port(406, y+48, color)
     p.box(462, 224, 922, 344, '#112b32', '#3e8f85', 18)
-    p.text(488, 263, 'PipelineSession · ReentrantLock + Condition', 27, TEXT, 700)
+    p.text(488, 263, 'PipelineSession · ReentrantLock + 2 Conditions', 27, TEXT, 700)
     p.pill(1302, 239, 58, 'Ls')
     p.node(488, 294, 414, 113, 'Admission + FIFO', ('State / generation / queue', 'Atomic check-and-enqueue decisions'), TEAL, 22, 17)
     p.node(926, 294, 432, 113, 'Async bookkeeping', ('Active handles / cancellation queue', 'Metrics and lifecycle signals'), BLUE, 22, 17)
-    p.text(488, 446, 'Condition waits release Ls; wakeups recheck state and capacity.', 19, MUTED)
+    p.text(488, 446, 'Separate waits for work and capacity. One freed slot signals one producer.', 19, MUTED)
     p.text(488, 479, 'trySubmit / tryEmit skip capacity waiting; lock acquisition may still wait.', 18, MUTED)
     p.text(488, 535, 'Ls ends before stage calls, output, cancellation actions and cleanup.', 20, TEAL, 700)
     p.path('M922 568V628')
@@ -300,24 +300,24 @@ def locking():
 
     p.box(56, 628, 1328, 226, PANEL, LINE, 18)
     p.text(80, 668, 'ONE OWNER WORKER', 14, TEAL, 700, spacing=1.5)
-    p.text(428, 668, 'Stage entry and final output each check the originating generation.', 19, MUTED)
-    nodes = ((80, 260, 'valid(g)', ('Check under Ls', 'Then release Ls')),
+    p.text(428, 668, 'Stage entry and sink entry check the originating generation.', 19, MUTED)
+    nodes = ((80, 260, 'valid(g)', ('Read volatile generation', 'No need to reacquire Ls')),
              (380, 300, 'Processor call', ('Run user code outside Ls', 'Scoped synchronous emissions')),
              (720, 260, 'Next stage', ('Repeat generation check', 'Same owner worker')),
-             (1020, 340, 'FrameSink / transport', ('Output runs outside Ls', 'Separate transport accounting')))
+             (1020, 340, 'FrameSink / transport', ('Encode outside session lock', 'Then check at write submission')))
     for x, width, title, lines in nodes:
         p.node(x, 696, width, 106, title, lines, TEAL, 21, 16)
     for start, end in ((340, 380), (680, 720), (980, 1020)):
         p.path(f'M{start} 749H{end}')
-    p.text(80, 834, 'SynchronousSink: invocation thread only; invalidate and detach delegate in finally.', 18, BLUE)
+    p.text(80, 834, 'Synchronous stage sinks accept output only on their invocation thread.', 18, BLUE)
 
     p.text(56, 903, 'SEPARATE LOCK SCOPES', 13, MUTED, 700, spacing=1.5)
     p.node(56, 926, 420, 185, 'Registry monitor',
            ('create(): factory code inside', 'describe(): callback outside', 'Creation is separate from dispatch.'), AMBER, 23, 17)
     p.node(510, 926, 420, 185, 'Observation monitors',
-           ('EnvelopeStream → ObservedEmitter', 'Then Ls for callback admission', 'ActivityJournal.json() stays locked.'), BLUE, 23, 17)
+           ('EnvelopeStream → ObservedEmitter', 'Then Ls for callback admission', 'Journal encodes outside its lock.'), BLUE, 23, 17)
     p.node(964, 926, 420, 185, 'HTTP / transport',
-           ('HTTP body: separate stateLock', 'Netty output: outputLock + atomics', 'Output lock is per connection.'), AMBER, 23, 17)
+           ('HTTP body: separate stateLock', 'Netty output: outputLock + atomics', 'Serializes interrupt and write submission.'), AMBER, 23, 17)
     p.box(56, 1145, 1328, 65, INNER, LINE, 12)
     p.text(80, 1185, 'Outside Ls does not mean outside every lock. Built-in HTTP stages remain synchronous.', 21, MUTED)
     p.footer('04 / Scope is local to each lock; callback handoff is not output delivery',

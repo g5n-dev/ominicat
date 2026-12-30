@@ -54,12 +54,12 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "8974124ee409ab33e449d941b7e34fe9c535e766afb11fe69f8cf46c2c96fe4d"
+      "source_sha256": "85d6093c836842cb8d3e85ee7348c3ef07ec180a170207958f74fb995b441a93"
     },
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "178d99adbbdba06f01c3980d86f90cc7cc40011c23903eaba094dc0077da95ac"
+      "source_sha256": "8a353a61f42b430812094042bd62bf75c4539d7c600b1898f6f4e39f8f1bf66a"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "48dfddc59df12abb33f94f38461a22e93bde892c72cc2edc929e0e0e9e3cc8a0"
+      "source_sha256": "9afbb3859edb9d4605b6949549669763e6a92af329529ae9c4bea92f8a44270e"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,12 +89,12 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "2d565914ff8e23d53b6ece2a3be7d1fb051653b249b95498dd515bd1701c3572"
+      "source_sha256": "c486b4acb1a048a5399b1c585768759304957a54be9a571d14085fc14d171158"
     },
     {
       "source": "docs/performance.md",
       "translation": "docs/zh-CN/performance.md",
-      "source_sha256": "e93df220a31b746c83f0d7c9913a05ee285c6f1a4984aec7ed165ac3d5f4f861"
+      "source_sha256": "f243b75a5a6db3c68bb736824c5daccdcafddfb37e2d63269c165c35b59f9f4d"
     },
     {
       "source": "docs/plugin-capabilities.md",
@@ -104,22 +104,22 @@
     {
       "source": "docs/plugins.md",
       "translation": "docs/zh-CN/plugins.md",
-      "source_sha256": "527d6b5b13d76ec5d44ebf30f78745f256b21f08a9123a2d1c2dd1f848b7273d"
+      "source_sha256": "b69bbce7f315ae28956cbfc84fb57bf71eff913e2e760eed36d8b61243fba752"
     },
     {
       "source": "docs/protocol.md",
       "translation": "docs/zh-CN/protocol.md",
-      "source_sha256": "5e548c8e2c534e5eaf0b7c9faed8acd3fb83e682226f7938d2773b3e5e53ceae"
+      "source_sha256": "bbfe5ba043109ee0e1cd620659b7cf9f02e37610b71b873f107845280f96b49c"
     },
     {
       "source": "docs/scenario-coverage.md",
       "translation": "docs/zh-CN/scenario-coverage.md",
-      "source_sha256": "42cc43169a17a95b509a7920661f78ec2833d1e1756ccf0d629a80439f63e835"
+      "source_sha256": "a8736f4fe5ed891bbc83132d8fcf0f7159d4b41c312d792fa8aa38a376f112b0"
     },
     {
       "source": "docs/studio.md",
       "translation": "docs/zh-CN/studio.md",
-      "source_sha256": "7d016d317c6d70224e1e9d8c16ae9ed68cf969a1a6fdd351094a6ae711a44b94"
+      "source_sha256": "c456515e593ed690bd83ecca3f94b8dd916b9786fc736e4e5477e83e525b56be"
     },
     {
       "source": "docs/temporal-annotations.md",
@@ -139,7 +139,7 @@
     {
       "source": "ominicat-conversation/README.md",
       "translation": "docs/zh-CN/ominicat-conversation/README.md",
-      "source_sha256": "c8893fddfd6ad8b497f47e8c9e488c413c6ad9e59adcf15fd5dcb31df3274f6a"
+      "source_sha256": "24277f8f9982c7438143951d2550646906efe4712467848f3afc78d44d2f527e"
     },
     {
       "source": "ominicat-core/DEEP_VERIFICATION.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "9af843439a0247bf10a385e9b61588789b6e69c717ae80cebc4cd5c821c75e85"
+      "source_sha256": "6225e1bdf37295f40b099ec1aa73b4cbf9979b1603afcc1bbb212abf557e68c0"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",
@@ -584,7 +584,7 @@
     {
       "source": "validation/README.md",
       "translation": "docs/zh-CN/validation/README.md",
-      "source_sha256": "f54c0fc3be4bb972c688553bf40aa685ff9e4b1c3b79330dd8fb2cc9a91819ae"
+      "source_sha256": "0d1ecd48e01c9e66b352effaf24209ad8617d31c219052c7bb1445484e8e1ec8"
     }
   ]
 }

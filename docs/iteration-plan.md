@@ -26,10 +26,156 @@ This pass inspected kernel lifecycle and plugin creation, conversation policies 
 | Activity journal encoding under its append monitor | Performance candidate. Freeze cursor metadata and at most 128 immutable event references under the lock before encoding outside it; first establish concurrent append/page evidence and snapshot-overwrite regressions. |
 | Phrase rules scan after collecting eight evidence items | Performance candidate. Measure early/late/missing matches and mixed or absent target speakers with exact-result oracles before removing scans or temporary speaker lists. |
 | Media/request copies, codec representations and unchanged browser-page rerenders | Independent candidates. Require payload/byte-limit and cancellation fixtures or browser state/focus/scroll checks, plus measurements for each workload. |
-| Factory creation lock and kernel invocation allocation | Factory creation lock resolved: `create` now invokes the factory callback outside the registry monitor, matching `describe`, so a slow constructor no longer blocks registration, lookup or unrelated creation. Kernel invocation allocation remains a deferred experiment, still requiring the async/envelope/media baselines. |
+| Factory creation lock and kernel invocation allocation | Deferred experiments. Preserve old-factory serialization and lifecycle fences; first clarify the concurrency contract and collect the relevant async/envelope/media baselines. |
 | Open dependency and generated-image updates | Separate maintenance. Revalidate against current main; preserve archived report bytes and generated-image source bindings. A version upgrade alone is not evidence of a current vulnerability. |
 
 Only the excerpt repair is selected in this pass. Other candidates remain unimplemented; the live-provider trial still requires the explicit service configuration listed below. Before the repair, four of six initial unit tests and both positive wire tests failed. Java 17 coverage/SBOM verification then passed 350 tests with no failures, errors or skips, plus 512 runtime stress seeds; the final suite includes 12 new regression tests and 512 synthetic Unicode examples. See [PR #34](https://github.com/g5n-dev/ominicat/pull/34); all protected-main checks remain required at its current head.
+
+## WebSocket interruption ordering
+
+On `553ceb1`, a worker could pass the generation guard and enter JSON encoding before interruption, then submit the old output after acknowledgment. The loopback regression reproduced both a stale frame and a stale oversized output closing the socket with `1013` in observed and unobserved sessions. A separate event-loop fixture holds a previously submitted worker write and confirms acknowledgment follows it. The fix checks the active dispatch generation under the connection output monitor before budget rejection or write submission. The acknowledgment queues behind earlier writes on the Netty event loop. Previously queued acknowledgments also precede the close frame in normal drain and peer-close tests. Accepted `END` continues draining.
+
+Java 17 coverage/SBOM verification passed 434 tests and 512 stress seeds, including the worker scope and continuation fixtures. A same-host loopback smoke alternated baseline and candidate JARs in four fresh JVMs and validated 514,848 echo responses and resource drain. The candidate echo rate was lower and one fork had a higher p99. See the exact per-fork observations in the pull request. These local observations cover echo transport and guide regression checking. Linux archive results retain their original scope. See the [protocol](protocol.md#controls-cancellation-and-failure-events) and [WebSocket regressions](../ominicat-server/src/test/java/io/ominicat/server/OminiCatServerTest.java).
+
+For full-duplex voice, validate a bounded provider continuation adapter while another input remains admissible, then use a chunked PCM fixture to measure first audio, cancellation and resource release. A single ordered FIFO remains appropriate for this repair. Changes to scheduling priority need a workload that exhibits starvation and an ordering policy that preserves drain and capacity.
+
+## Session sink reference release
+
+The reference-release regression on `a187dac` reproduced retained processor and session references in both a synchronous session and a mixed session. The mixed fixture saves the synchronous sinks before the async stage and after continuation, joins the worker after logical completion, and holds the expired sinks strongly while checking weak reachability of the session, chain, stage state, output state, input and owner thread. A separate field check catches retained references independently of GC. The four regression cases fail on the baseline and pass when `finally` detaches the invocation graph. Java 17 coverage/SBOM verification passes 438 tests and 512 stress seeds. [Regression fixture](../ominicat-core/src/test/java/io/ominicat/core/SessionSinkRetentionTest.java)
+
+The local Java 17 check reused the same probe JAR with the two core JARs in 32 fresh JVMs. In that check, raw four-stage session allocation went from 448 to 528 B/op, raw continuation allocation went from 664 to 704 B/op, and envelope continuation allocation went from 1448 to 1488 B/op. The envelope session stayed at 1320 B/op. The patch prioritizes releasing the terminated graph and records the measured per-operation cost. A later allocation optimization must keep both reference-release oracles. This local result is scoped to synthetic single-outstanding work. The Linux archive predates the fix.
+
+## Session admission deadlines and contention
+
+On `fbfa5b0`, lock contention could block zero and timed submissions, a waiting frame could cross a session interruption, and caller interruption after a signal could still result in admission. The [admission regressions](../ominicat-core/src/test/java/io/ominicat/core/SessionAdmissionTest.java) cover all three cases, slot handoff after expiry, and generation checks under drain, close and async failure. Now `submit` has one monotonic budget for lock and capacity waits. Each free slot signals one producer. Lifecycle changes still wake all waiters.
+
+Java 17 coverage and SBOM verification passed 454 tests and 512 stress seeds. In [72 paired JVM forks](performance-audit.md#session-admission-under-contention), 384 writers sharing 1 slot averaged 109.61× with a range of 96.24–124.18×. Single-writer cases averaged 1.12–1.35×. Track the higher multi-writer P50 and allocation costs at greater capacity. The Java 25 build exposed a probe dependency on a counter available in specific Java 17 updates. The probe now checks the counter at runtime. The kernel matches the measured revision. The HTTP adapter owns the independent read-idle and whole-body policies described below.
+
+## HTTP body idle deadlines and reset
+
+Chat, transcription and speech share optional `bodyIdleTimeoutMillis`, disabled by default at `0`. Timing starts on an unmet read. Each positive byte read renews the next read's budget. Empty batches never renew it and chunks require no new timer task. The existing `timeoutSeconds` limits still apply separately to the request and whole body. WebSocket inbound idle time follows incoming connection activity only. See the [configuration](configuration.md) and [regressions](../ominicat-providers/src/test/java/io/ominicat/providers/ResponseIdleTimeoutTest.java).
+
+Java 17 coverage and SBOM verification passed 468 tests and 512 stress seeds. Loopback checks cover byte progress, stall, hard expiry, recovery after idle expiry, same-socket reuse after interruption, heartbeat renewal and admission release after silence. A separate sustained run checked 6000 CR-delimited SSE events in order before EOF. The [paired deployment probes](performance-audit.md#http-body-reads-and-idle-expiry) observed about 56 B less allocation per synthetic single-buffer handoff. Measure asynchronous handoff and SSE decoding separately in future work. External provider latency remains unmeasured.
+
+## Transcript reset and partial revisions
+
+The gate keeps one FIFO and a secondary index of unfinished IDs. The index covers up to 32 IDs at default capacity and up to 100 at the largest capacity. Overflow falls back to a scan for a mixed window. A wholly unfinished overflow window clears directly. Commit, eviction and interruption release the corresponding IDs. No kernel or wire changes.
+
+Java 17 coverage/SBOM verification passed 472 tests and 512 stress seeds. A separate ordered-list model checks 80000 steps and boundary tests cover 31, 32, 33, 99, 100 and 101 unfinished IDs, overflow, reuse and consecutive resets. The [paired probes](performance-audit.md#transcript-reset-and-partial-revisions) isolate the gate from transport. At 10000 slots, one unfinished segment improved 957.02× across blocks. At the default 256 slots it improved 15.79×. Dense and commit results need a quieter host before interpreting small differences.
+
+## Parallel cancellation and ordered join
+
+Before this change, a slow first branch and two subsequent waits produced a queue rejection on the third call. A queued caller also stayed asleep when shutdown discarded its task. Both failures reproduced in the [recovery tests](../ominicat-core/src/test/java/io/ominicat/core/ParallelRecoveryTest.java). Timeout now removes an unstarted task, and close wakes its parent. One budget bounds submission, branch lock acquisition and waiting for results. Cleanup still serializes with branch execution.
+
+Java 17 coverage and SBOM verification passed 476 tests with 512 stress seeds. Java 21 passed 28 targeted tests. The [paired measurements](performance-audit.md#parallel-cancellation-and-ordered-join) check order and allocation across six workloads. All six allocated less, including 2027 → 1297 B/op at four branches with one frame each. Timing varied substantially.
+
+## WebSocket drain deadline
+
+After accepted `end`, an unfinished asynchronous callback could hold a session indefinitely while pings renewed the idle deadline. An optional `drainTimeoutSeconds` now requests cancellation once and closes with `1011`. Default `0` preserves existing behavior. Rejected commands start no deadline. Later messages cannot renew it. Both existing Java constructors remain available. Record patterns that enumerate components must account for the additional field.
+
+Java 17 coverage and SBOM verification passed 481 tests with 512 stress seeds. Java 21 passed 32 focused tests. Real socket cases cover a stalled emitter, repeated controls and pings, a rejected command and retry, disabled timeout, failure counts and admission held during noncooperative cleanup. The [loopback control](performance-audit.md#websocket-drain-deadline) covers 4608 successful measured drains. A timeout starts cancellation. A processor that ignores interruption can still delay cleanup and slot release.
+
+## Conversation rules and interval metrics
+
+The [paired evaluation matrix](performance-audit.md#conversation-rules-and-interval-metrics) addresses the phrase-scan candidate in the November review. Early matches averaged 524.54× [289.38–688.39]. The mixed-rule boundary averaged 1.30× at 256 turns and 1.47× at 10000 turns. Repeated full-window work on moving conversations remains a candidate for a separate bounded index.
+
+Java 17 coverage and SBOM verification passed 487 tests with 512 stress seeds. Java 21 passed 43 focused tests. Full-scan and interval oracles cover cross-session rule sharing, supplementary text, regex metacharacters, overlapping and out-of-order intervals, long boundaries, eviction, rejected restores, snapshot invalidation and user-rule failures.
+
+## Rolling conversation evaluation
+
+The [rolling evaluation and WebSocket probes](performance-audit.md#rolling-conversation-evaluation) compare both the preceding scan optimization and the initial server before either evaluation change. The moving three-rule workload at 10000 turns gave 622.64× [351.92–896.10] relative to the preceding optimization. Loopback against the original server gave 1.48× and 2.68× at 256 turns with one and eight prohibited phrases. At 10000 turns and 64 prohibited phrases, mean round trip changed from 189.79 to 1.06 ms. The mean block ratio was 192.05× [116.57–261.25]. Revisit the second boundary, which took 372.89 ms during index construction against 250.31 ms previously. These results cover steady evaluation after seeding and warmup. They exclude external providers and cannot predict model latency.
+
+Java 17 coverage and SBOM passed 492 tests and 512 stress seeds. Java 21 passed 48 targeted tests. Differential tests cover ten capacities from 1 to 10000, repeated wraps, multiple pending additions, interval overlap and recovery, zero durations, large timestamps, failed restores and mixed user rules.
+
+## Cancellation registration after normal completion
+
+A completed async handle could receive a cancellation action when an interrupt, close or sibling failure advanced the session generation before `onCancel` registration returned. The observed path could then log both completion and cancellation. The handle now uses its own cancellation state under the existing lock. The session still fences stale emissions and cancels handles that were live at invalidation.
+
+On the preceding runtime, three [ordering tests](../ominicat-core/src/test/java/io/ominicat/core/AsyncRegistrationRaceTest.java) and the [activity regression](../ominicat-server/src/test/java/io/ominicat/server/ActivitySessionTest.java) failed. Both event orders now pass for all three transitions, including exact cleanup order. Java 17 coverage and SBOM passed 499 tests and 512 stress seeds. Java 21 passed 50 focused tests. This is a lifecycle correction with no performance claim.
+
+## Cancelled executor submissions
+
+The [bounded executor retry](performance-audit.md#cancelled-executor-submissions) originally rejected a replacement after explicit cancellation of timed-out queued work. Three deterministic regressions now pass. A timeout while waiting on a future alone leaves work live. Cancelling one, 64 and 1024 queued tasks gave block means of 1.72×, 1.62× and 1.29×. Short queues kept the existing single-task allocation, with a 0.42 µs rise in mean time. Large queues still pay for a flag reference per future.
+
+Java 17 coverage and SBOM passed 509 tests and 512 stress seeds. Java 21 passed 47 targeted tests. Controls cover queue capacities 1, 64, 128, 129, 1024 and 65536, external completion wrappers, both cancellation modes, timed batches, FIFO order, queue limits, interruption and shutdown.
+
+## Literal search and index construction
+
+[Literal search](performance-audit.md#literal-search-and-index-construction) targets first-use costs observed in the preceding WebSocket comparison. Across two reports at 10000 turns, the English, Chinese and mixed fixtures measured 2.34×, 7.27× and 1.06×. In the 10000-turn WebSocket comparison with 64 prohibited phrases the first exchange measured 239.77 → 101.36 ms and the second 233.43 → 87.72 ms, together 2.50× [2.27–2.63]. The 256-turn one-phrase pair measured 0.98× [0.94–0.99]. These are independent comparisons against the rolling evaluator.
+
+Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Java 21 passed 51 focused tests. Independent comparisons with the JDK literal matcher cover 50000 seeded texts, Unicode case equivalents, malformed surrogate inputs and first-match offsets. An exhaustive mapping test checks the unified ideograph range on each supported JDK.
+
+## Studio observer deadlines and recovery
+
+Nine regressions failed against the previous page. An aborted JSON read could retain ownership, apply late data or block refresh. A missing first snapshot could permanently suppress activity after a token change. [Studio](studio.md#read-only-runtime-api) now gives each endpoint one owned deadline, aborts stale reads and schedules retries independently. Task history is retired on authorization loss, including previously hidden details. Endpoints, media and WebSocket session lifetimes are unchanged.
+
+All 21 tests in `node --test scripts/test_console.cjs` passed using synthetic DOM, clock, HTTP and page lifecycle events. Checks include a delayed timer, deferred response JSON, cursor continuity, malformed pagination, transient errors, authorization recovery, visibility and BFCache. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Separately measure how empty activity pages and frame metrics affect task cards in a real browser.
+
+## Studio task board updates
+
+[Studio task board updates](performance-audit.md#studio-task-board-updates) separate metrics, replay, projection, details and geometry. The board retains unchanged stage cards, updates only the ends of the selected timeline and reads card geometry before inserting SVG links. Removing global motion selectors preserves both pause controls. After closing a task, focus returns to its attached card.
+
+Across 36 isolated Chrome processes the 4-stage and 24-stage metadata ratios were 285.55× and 1655.22×. Appending one input measured 38.24× and 122.16×. These are synchronous browser costs with synthetic inputs. Network and paint remain unmeasured. All 25 Node tests passed. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds.
+
+## Studio connection and media setup deadlines
+
+Nine new tests reproduced pending controls, late handshakes or delayed media on the preceding page. The WebSocket handshake has a 15 s deadline and checks the clock again at open. [Microphone and image setup](studio.md#operate-a-session) now retire their own handlers after 30 s. One pending capture owns permission, worklet and resume. The 15 s recording limit starts only after setup. A replacement in the same session has distinct ownership. Timeout, interrupt and navigation release resources even when a native promise is still pending. Browser permission prompts cannot be dismissed by the page.
+
+All 35 tests in `node --test scripts/test_console.cjs` passed with synthetic permissions, tracks, worklets, file bytes and clocks. Java 17 coverage and SBOM passed 512 tests and 512 stress seeds. Real permission UI and device-specific audio behavior remain outside this deterministic suite.
+
+## Compiled prompt templates
+
+[Compiled prompt templates](performance-audit.md#compiled-prompt-templates) preserve literal substitutions, UTF-16 limits and committed segment IDs on failed rendering. Across 108 JMH forks, trimming to 256 characters at 10000 turns measured 80.63× and reduced allocation by 98.9%. Rendering all retained turns measured 4.90× at the same size.
+
+Java 17 coverage and SBOM passed 515 tests and 512 stress seeds. Java 21 passed 36 focused tests. Tests include wraparound, malformed placeholders, reset and a nominal 4 Gi-character expansion rejected before materialization.
+
+## Activity journal pages
+
+[Activity journal pages](performance-audit.md#activity-journal-pages) separate bounded snapshots from encoding. A paused encoder allows the entire ring to be overwritten without corrupting its original page or publishing stale cached data. The final layout also reuses frame descriptions. Across 72 final JMH forks, changing pages measured 1.47× and concurrent batches 1.33×. Isolated append took 37.63 → 35.81 ns/op with 128 → 104 B/op. An unchanged page reuses the last encoded string. These are internal journal timings.
+
+Java 17 coverage and SBOM passed 519 tests and 512 stress seeds. Java 21 passed 21 focused tests, including two readers with four writers, wraparound, lost counts and cursor resets.
+
+## Bounded SSE line parsing
+
+[SSE line parsing](performance-audit.md#bounded-sse-line-parsing) scans contiguous input and retains split CRLF, BOM and strict UTF-8 behavior. Across 84 JMH forks, one delta measured 1.64×, 128 Unicode CR deltas 2.48× and seven-byte fragments 2.19×. Both revisions also delivered all 6000 Unicode deltas before each following write in the held-open HTTP test.
+
+Java 17 coverage and SBOM passed 523 tests and 512 stress seeds. Java 21 passed 39 focused tests. Edge fixtures cover split code points, delimiter offsets, exactly 65536 UTF-16 units and one over the limit for both lines and events.
+
+## Multi-track recovery after a failed boundary
+
+Six failing cases in `TranscriptionRecoveryTest` reproduced stale audio, retained byte charges and unintended uploads both during direct reuse and after successful failover in a session. When an upload or its downstream consumer fails, the transcriber now clears unsent tracks before propagating the original failure. It keeps accepted timelines, attempted sequence numbers and already delivered transcripts. A failed session still terminates. This change introduces no automatic retry.
+
+Java 17 coverage and SBOM passed 529 tests and 512 stress seeds. Java 21 passed 34 focused tests. Local HTTP fixtures hold a timed-out response open during the next turn, compare exact WAV payloads and timestamps, inject a second-track 503 at each of `TURN_END`, `SPEECH_STOPPED` and `END`, and fail a downstream sink. No external service was called.
+
+## Sample-accurate silence and detector reset
+
+Seven failures in `VadSilenceResetTest` reproduced late stop events at 11025, 24000, 44100 and 48000 Hz, retained state after a direct interrupt and a duplicated stop after downstream failure. The detector now counts per-channel silent samples until the rate changes and clears state before delivering an end-of-input stop. Activity, control interrupts and session resets discard the elapsed silence. Changing the sample rate carries fractional milliseconds using compensated summation. A separate test caught drift in the first revision when the rate alternated every packet.
+
+Java 17 coverage and SBOM passed 537 tests and 512 stress seeds. Java 21 passed 25 focused tests with mono, stereo and four-channel input, exact and one-sample-short boundaries, rate changes and output failure. RMS calculation and the configured defaults remain unchanged in this increment.
+
+## Whole-frame PCM energy decisions
+
+[Whole-frame PCM energy decisions](performance-audit.md#whole-frame-pcm-energy-decisions) separate the energy scan from silence timing, transitions and reset. In 120 JMH forks, 20 ms active and quiet frames measured 39.19× and 1.73×. A 1000 ms active frame measured 411.16× and a near-threshold frame of the same size 2.25×. Frame duration, capture and model latency remain separate costs.
+
+Java 17 coverage and SBOM passed 539 tests and 512 stress seeds. Java 21 passed 20 focused tests. The oracle covers 3500 seeded input slices, adjacent thresholds, quiet frames, leading and trailing impulses, signed extrema, unchanged views and rounding at and beyond 8388608 samples.
+
+## First response expiry in Studio
+
+When metadata polling paused or repeatedly failed, a silent WebSocket could leave pending response counts on screen indefinitely. A manual disconnect also left an old count visible. [Studio](studio.md) now expires each of up to 64 measurements after 60 seconds using one timer, clears outstanding measurements on interruption or disconnect and checks the deadline on message delivery. Late frames remain visible. Expiry sends no server command.
+
+Six new cases failed against the previous browser script. All 41 Node tests passed using the shipped script with controlled clocks, sockets and fetches. They cover the exact cutoff, FIFO eviction, stale callbacks, manual disconnect, interruption, reconnect and pagehide. Java 17 coverage and SBOM passed 539 tests and 512 stress seeds.
+
+## Buffered provider responses
+
+[Buffered response reads](performance-audit.md#buffered-provider-responses) now fill the result array directly, with one bounded capacity hint and independent EOF and budget checks. Across 96 JMH forks, a fixed 48000-byte response measured 3.49× with 179328 → 48128 B/op. The 1 MiB response without a length hint measured 1.46×.
+
+Java 17 coverage and SBOM passed 543 tests with 512 stress seeds. Java 21 passed 65 focused tests. Local HTTP checks cover exact and one-byte-over limits, chunked and fixed responses. Two isolated streams reproduced consumption of all 100 bytes after prior interruption and successful delivery on interruption at EOF. Direct tests also vary length hints, binary content and growth. No external providers were contacted.
+
+## Session construction and transport timers
+
+[Session construction and transport timers](performance-audit.md#session-construction-and-transport-timers) moves processor creation off the Netty loop. Early input uses the session FIFO. Turn interruption fences old input, then resets before replacement work. Closing interrupts initialization and retains admission through cleanup. A noncooperative factory can still hold its slot and delay other factories through registry serialization.
+
+Four reproduced failures now pass. Java 17 coverage and SBOM passed 556 tests and 512 stress seeds. Java 21 passed 113 focused tests. Across 48 independent JVMs the delay fixture measured 6.96× through the first pong and 0.99× through complete cleanup. The delay still applies to actual processing.
 
 ## Ready queue
 

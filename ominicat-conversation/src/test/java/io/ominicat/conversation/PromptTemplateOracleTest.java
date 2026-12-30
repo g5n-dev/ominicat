@@ -156,6 +156,50 @@ class PromptTemplateOracleTest {
         assertTrue(window.retainedTurns().isEmpty());
     }
 
+    @Test
+    void repeatedExpansionsBeyondIntegerRangeFailBeforeMaterializationAndStillCommit() throws Exception {
+        String megabyte = "a".repeat(1_048_576);
+        for (String token : List.of("{{role}}", "{{transcript}}")) {
+            var processor = new PromptTemplateProcessor("user", token.repeat(4096), megabyte,
+                    "", "", 2, megabyte.length(), 1024);
+            var input = transcript(megabyte, "user", "too-large");
+            assertEquals("prompt exceeds maxPromptChars even without history",
+                    assertThrows(IllegalArgumentException.class, () -> processor.process(input, f -> fail())).getMessage());
+            processor.process(input, f -> fail("duplicate must not render"));
+            processor.onInterrupt();
+            assertThrows(IllegalArgumentException.class, () -> processor.process(input, f -> fail()));
+        }
+    }
+
+    @Test
+    void suffixVisitsOnlyAsManyTurnsAsRequestedAndSurvivesWraparound() {
+        var window = new ConversationWindow(40);
+        for (int i = 0; i < 1000; i++) window.add(transcript("x", "user", "id-" + i));
+        List<String> ids = new ArrayList<>();
+        window.visitNewestFirst(turn -> {
+            ids.add(turn.segmentId());
+            return ids.size() < 3;
+        });
+        assertEquals(List.of("id-999", "id-998", "id-997"), ids);
+        assertEquals(40, window.snapshot().turns().size());
+        window.reset();
+        window.visitNewestFirst(turn -> fail("window should be empty"));
+    }
+
+    @Test
+    void literalSlotsNeverReparseDollarBackslashUserTextOrMalformedPlaceholders() throws Exception {
+        String role = "$9\\{{context}}";
+        String speaker = "$0\\{{role}}";
+        String text = "{{history}}😀";
+        var processor = new PromptTemplateProcessor(speaker,
+                "{{role}}{{speaker}} {{1bad}} {{x-y}} {{transcript}}{{history}}",
+                role, "ignored", "", 2, 32, 256);
+        List<Frame> out = new ArrayList<>();
+        processor.process(transcript(text, speaker, "same"), out::add);
+        assertEquals(List.of(new Frame.Text(role + speaker + " {{1bad}} {{x-y}} " + text
+                + speaker + ": " + text)), out);
+    }
+
     private static PromptTemplateProcessor processor(String template, int capacity, int maxText, int budget) {
         return new PromptTemplateProcessor("user", template, ROLE, CONTEXT, INSTRUCTION,
                 capacity, maxText, budget);

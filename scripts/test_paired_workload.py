@@ -1,0 +1,261 @@
+"""Completeness controls for deployed workload measurements."""
+from contextlib import redirect_stdout
+import copy
+from io import StringIO
+import unittest
+
+import paired_workload as workload
+
+
+class PairedWorkloadTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = workload.ROOT / 'reports/performance-audit/body-read-2026-12-29/paired.json'
+        cls.body = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+
+    def test_complete_three_way_crossover(self):
+        rows = self.body['rows']
+        self.assertEqual('ABCCBABCAACBCABBAC', ''.join(row['variant'] for row in rows))
+        output = StringIO()
+        with redirect_stdout(output):
+            workload.summarize(self.body)
+        self.assertEqual(6, len(output.getvalue().splitlines()))
+
+    def test_reset_includes_sparse_dense_overflow_and_commit_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/transcript-reset-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('reset', data['workload'])
+        self.assertEqual('ABBABAABABBA', ''.join(row['variant'] for row in data['rows']))
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
+                              '10000-100', '10000-101', '10000-2048', '256-256', 'commit'}, row['cases'].keys())
+
+    def test_parallel_includes_zero_single_and_many_outputs(self):
+        path = workload.ROOT / 'reports/performance-audit/parallel-recovery-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('parallel', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'1-0', '1-1', '4-1', '8-4', '4-256', '2-4096'}, row['cases'].keys())
+
+    def test_worker_teardown_is_archived_separately_and_cannot_mask_missing_samples(self):
+        spec = workload.WORKLOADS['parallel']
+        rounds = [f'Iteration   {i}: 3 ns/op\n  gc.alloc.rate.norm: 4 B/op\n' for i in range(1, 7)]
+        ns = [3] * 6
+        allocated = [4] * 5
+        full = workload.measurements(ns, allocated + [100], ''.join(rounds), spec)
+        self.assertEqual({'ns': 3, 'bytes': 100}, full['teardown'])
+        self.assertEqual(allocated, full['bytes'])
+        missing = ''.join(rounds[:-1]) + 'Iteration   6: 3 ns/op\n  gc.count: 0\n'
+        self.assertIsNone(workload.measurements(ns, allocated, missing, spec)['teardown']['bytes'])
+        with self.assertRaises(ValueError):
+            workload.measurements(ns, allocated, ''.join(rounds).replace('gc.alloc.rate.norm:', '', 1), spec)
+        with self.assertRaises(ValueError):
+            workload.measurements(ns, allocated, ''.join(rounds), spec)
+
+    def test_evaluation_includes_direct_rules_and_actual_window_boundaries(self):
+        path = workload.ROOT / 'reports/performance-audit/conversation-evaluation-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('evaluation', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'early', 'late', 'absent', 'missing', 'ratio', 'turn-256', 'turn-10000',
+                              'dense-10000', 'repeat-10000'}, row['cases'].keys())
+        data['hashes']['variants']['A']['sources'].pop(workload.CONVERSATION + 'ConversationMetrics.java')
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
+    def test_rolling_boundaries_and_loopback_require_all_observations(self):
+        import paired_turns
+        folder = workload.ROOT / 'reports/performance-audit/rolling-evaluation-2026-12-29'
+
+        def read(name):
+            return workload.parse_json(name, workload.privacy_check(name, (folder / name).read_bytes()))
+
+        jmh = read('paired.json')
+        loopback = read('turns.json')
+        self.assertEqual('rolling', jmh['workload'])
+        self.assertEqual(jmh['hashes']['variants']['B']['jar'], loopback['hashes']['B'][workload.SERVER])
+        baseline = workload.ROOT / 'reports/performance-audit/conversation-evaluation-2026-12-29/paired.json'
+        previous = workload.parse_json('baseline', workload.privacy_check('baseline', baseline.read_bytes()))
+        self.assertEqual(previous['hashes']['variants']['A']['jar'], loopback['hashes']['A'][workload.SERVER])
+        self.assertEqual(previous['hashes']['variants']['B']['jar'], jmh['hashes']['variants']['A']['jar'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(jmh)
+            paired_turns.summarize(loopback)
+        for mutate in [lambda d: d['rows'].pop(),
+                       lambda d: d['rows'][0].update(side='B'),
+                       lambda d: d['rows'][0]['latencyNs'].pop(),
+                       lambda d: d['rows'][-1].update(firstNs=-1),
+                       lambda d: d['rows'][7].update(secondNs=0),
+                       lambda d: d['hashes']['B'].pop(paired_turns.EXTRA[0])]:
+            with self.subTest(mutate=mutate):
+                data = copy.deepcopy(loopback)
+                mutate(data)
+                with self.assertRaises(ValueError):
+                    paired_turns.summarize(data)
+
+    def test_cancelled_work_includes_normal_and_reverse_order_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/worker-cancellation-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('worker', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'single', 'batch-64', 'cancel-1', 'cancel-64', 'reverse-1024'}, row['cases'].keys())
+
+    def test_executor_pressure_controls_use_the_same_server_artifacts(self):
+        base = workload.ROOT / 'reports/performance-audit'
+        full = base / 'worker-pressure-2026-12-29/paired.json'
+        cancel = base / 'worker-cancellation-2026-12-29/paired.json'
+        data = workload.parse_json(full.name, workload.privacy_check(full.name, full.read_bytes()))
+        main = workload.parse_json(cancel.name, workload.privacy_check(cancel.name, cancel.read_bytes()))
+        self.assertEqual('pressure', data['workload'])
+        self.assertEqual(main['hashes']['variants'], data['hashes']['variants'])
+        for path, current in [(full, data), (cancel, main)]:
+            pilot = path.with_name('all-flag.json')
+            initial = workload.parse_json(pilot.name, workload.privacy_check(pilot.name, pilot.read_bytes()))
+            self.assertEqual(current['workload'], initial['workload'])
+            self.assertEqual(current['hashes']['variants']['A'], initial['hashes']['variants']['A'])
+            self.assertNotEqual(current['hashes']['variants']['B']['jar'], initial['hashes']['variants']['B']['jar'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(initial)
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'1', '64', '65536'}, row['cases'].keys())
+
+    def test_turn_collector_receives_the_selected_source_set(self):
+        import paired_turns
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            for args, expected in [([], 'rolling'), (['--profile', 'literal'], 'literal')]:
+                with patch.object(paired_turns, 'collect', side_effect=RuntimeError('before launch')) as collect:
+                    with self.assertRaisesRegex(RuntimeError, 'before launch'):
+                        paired_turns.main([str(base / 'data.json'), '--base', temp, *args])
+                    collect.assert_called_once_with(base, expected)
+
+    def test_literal_search_profile_binds_all_cases_to_the_same_two_server_jars(self):
+        import paired_turns
+        folder = workload.ROOT / 'reports/performance-audit/literal-search-2026-12-29'
+
+        def checked(name):
+            return workload.parse_json(name, workload.privacy_check(name, (folder / name).read_bytes()))
+
+        jmh = checked('paired.json')
+        socket = checked('turns.json')
+        self.assertEqual('literal', jmh['workload'])
+        self.assertEqual('literal', socket['profile'])
+        for side in 'AB':
+            self.assertEqual(jmh['hashes']['variants'][side]['jar'], socket['hashes'][side][workload.SERVER])
+            for name, digest in jmh['hashes']['variants'][side]['sources'].items():
+                self.assertEqual(digest, socket['hashes'][side][name])
+        with redirect_stdout(StringIO()):
+            workload.summarize(jmh)
+            paired_turns.summarize(socket)
+        for profile in ['rolling', 'invalid']:
+            with self.assertRaises(ValueError):
+                paired_turns.summarize(dict(socket, profile=profile))
+
+    def test_prompt_includes_all_historical_controls_and_both_probe_hashes(self):
+        path = workload.ROOT / 'reports/performance-audit/prompt-template-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('prompt', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual(9, len(row['cases']))
+        data['hashes']['fixture'].pop('PromptCostProbe.java')
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
+    def test_journal_includes_stable_rolling_and_contended_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/activity-journal-2026-12-29/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        self.assertEqual('journal', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        for row in data['rows']:
+            self.assertEqual({'append', 'idle', 'repeat', 'alternating', 'rolling', 'concurrent'}, row['cases'].keys())
+
+        pilot = path.with_name('flat.json')
+        earlier = workload.parse_json(pilot.name, workload.privacy_check(pilot.name, pilot.read_bytes()))
+        with redirect_stdout(StringIO()):
+            workload.summarize(earlier)
+        self.assertEqual(earlier['hashes']['variants']['A'], data['hashes']['variants']['A'])
+        self.assertEqual(earlier['hashes']['fixture'], data['hashes']['fixture'])
+        self.assertNotEqual(earlier['hashes']['variants']['B'], data['hashes']['variants']['B'])
+
+        for name in ('invalidate', 'description'):
+            extra = path.with_name(name + '.json')
+            probe = workload.parse_json(name, workload.privacy_check(name, extra.read_bytes()))
+            self.assertEqual('journal-write', probe['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(probe)
+            self.assertEqual(earlier['hashes']['variants']['B'], probe['hashes']['variants']['A'])
+            self.assertEqual(earlier['hashes']['probe'], probe['hashes']['probe'])
+            if name == 'description':
+                self.assertEqual(data['hashes']['variants']['B']['sources'],
+                                 probe['hashes']['variants']['B']['sources'])
+
+    def test_revisions_share_one_baseline_and_one_fixture(self):
+        for key, label in [('sse', 'sse-stream'), ('vad', 'pcm-energy')]:
+            with self.subTest(workload=key):
+                root = workload.ROOT / f'reports/performance-audit/{label}-2026-12-29'
+                initial, revised = [workload.parse_json(p.name, workload.privacy_check(p.name, p.read_bytes()))
+                                    for p in [root / 'initial.json', root / 'paired.json']]
+                for sample in [initial, revised]:
+                    self.assertEqual(key, sample['workload'])
+                    with redirect_stdout(StringIO()):
+                        workload.summarize(sample)
+                self.assertEqual(initial['hashes']['variants']['A'], revised['hashes']['variants']['A'])
+                self.assertEqual(initial['hashes']['fixture'], revised['hashes']['fixture'])
+                self.assertNotEqual(initial['hashes']['variants']['B'], revised['hashes']['variants']['B'])
+
+    def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
+        matrix = {
+            'sse': ('sse-stream', 7),
+            'response': ('buffered-response', 8),
+            'vad': ('pcm-energy', 10),
+        }
+        for key, (label, count) in matrix.items():
+            with self.subTest(workload=key):
+                path = workload.ROOT / f'reports/performance-audit/{label}-2026-12-29/paired.json'
+                data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+                self.assertEqual(key, data['workload'])
+                with redirect_stdout(StringIO()):
+                    workload.summarize(data)
+                self.assertEqual(12, len(data['rows']))
+                for row in data['rows']:
+                    self.assertEqual(count, len(row['cases']))
+                for side in 'AB':
+                    altered = copy.deepcopy(data)
+                    altered['hashes']['variants'][side]['sources'].popitem()
+                    with self.assertRaises(ValueError):
+                        workload.summarize(altered)
+                data['rows'][-1]['cases'].popitem()
+                with self.assertRaises(ValueError):
+                    workload.summarize(data)
+
+    def test_rejects_missing_cases_or_mixed_runs(self):
+        for mutate in [lambda d: d['rows'].pop(),
+                       lambda d: d['rows'][2].update(variant='B'),
+                       lambda d: d['rows'][2]['cases'].pop('4096'),
+                       lambda d: d['rows'][0]['cases']['64']['ns'].pop(),
+                       lambda d: d['rows'][0]['cases']['64'].update(bytes=[-1] * 5),
+                       lambda d: d['hashes']['variants']['B'].update(jar=d['hashes']['variants']['A']['jar']),
+                       lambda d: d['hashes']['variants']['A'].update(sources={}),
+                       lambda d: d.update(heap=['-Xms128m', '-Xmx128m'])]:
+            with self.subTest(mutate=mutate):
+                data = copy.deepcopy(self.body)
+                mutate(data)
+                with self.assertRaises(ValueError):
+                    workload.summarize(data)

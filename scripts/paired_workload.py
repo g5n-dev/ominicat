@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Run deployed JARs with a shared synthetic JMH fixture or check the saved observations."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import statistics
+import subprocess
+import tempfile
+
+from package_profiles import parse_json, privacy_check
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = 'ominicat-server/target/ominicat-server.jar'
+JAR = ROOT / 'ominicat-benchmarks/target/ominicat-benchmarks.jar'
+FIXTURES = ROOT / 'ominicat-benchmarks/src/main/java/io/ominicat/benchmarks'
+HEAP = ['-Xms512m', '-Xmx512m']
+ARGS = ['-f', '1', '-wi', '3', '-i', '5', '-w', '500ms', '-r', '500ms', '-t', '1', '-foe', 'true', '-prof', 'gc']
+BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
+CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
+CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
+TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
+WORKLOADS = {
+    'response': dict(fixture='ResponseBytesProbe', method='materialize', parameter='scenario',
+                     scenarios=['fixed-96', 'fixed-640', 'fixed-48000', 'fixed-1048576', 'chunked-96',
+                                'chunked-48000', 'chunked-1048576', 'fragmented-8192'],
+                     variants={'A': 'legacy', 'B': 'sized'}, source=BODY + 'CompatibleClient.java',
+                     shared=[BODY + file for file in ('PublisherInputStream.java', 'TranscriptionFactory.java',
+                                                       'SpeechFactory.java')]),
+    'vad': dict(fixture='VadFrameProbe', method='detect', parameter='scenario',
+                scenarios=[f'{k}-{b}' for b in (640, 3840, 32000) for k in ('quiet', 'active', 'tail')]
+                          + ['near-32000'],
+                variants={'A': None, 'B': None}, source=BODY + 'RmsVadFactory.java',
+                shared=[CORE + 'Frame.java'], extra=BODY + 'PcmEnergy.java'),
+    'sse': dict(fixture='SseStreamProbe', method='stream', parameter='scenario',
+                scenarios=['one', 'ascii', 'unicode-cr', 'fragmented', 'multiline', 'comment-32k', 'payload-16k'],
+                variants={'A': None, 'B': None}, source=BODY + 'ChatFactory.java',
+                shared=[BODY + 'CompatibleClient.java'], extra=BODY + 'SseLines.java'),
+    'journal': dict(fixture='JournalPageProbe', worker_teardown=True, method='page', parameter='scenario',
+                    scenarios=['append', 'idle', 'repeat', 'alternating', 'rolling', 'concurrent'],
+                    variants={'A': None, 'B': None}, source=TRANSPORT + 'ActivityJournal.java',
+                    shared=[TRANSPORT + 'ActivitySession.java']),
+    'prompt': dict(fixture='PromptRenderProbe', method='render', parameter='scenario',
+                   scenarios=[f'{n}-{history}' for n in [32, 256, 10000] for history in ['none', 'full', 'trimmed']],
+                   variants={'A': None, 'B': None}, source=CONVERSATION + 'PromptTemplateProcessor.java',
+                   shared=[CONVERSATION + 'ConversationWindow.java'], extra=CONVERSATION + 'PromptTemplate.java',
+                   helpers=['PromptCostProbe.java']),
+    'literal': dict(fixture='LiteralEvaluationProbe', method='evaluate', parameter='scenario',
+                    scenarios=['ascii', 'han', 'mixed', 'early', 'late', 'restore-256', 'restore-10000',
+                               'han-10000', 'mixed-10000'],
+                    variants={'A': None, 'B': None}, source=CONVERSATION + 'PolicyRules.java',
+                    shared=[CONVERSATION + name + '.java' for name in [
+                        'ConversationMetrics', 'ConversationWindow', 'ConversationEvaluatorProcessor',
+                        'RollingEvaluation', 'DisjointIntervals']],
+                    added=[CONVERSATION + 'LiteralSearch.java']),
+    'pressure': dict(fixture='FullQueueProbe', method='reject', parameter='capacity', worker_teardown=True,
+                     scenarios=['1', '64', '65536'], variants={'A': None, 'B': None}, source=CORE + 'WorkerThreads.java'),
+    'worker': dict(fixture='TaskCancellationProbe', method='roundTrip', parameter='scenario', worker_teardown=True,
+                   scenarios=['single', 'batch-64', 'cancel-1', 'cancel-64', 'reverse-1024'],
+                   variants={'A': 'legacy', 'B': 'reclaim'}, source=CORE + 'WorkerThreads.java'),
+    'evaluation': dict(fixture='EvaluationProbe', method='evaluate', parameter='scenario',
+                       scenarios=['early', 'late', 'absent', 'missing', 'ratio', 'turn-256', 'turn-10000',
+                                  'dense-10000', 'repeat-10000'],
+                       variants={'A': None, 'B': None}, source=CONVERSATION + 'PolicyRules.java',
+                       shared=[CONVERSATION + file for file in ['ConversationMetrics.java', 'ConversationWindow.java',
+                                                                'ConversationEvaluatorProcessor.java']]),
+    'parallel': dict(fixture='ParallelJoinProbe', method='join', parameter='scenario', worker_teardown=True,
+                     scenarios=['1-0', '1-1', '4-1', '8-4', '4-256', '2-4096'],
+                     variants={'A': None, 'B': None}, source=CORE + 'ParallelProcessor.java',
+                     shared=[CORE + 'WorkerThreads.java', CORE + 'SynchronousSink.java']),
+    'reset': dict(fixture='TranscriptResetProbe', method='exercise', parameter='scenario',
+                  scenarios=['256-0', '256-1', '10000-0', '10000-1', '10000-8', '10000-33',
+                             '10000-100', '10000-101', '10000-2048', '256-256', 'commit'],
+                  variants={'A': None, 'B': None}, source=BODY + 'TranscriptGateFactory.java'),
+    'body': dict(fixture='BodyReadProbe', method='readBatch', scenarios=['64', '4096'], parameter='bytes',
+                 variants={'A': 'legacy', 'B': 'default', 'C': 'idle'}, source=BODY + 'CompatibleClient.java',
+                 extra=BODY + 'PublisherInputStream.java'),
+}
+
+
+WORKLOADS['journal-write'] = dict(WORKLOADS['journal'], scenarios=['append', 'rolling'])
+WORKLOADS['rolling'] = dict(WORKLOADS['evaluation'], added=[
+    CONVERSATION + 'RollingEvaluation.java', CONVERSATION + 'DisjointIntervals.java'])
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def schedule(spec):
+    sides = list(spec['variants'])
+    for block in range(3):
+        start = block % len(sides)
+        order = sides[start:] + sides[:start]
+        for side in order + order[::-1]:
+            yield block + 1, side
+
+
+def source_files(spec, side):
+    paths = [spec['source'], *spec.get('shared', [])]
+    if side == 'B':
+        paths.extend(spec.get('added', []))
+        if 'extra' in spec:
+            paths.append(spec['extra'])
+    return paths
+
+
+def fixture_files(spec):
+    return [spec['fixture'] + '.java', 'DeploymentProbe.java', *spec.get('helpers', [])]
+
+
+def fingerprints(base, spec):
+    files = {name: sha(FIXTURES / name) for name in fixture_files(spec)}
+    variants = {}
+    for side, root in [('A', base), ('B', ROOT)]:
+        sources = source_files(spec, side)
+        variants[side] = dict(jar=sha(root / SERVER), sources={path: sha(root / path) for path in sources})
+    return dict(probe=sha(JAR), fixture=files, variants=variants)
+
+
+def jmh_args(spec):
+    args = ARGS.copy()
+    if spec.get('worker_teardown'):
+        args[args.index('-i') + 1] = '6'
+    return args
+
+
+def measurements(ns, allocated, transcript, spec):
+    if not spec.get('worker_teardown'):
+        return dict(ns=ns, bytes=allocated)
+    # The last JMH iteration also shuts down workers before the GC profiler's
+    # snapshot. Keep that observation separate, even when the counter looks normal.
+    rounds = re.split(r'^Iteration\s+\d+:', transcript, flags=re.MULTILINE)[1:]
+    if (len(ns) != 6 or len(rounds) != 6 or len(allocated) not in (5, 6)
+            or any('gc.alloc.rate.norm:' not in r for r in rounds[:5])
+            or ('gc.alloc.rate.norm:' in rounds[5]) != (len(allocated) == 6)):
+        raise ValueError('incomplete pre-teardown iteration')
+    return dict(ns=ns[:5], bytes=allocated[:5],
+                teardown=dict(ns=ns[5], bytes=allocated[5] if len(allocated) == 6 else None))
+
+
+def environment():
+    jvm = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True).splitlines()
+    if len(jvm) != 3 or 'version "17.' not in jvm[0]:
+        raise ValueError('expected Java 17')
+    cpu = platform.processor() or platform.machine()
+    if platform.system() == 'Darwin':
+        cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
+    return dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
+
+
+def collect(base, name):
+    spec = WORKLOADS[name]
+    hashes = fingerprints(base, spec)
+    iterations = 6 if spec.get('worker_teardown') else 5
+    host = environment()
+    data = dict(workload=name, host=host, hashes=hashes, heap=HEAP, args=jmh_args(spec), rows=[])
+    entry = 'io.ominicat.benchmarks.' + spec['fixture'] + '.' + spec['method']
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / 'jmh.json'
+        for block, side in schedule(spec):
+            dist = 'A' if side == 'A' else 'B'
+            jar = (base if dist == 'A' else ROOT) / SERVER
+            params = ['-p', spec['parameter'] + '=' + ','.join(spec['scenarios'])]
+            mode = spec['variants'][side]
+            if mode:
+                params += ['-p', 'mode=' + mode]
+            command = ['java', *HEAP, '-Dominicat.serverSha256=' + hashes['variants'][dist]['jar'],
+                       '-Dominicat.probeSha256=' + hashes['probe'], '-cp', os.pathsep.join([str(jar), str(JAR)]),
+                       'org.openjdk.jmh.Main', '^' + entry.replace('.', r'\.') + '$', *params,
+                       *data['args'], '-rf', 'json', '-rff', str(path)]
+            print('Block', block, 'variant', side, flush=True)
+            path.unlink(missing_ok=True)
+            run = subprocess.run(command, timeout=300, stdout=subprocess.PIPE, text=True)
+            print(run.stdout, flush=True)
+            run.check_returncode()
+            logs = run.stdout.split('# Parameters: ')[1:]
+            if len(logs) != len(spec['scenarios']):
+                raise ValueError('missing parameter log')
+            observations = parse_json('jmh', path.read_text())
+            if len(observations) != len(spec['scenarios']):
+                raise ValueError('missing or duplicated JMH cases')
+            cases = {}
+            for row in observations:
+                key = row['params'][spec['parameter']]
+                if (row['benchmark'] != entry or row['params'].get('mode') != mode or row['forks'] != 1
+                        or (row['warmupTime'], row['measurementTime']) != ('500 ms', '500 ms')
+                        or row['threads'] != 1 or row['warmupIterations'] != 3
+                        or row['measurementIterations'] != iterations
+                        or row['primaryMetric']['scoreUnit'] != 'ns/op'
+                        or row['secondaryMetrics']['gc.alloc.rate.norm']['scoreUnit'] != 'B/op'):
+                    raise ValueError('wrong JMH configuration')
+                token = spec['parameter'] + ' = ' + key
+                matches = [log for log in logs if token in log.splitlines()[0].strip('()').split(', ')]
+                if key in cases or len(matches) != 1:
+                    raise ValueError('duplicate or mismatched case')
+                cases[key] = measurements(row['primaryMetric']['rawData'][0],
+                                          row['secondaryMetrics']['gc.alloc.rate.norm']['rawData'][0], matches[0], spec)
+            if set(cases) != set(spec['scenarios']):
+                raise ValueError('wrong parameter matrix')
+            data['rows'].append(dict(block=block, variant=side, cases=cases))
+    if fingerprints(base, spec) != hashes:
+        raise ValueError('source or JAR changed during collection')
+    return data
+
+
+def valid_sample(value):
+    return type(value) in (float, int) and math.isfinite(value) and value >= 0
+
+
+def summarize(data):
+    spec = WORKLOADS[data['workload']]
+    if data['args'] != jmh_args(spec) or data['heap'] != HEAP or 'version "17.' not in data['host']['jvm'][0]:
+        raise ValueError('unexpected JMH settings')
+    hashes = data['hashes']
+    values = [hashes['probe'], *hashes['fixture'].values()]
+    for side in 'AB':
+        artifacts = hashes['variants'][side]
+        sources = set(source_files(spec, side))
+        if set(artifacts['sources']) != sources:
+            raise ValueError('missing workload source hash')
+        values.extend([artifacts['jar'], *artifacts['sources'].values()])
+    if (hashes['variants']['A']['jar'] == hashes['variants']['B']['jar']
+            or set(hashes['fixture']) != set(fixture_files(spec))
+            or any(len(x) != 64 or set(x) - set('0123456789abcdef') for x in values)):
+        raise ValueError('invalid fingerprints')
+    for row, (block, side) in zip(data['rows'], schedule(spec), strict=True):
+        if (row['block'], row['variant'], set(row['cases'])) != (block, side, set(spec['scenarios'])):
+            raise ValueError('incomplete block, order or parameters')
+        for sample in row['cases'].values():
+            if spec.get('worker_teardown'):
+                extra = sample.get('teardown', {})
+                if (set(extra) != {'ns', 'bytes'} or not valid_sample(extra['ns']) or extra['ns'] <= 0
+                        or extra['bytes'] is not None and not valid_sample(extra['bytes'])):
+                    raise ValueError('invalid teardown observation')
+            for key in ('ns', 'bytes'):
+                measured = sample[key]
+                if len(measured) != 5 or not all(map(valid_sample, measured)):
+                    raise ValueError('invalid JMH sample')
+                if key == 'ns' and min(measured) <= 0:
+                    raise ValueError('invalid timing')
+    for case in spec['scenarios']:
+        baseline = []
+        for side in spec['variants']:
+            observations = [r['cases'][case] for r in data['rows'] if r['variant'] == side]
+            times = [statistics.mean(r['ns']) for r in observations]
+            alloc = statistics.mean(statistics.mean(r['bytes']) for r in observations)
+            if side == 'A':
+                baseline = times
+            ratios = [sum(baseline[i:i+2]) / sum(times[i:i+2]) for i in range(0, 6, 2)]
+            print(f'{case} {side}: {statistics.mean(times):.2f} ns/op [{min(times):.2f}, {max(times):.2f}], '
+                  f'{alloc:.3f} B/op, {statistics.mean(ratios):.2f}x [{min(ratios):.2f}, {max(ratios):.2f}]')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('file', type=Path)
+    parser.add_argument('--base', type=Path, help='built baseline checkout')
+    parser.add_argument('--collect', choices=WORKLOADS)
+    args = parser.parse_args()
+    if bool(args.collect) != bool(args.base) or (args.collect and args.file.exists()):
+        parser.error('collection requires --base, --collect and an unused output path')
+    raw = ((json.dumps(collect(args.base.resolve(), args.collect), indent=2, allow_nan=False) + '\n').encode()
+           if args.collect else args.file.read_bytes())
+    summarize(parse_json('workload', privacy_check('workload', raw)))
+    if args.collect:
+        with args.file.open('xb') as output:
+            output.write(raw)

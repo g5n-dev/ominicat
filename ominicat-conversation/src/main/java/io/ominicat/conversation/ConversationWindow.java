@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /** Session-confined, bounded final-transcript state. Deduplication covers the retained window. */
 public final class ConversationWindow {
@@ -16,6 +17,7 @@ public final class ConversationWindow {
     private final ArrayDeque<Turn> turns = new ArrayDeque<>();
     private final Map<String, Turn> segments = new HashMap<>();
     private long evictedTurns;
+    private ConversationSnapshot cachedSnapshot;
 
     public ConversationWindow(int maxTurns, int maxTextChars) {
         if (maxTurns < 1 || maxTurns > 10_000) {
@@ -62,14 +64,21 @@ public final class ConversationWindow {
             segments.remove(turns.removeFirst().segmentId());
             evictedTurns = nextEvictedTurns;
         }
+        cachedSnapshot = null;
         turns.addLast(turn);
         segments.put(turn.segmentId(), turn);
         return true;
     }
 
+    Turn newest() { return turns.getLast(); }
+    long evictedTurns() { return evictedTurns; }
+
     public ConversationSnapshot snapshot() {
-        List<Turn> retained = retainedTurns();
-        return new ConversationSnapshot(retained, evictedTurns, ConversationMetrics.from(retained));
+        if (cachedSnapshot == null) {
+            List<Turn> retained = retainedTurns();
+            cachedSnapshot = new ConversationSnapshot(retained, evictedTurns, ConversationMetrics.from(retained));
+        }
+        return cachedSnapshot;
     }
 
     /** Immutable retained data for consumers that do not need interval metrics. */
@@ -77,11 +86,20 @@ public final class ConversationWindow {
         return List.copyOf(turns);
     }
 
+    /** Visit a suffix without exposing a mutable iterator or copying the whole window. */
+    void visitNewestFirst(Predicate<Turn> visitor) {
+        var iterator = turns.descendingIterator();
+        while (iterator.hasNext()) {
+            if (!visitor.test(iterator.next())) break;
+        }
+    }
+
     /** Drops retained state and resets the eviction count for a new conversation segment. */
     public void reset() {
         turns.clear();
         segments.clear();
         evictedTurns = 0;
+        cachedSnapshot = null;
     }
 
     /** Replace state atomically after fully validating a snapshot against this window's limits. */
@@ -97,14 +115,17 @@ public final class ConversationWindow {
                 throw new IllegalArgumentException("snapshot contains duplicate segmentId=" + turn.segmentId());
             }
         }
-        if (!restored.snapshot().metrics().equals(snapshot.metrics())) {
+        restored.evictedTurns = snapshot.evictedTurns();
+        ConversationSnapshot verified = restored.snapshot();
+        if (!verified.metrics().equals(snapshot.metrics())) {
             throw new IllegalArgumentException("snapshot metrics do not match retained turns");
         }
         turns.clear();
         turns.addAll(restored.turns);
         segments.clear();
         segments.putAll(restored.segments);
-        evictedTurns = snapshot.evictedTurns();
+        evictedTurns = verified.evictedTurns();
+        cachedSnapshot = verified;
     }
 
     private static boolean sameCommittedFacts(Turn first, Turn second) {

@@ -24,8 +24,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
      * This adapter declares it unsupported; this profile alone does not certify a remote wire protocol.
      */
     public static final String PRE_BOUNDARY_PARTIALS = "io.ominicat.transcription.pre-boundary-partials.v1";
-    private static final String[] OPTION_NAMES = {"baseUrl", "model", "apiKeyEnv", "timeoutSeconds",
-            "maxResponseBytes", "maxAudioBytes", "maxStreams", "speaker", "speakers", "roles"};
+    private static final String[] OPTION_NAMES = {"maxAudioBytes", "maxStreams", "speaker", "speakers", "roles"};
     private static final ProcessorDescription DESCRIPTION = new ProcessorDescription("openai-transcribe",
             Optional.empty(), Map.of(UTTERANCE_FINALS, ProcessorDescription.Support.SUPPORTED,
                     PRE_BOUNDARY_PARTIALS, ProcessorDescription.Support.UNSUPPORTED));
@@ -33,12 +32,12 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
     @Override public String type() { return "openai-transcribe"; }
 
     @Override public ProcessorDescription describe(Map<String, String> options) {
-        Options.allowed(options, OPTION_NAMES);
+        Options.allowedHttp(options, OPTION_NAMES);
         return DESCRIPTION;
     }
 
     @Override public Processor create(Map<String, String> options) {
-        Options.allowed(options, OPTION_NAMES);
+        Options.allowedHttp(options, OPTION_NAMES);
         CompatibleClient client = new CompatibleClient(options);
         int limit = Options.integer(options, "maxAudioBytes", 4 * 1024 * 1024, 2, 16 * 1024 * 1024);
         int maxStreams = Options.integer(options, "maxStreams", 8, 1, 32);
@@ -58,9 +57,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
                     if (control.signal() == Frame.Signal.INTERRUPT) onInterrupt();
                     if (control.signal() == Frame.Signal.TURN_END || control.signal() == Frame.Signal.SPEECH_STOPPED
                             || control.signal() == Frame.Signal.END) {
-                        for (Map.Entry<String, Track> entry : tracks.entrySet()) {
-                            flush(entry.getKey(), entry.getValue(), next);
-                        }
+                        flushTracks(next);
                     }
                 }
                 next.accept(frame);
@@ -106,6 +103,19 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
                 bufferedBytes += length;
             }
 
+            private void flushTracks(FrameSink next) throws Exception {
+                try {
+                    for (Map.Entry<String, Track> entry : tracks.entrySet()) {
+                        flush(entry.getKey(), entry.getValue(), next);
+                    }
+                } catch (Exception | Error failure) {
+                    // A boundary covers all tracks. If one fails, direct callers can still reuse
+                    // the processor. No unsent audio should cross into a later utterance.
+                    discardPendingAudio();
+                    throw failure;
+                }
+            }
+
             private void flush(String streamId, Track track, FrameSink next) throws Exception {
                 if (track.audio.size() == 0) return;
                 byte[] pcm = track.audio.toByteArray();
@@ -133,7 +143,9 @@ public final class TranscriptionFactory implements DescribedProcessorFactory {
                 }
             }
 
-            @Override public void onInterrupt() {
+            @Override public void onInterrupt() { discardPendingAudio(); }
+
+            private void discardPendingAudio() {
                 tracks.values().forEach(track -> track.audio = new ByteArrayOutputStream());
                 bufferedBytes = 0;
             }

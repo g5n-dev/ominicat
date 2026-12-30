@@ -37,6 +37,7 @@ stages:
 | `maxConnections` | `max(32, 2 * maxSessions)` | `1..1000000` 条已接纳 TCP 连接，包括未完成的 HTTP／WebSocket 握手 |
 | `maxFrameBytes` | `1048576` | 每条完整 WebSocket JSON 消息 `1024..16777216` 字节 |
 | `idleTimeoutSeconds` | `60` | 连续 `1..86400` 秒未收到入站活动 |
+| `drainTimeoutSeconds` | `0` | 接纳 `end` 后允许处理与清理的时长，为 `0..86400` 秒。零表示关闭此时限。 |
 | `tokenEnv` | 未设置 | 必须提供的 bearer token 所在环境变量的名称 |
 | `stages` | 一个 `echo` 阶段 | 按顺序排列的 `1..64` 个插件定义 |
 
@@ -45,6 +46,8 @@ stages:
 Pong 与数据输出共享该有限预算。输出压力会立即取消处理；若关闭帧无法刷出，连接会在两秒后被强制关闭。忽略中断的插件会一直占据接纳名额，直到清理完成，因此重复重连不能创建无限的孤立工作线程。传输关闭无法强杀任意 Java 代码；保留的工作线程／接纳名额度量仍然可见。
 
 `idleTimeoutSeconds` 测量入站活动。没有入站流量的长请求可能超过此超时；需要时发送 WebSocket ping 或增大该值。
+
+可选的 `drainTimeoutSeconds` 时限从服务器接纳 `end` 时开始。被拒绝的结束请求不会启动计时器。心跳只刷新入站空闲超时。后续帧（包括排空期间的 `interrupt`）不会延长排空时限。超时后服务器取消管线并请求以 `1011` 关闭连接。缓慢或阻塞的处理器仍会占用接纳名额直至清理完成。此时限用于 WebSocket 会话，直接调用内核的应用仍自行控制取消。
 
 ## 插件选项
 
@@ -56,11 +59,14 @@ stages:
       apiKeyEnv: OPENAI_API_KEY
       baseUrl: https://api.openai.com/v1
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "5000"
       maxOutputTokens: "1024"
       systemPrompt: "Respond concisely."
 ```
 
 `type` 是已安装的 `ProcessorFactory.type()`。插件选项均使用字符串，包括数字和布尔设置。`apiKeyEnv` 是环境变量的**名称**，不是密钥值。模型名称由调用方选择；可用性和模态支持取决于所选提供方。兼容 HTTP 客户端要求 HTTPS，本地开发和测试使用的回环端点除外。不跟随 HTTP 重定向。
+
+示例为聊天阶段启用了 5000 毫秒的响应体读取空闲限制。省略 `bodyIdleTimeoutMillis` 时，默认值为 `0`，关闭此限制。设置范围为 `0..300000`。每次读取到字节后，下次读取重新计时。`timeoutSeconds` 仍分别限制请求和响应体总时长。WebSocket ping 可以刷新连接的 `idleTimeoutSeconds`，不会刷新提供方时限。详见 [HTTP 设置](ominicat-providers/README.md#http-设置)。
 
 内置工厂包括 `echo`、`rms-vad`、`audio-channel-split`、`transcript-gate`、`openai-transcribe`、`openai-chat`、`openai-speech`、`conversation-evaluator`、`prompt-template` 和 `step-flow`。各自的选项与帧行为见[插件文档](plugins.md)和[会话基础组件](ominicat-conversation/README.md)。不同提供方阶段可以使用不同端点、模型和凭据环境变量。
 

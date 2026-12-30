@@ -1,5 +1,9 @@
 package io.ominicat.server;
 
+import io.netty.channel.Channel;
+import io.netty.channel.group.ChannelGroup;
+import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.ominicat.core.WorkerThreads;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
@@ -25,9 +29,12 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(15)
@@ -169,6 +176,245 @@ class OminiCatServerTest {
             assertEquals("{\"type\":\"interrupt\"}", inbox.next());
             socket.sendText("{\"type\":\"text\",\"text\":\"new turn\"}", true).join();
             assertTrue(inbox.next().contains("new turn")); socket.abort();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptAcknowledgmentCannotOvertakeAnAlreadySubmittedWorkerWrite(boolean observed) throws Exception {
+        var processing = new CountDownLatch(1);
+        var allowOutput = new CountDownLatch(1);
+        var outputSubmitted = new CountDownLatch(1);
+        var loopHeld = new CountDownLatch(1);
+        var interruptProcessed = new CompletableFuture<Void>();
+        try (var server = server(config(), () -> (frame, next) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("committed before interrupt")) {
+                processing.countDown();
+                if (!allowOutput.await(3, TimeUnit.SECONDS)) throw new IllegalStateException("synthetic output gate deadline exceeded");
+                next.accept(frame);
+                outputSubmitted.countDown(); // The actual transport submission has returned.
+            } else next.accept(frame);
+        }).start(); var http = TestHttpClient.create()) {
+            var inbox = new Inbox();
+            URI uri = URI.create(ws(server) + (observed ? "?observe=1" : ""));
+            var socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).buildAsync(uri, inbox).join();
+            try {
+                socket.sendText("{\"type\":\"text\",\"text\":\"committed before interrupt\"}", true).join();
+                assertTrue(processing.await(3, TimeUnit.SECONDS));
+                // Inspect this server's accepted channel, not an assumed worker
+                // number. The connected fixture owns exactly one real socket.
+                var field = OminiCatServer.class.getDeclaredField("connections");
+                field.setAccessible(true);
+                var connections = (ChannelGroup) field.get(server);
+                assertEquals(1, connections.size());
+                Channel connection = connections.iterator().next();
+                connection.eventLoop().execute(() -> {
+                    loopHeld.countDown();
+                    try {
+                        assertTrue(connection.eventLoop().inEventLoop());
+                        assertTrue(outputSubmitted.await(3, TimeUnit.SECONDS), "worker never submitted the real output write");
+                        assertTrue(server.resources().pendingOutputBytes() > 0,
+                                "the committed write must still be pending on this held event loop");
+                        // Deliberately process the decoded command inside this
+                        // runnable, ahead of the worker WriteTask queued behind it.
+                        connection.pipeline().fireChannelRead(new TextWebSocketFrame("{\"type\":\"interrupt\"}"));
+                        connection.pipeline().fireChannelReadComplete();
+                        interruptProcessed.complete(null);
+                    } catch (Throwable failure) { interruptProcessed.completeExceptionally(failure); }
+                });
+                assertTrue(loopHeld.await(3, TimeUnit.SECONDS));
+                allowOutput.countDown();
+                interruptProcessed.get(4, TimeUnit.SECONDS);
+                assertEquals("{\"type\":\"text\",\"text\":\"committed before interrupt\"}", inbox.next(),
+                        "an interrupt acknowledgment must not overtake a write already submitted by the worker");
+                assertEquals("{\"type\":\"interrupt\"}", inbox.next());
+                socket.sendText("{\"type\":\"text\",\"text\":\"next generation\"}", true).join();
+                assertEquals("{\"type\":\"text\",\"text\":\"next generation\"}", inbox.next());
+                socket.sendText("{\"type\":\"end\"}", true).join();
+                assertEquals("{\"type\":\"end\"}", inbox.next());
+                assertEquals(1000, inbox.closed.get(5, TimeUnit.SECONDS));
+            } finally {
+                allowOutput.countDown();
+                socket.abort();
+            }
+        } finally { allowOutput.countDown(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedInterruptAcknowledgmentPrecedesAcceptedEndAndNormalClose(boolean observed) throws Exception {
+        assertQueuedAcknowledgmentPrecedesClose(observed, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void queuedInterruptAcknowledgmentPrecedesRapidPeerClose(boolean observed) throws Exception {
+        assertQueuedAcknowledgmentPrecedesClose(observed, true);
+    }
+
+    private void assertQueuedAcknowledgmentPrecedesClose(boolean observed, boolean peerClose) throws Exception {
+        var workerReady = new CountDownLatch(1);
+        var worker = new AtomicReference<Thread>();
+        var commandsProcessed = new CompletableFuture<Void>();
+        try (var server = server(config(), () -> (frame, next) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("prepare close ordering")) {
+                worker.set(Thread.currentThread());
+                workerReady.countDown(); // This preparation frame intentionally emits nothing.
+            } else next.accept(frame);
+        }).start(); var http = TestHttpClient.create()) {
+            var inbox = new Inbox();
+            URI uri = URI.create(ws(server) + (observed ? "?observe=1" : ""));
+            var socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).buildAsync(uri, inbox).join();
+            try {
+                socket.sendText("{\"type\":\"text\",\"text\":\"prepare close ordering\"}", true).join();
+                assertTrue(workerReady.await(3, TimeUnit.SECONDS));
+                var connectionsField = OminiCatServer.class.getDeclaredField("connections");
+                connectionsField.setAccessible(true);
+                var connections = (ChannelGroup) connectionsField.get(server);
+                assertEquals(1, connections.size());
+                Channel connection = connections.iterator().next();
+                var handler = connection.pipeline().get("websocket-session");
+                assertNotNull(handler);
+                var closeDeadlineField = handler.getClass().getDeclaredField("closeDeadline");
+                closeDeadlineField.setAccessible(true);
+                connection.eventLoop().execute(() -> {
+                    try {
+                        assertTrue(connection.eventLoop().inEventLoop());
+                        assertNotSame(Thread.currentThread(), worker.get());
+                        connection.pipeline().fireChannelRead(new TextWebSocketFrame("{\"type\":\"interrupt\"}"));
+                        if (peerClose) {
+                            connection.pipeline().fireChannelRead(new CloseWebSocketFrame(1000, "synthetic peer close"));
+                        } else {
+                            connection.pipeline().fireChannelRead(new TextWebSocketFrame("{\"type\":\"end\"}"));
+                        }
+                        connection.pipeline().fireChannelReadComplete();
+                        // The event loop cannot service its queued ACK/END/Close
+                        // writes until this runnable returns. Worker termination
+                        // includes its synchronous completion/close callback.
+                        worker.get().join(3000);
+                        assertFalse(worker.get().isAlive(), "pipeline worker did not complete while writes were held");
+                        assertNotNull(closeDeadlineField.get(handler), "Close must be submitted before the held loop resumes");
+                        commandsProcessed.complete(null);
+                    } catch (Throwable failure) { commandsProcessed.completeExceptionally(failure); }
+                });
+                commandsProcessed.get(5, TimeUnit.SECONDS);
+                assertEquals("{\"type\":\"interrupt\"}", inbox.next(),
+                        "an already-reserved ACK must not be discarded or overtaken when closing starts");
+                if (!peerClose) assertEquals("{\"type\":\"end\"}", inbox.next());
+                assertEquals(1000, inbox.closed.get(5, TimeUnit.SECONDS));
+                assertTrue(inbox.messages.isEmpty(), "no ACK or data may be written after the close frame");
+            } finally { socket.abort(); }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptFencesOutputAlreadyInsideEncodingAndAllowsNextTurn(boolean observed) throws Exception {
+        assertInterruptDuringEncoding(observed, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptedOversizedEncodingCannotCloseTheNextGeneration(boolean observed) throws Exception {
+        assertInterruptDuringEncoding(observed, true);
+    }
+
+    private void assertInterruptDuringEncoding(boolean observed, boolean oversized) throws Exception {
+        var encoding = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        String stale = oversized ? "x".repeat(8192) : "stale encoded output";
+        try (var server = server(config(), () -> (frame, next) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("old generation")) {
+                next.accept(new HeldEncodingFrame(encoding, release, stale));
+            } else next.accept(frame);
+        }).start(); var http = TestHttpClient.create()) {
+            var inbox = new Inbox();
+            URI uri = URI.create(ws(server) + (observed ? "?observe=1" : ""));
+            var socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).buildAsync(uri, inbox).join();
+            try {
+                socket.sendText("{\"type\":\"text\",\"text\":\"old generation\"}", true).join();
+                assertTrue(encoding.await(3, TimeUnit.SECONDS), "worker did not enter the actual Jackson getter");
+                socket.sendText("{\"type\":\"interrupt\"}", true).join();
+                assertEquals("{\"type\":\"interrupt\"}", inbox.next(), "interrupt must remain responsive while encoding is blocked");
+                assertEquals(1, release.getCount(), "the old encoding is still held when the acknowledgment arrives");
+                socket.sendText("{\"type\":\"text\",\"text\":\"next generation\"}", true).join();
+                release.countDown();
+                String next = inbox.messages.poll(3, TimeUnit.SECONDS);
+                assertFalse(inbox.closed.isDone(), () -> "stale encoding closed the usable socket: " + inbox.closed.getNow(-1));
+                assertEquals("{\"type\":\"text\",\"text\":\"next generation\"}", next,
+                        "an encoded old-generation payload must not follow the interrupt acknowledgment");
+                socket.sendText("{\"type\":\"end\"}", true).join();
+                assertEquals("{\"type\":\"end\"}", inbox.next());
+                assertEquals(1000, inbox.closed.get(5, TimeUnit.SECONDS));
+                assertTrue(inbox.messages.isEmpty(), "no deferred stale output may follow normal completion");
+            } finally {
+                release.countDown();
+                socket.abort();
+            }
+        } finally { release.countDown(); }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void interruptDuringGracefulDrainDoesNotDiscardAcceptedEncodedOutput(boolean observed) throws Exception {
+        var encoding = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var server = server(config(), () -> (frame, next) -> {
+            if (frame instanceof Frame.Text) next.accept(new HeldEncodingFrame(encoding, release, "accepted before end"));
+            else next.accept(frame);
+        }).start(); var http = TestHttpClient.create()) {
+            var inbox = new Inbox();
+            URI uri = URI.create(ws(server) + (observed ? "?observe=1" : ""));
+            var socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).buildAsync(uri, inbox).join();
+            try {
+                socket.sendText("{\"type\":\"text\",\"text\":\"draining request\"}", true).join();
+                assertTrue(encoding.await(3, TimeUnit.SECONDS));
+                // Same-socket order puts END/finish before INTERRUPT. The core
+                // deliberately ignores interrupt() once it is DRAINING.
+                socket.sendText("{\"type\":\"end\"}", true).join();
+                socket.sendText("{\"type\":\"interrupt\"}", true).join();
+                assertEquals("{\"type\":\"interrupt\"}", inbox.next());
+                release.countDown();
+                assertEquals("{\"type\":\"HeldEncodingFrame\",\"data\":{\"text\":\"accepted before end\"}}", inbox.next());
+                assertEquals("{\"type\":\"end\"}", inbox.next());
+                assertEquals(1000, inbox.closed.get(5, TimeUnit.SECONDS));
+                assertTrue(inbox.messages.isEmpty());
+            } finally {
+                release.countDown();
+                socket.abort();
+            }
+        } finally { release.countDown(); }
+    }
+
+    /** Actual custom-frame serialization gate, reached after the kernel fence. */
+    public static final class HeldEncodingFrame implements Frame {
+        private final CountDownLatch encoding;
+        private final CountDownLatch release;
+        private final String text;
+
+        HeldEncodingFrame(CountDownLatch encoding, CountDownLatch release, String text) {
+            this.encoding = encoding; this.release = release; this.text = text;
+        }
+
+        public String getText() {
+            encoding.countDown();
+            boolean interrupted = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            try {
+                while (true) {
+                    try {
+                        long remaining = deadline - System.nanoTime();
+                        if (remaining <= 0 || !release.await(remaining, TimeUnit.NANOSECONDS)) {
+                            throw new IllegalStateException("synthetic encoding gate deadline exceeded");
+                        }
+                        return text;
+                    } catch (InterruptedException expected) {
+                        // Hold the real encoding across interrupt processing,
+                        // then preserve the cancellation flag when released.
+                        interrupted = true;
+                    }
+                }
+            } finally { if (interrupted) Thread.currentThread().interrupt(); }
         }
     }
 

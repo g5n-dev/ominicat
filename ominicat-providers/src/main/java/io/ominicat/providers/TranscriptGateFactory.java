@@ -4,10 +4,11 @@ import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ProcessorFactory;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Bounded ASR revision gate; commits each retained segment at most once. */
+/** Bounded ASR revision gate. Commits each retained segment at most once. */
 public final class TranscriptGateFactory implements ProcessorFactory {
     @Override public String type() { return "transcript-gate"; }
 
@@ -21,7 +22,7 @@ public final class TranscriptGateFactory implements ProcessorFactory {
         }
         boolean passPartials = Boolean.parseBoolean(partialOption);
         return new Processor() {
-            private final Map<String, Frame.Transcript> segments = new LinkedHashMap<>();
+            private final Segments segments = new Segments(maxSegments);
 
             @Override public void process(Frame frame, FrameSink next) throws Exception {
                 if (frame instanceof Frame.Transcript transcript) {
@@ -29,44 +30,107 @@ public final class TranscriptGateFactory implements ProcessorFactory {
                             || transcript.speaker().length() > 128 || transcript.role().length() > 128) {
                         throw new IllegalArgumentException("transcript exceeds gate text or identity limits");
                     }
-                    Frame.Transcript previous = segments.get(transcript.segmentId());
-                    if (previous != null) {
-                        if (!previous.speaker().equals(transcript.speaker()) || !previous.role().equals(transcript.role())) {
-                            throw new IllegalArgumentException("segment speaker and role must remain stable");
-                        }
-                        if (previous.finalResult()) {
-                            if (transcript.finalResult() && !sameFacts(previous, transcript)) {
-                                throw new IllegalArgumentException("conflicting final transcript for retained segment");
-                            }
-                            if (!transcript.finalResult() && transcript.revision() > previous.revision()) {
-                                throw new IllegalArgumentException("committed final transcript cannot be revised");
-                            }
-                            return;
-                        }
-                        if (transcript.revision() < previous.revision()) return;
-                        if (transcript.revision() == previous.revision()) {
-                            if (!sameFacts(previous, transcript)) {
-                                throw new IllegalArgumentException("conflicting transcript facts at same revision");
-                            }
-                            if (!transcript.finalResult()) return;
-                        }
-                    } else if (segments.size() == maxSegments) {
-                        segments.remove(segments.keySet().iterator().next());
-                    }
-                    segments.put(transcript.segmentId(), transcript);
-                    if (transcript.finalResult() || passPartials) next.accept(frame);
-                    return;
+                    if (!segments.record(transcript)) return;
+                    if (!transcript.finalResult() && !passPartials) return;
+                } else if (frame instanceof Frame.Control control && control.signal() == Frame.Signal.INTERRUPT) {
+                    onInterrupt();
                 }
-                if (frame instanceof Frame.Control control && control.signal() == Frame.Signal.INTERRUPT) onInterrupt();
                 next.accept(frame);
             }
 
-            @Override public void onInterrupt() {
-                segments.values().removeIf(transcript -> !transcript.finalResult());
-            }
-
+            @Override public void onInterrupt() { segments.dropPartials(); }
             @Override public void close() { segments.clear(); }
         };
+    }
+
+    /** Keep a small index for sparse revisions. The FIFO remains authoritative on overflow. */
+    private static final class Segments {
+        private final int limit;
+        private final int indexLimit;
+        private final LinkedHashMap<String, Frame.Transcript> retained = new LinkedHashMap<>();
+        private final ArrayList<String> partials = new ArrayList<>();
+        private int pending;
+
+        Segments(int limit) {
+            this.limit = limit;
+            // Cover 32 built-in tracks. For large windows, clearing k indexed
+            // IDs by successive linear removals costs at most k² <= limit.
+            indexLimit = Math.max(32, (int) Math.sqrt(limit));
+        }
+
+        boolean record(Frame.Transcript update) {
+            String id = update.segmentId();
+            Frame.Transcript previous = retained.get(id);
+            if (previous == null) {
+                if (retained.size() == limit) evictOldest();
+                if (!update.finalResult()) indexPartial(id);
+            } else {
+                if (!advances(previous, update)) return false;
+                if (update.finalResult()) forgetPartial(id);
+            }
+            retained.put(id, update);
+            return true;
+        }
+
+        private void evictOldest() {
+            var oldest = retained.entrySet().iterator();
+            var evicted = oldest.next();
+            if (!evicted.getValue().finalResult()) forgetPartial(evicted.getKey());
+            oldest.remove();
+        }
+
+        private void indexPartial(String id) {
+            // The index is either complete or empty. Resume when no partials remain.
+            if (pending == partials.size()) {
+                if (pending == indexLimit) partials.clear();
+                else partials.add(id);
+            }
+            pending++;
+        }
+
+        private void forgetPartial(String id) {
+            if (--pending == 0) partials.clear();
+            else partials.remove(id);
+        }
+
+        void dropPartials() {
+            if (pending == 0) return;
+            if (!partials.isEmpty()) {
+                for (int i = 0; i < partials.size(); i++) retained.remove(partials.get(i));
+            } else if (pending == retained.size()) {
+                retained.clear();
+            } else {
+                retained.values().removeIf(transcript -> !transcript.finalResult());
+            }
+            pending = 0;
+            partials.clear();
+        }
+
+        void clear() {
+            retained.clear();
+            partials.clear();
+            pending = 0;
+        }
+    }
+
+    private static boolean advances(Frame.Transcript previous, Frame.Transcript update) {
+        if (!previous.speaker().equals(update.speaker()) || !previous.role().equals(update.role())) {
+            throw new IllegalArgumentException("segment speaker and role must remain stable");
+        }
+        if (previous.finalResult()) {
+            if (update.finalResult() && !sameFacts(previous, update)) {
+                throw new IllegalArgumentException("conflicting final transcript for retained segment");
+            }
+            if (!update.finalResult() && update.revision() > previous.revision()) {
+                throw new IllegalArgumentException("committed final transcript cannot be revised");
+            }
+            return false;
+        }
+        if (update.revision() != previous.revision()) return update.revision() > previous.revision();
+        if (!sameFacts(previous, update)) {
+            throw new IllegalArgumentException("conflicting transcript facts at same revision");
+        }
+        return update.finalResult();
     }
 
     private static boolean sameFacts(Frame.Transcript first, Frame.Transcript second) {

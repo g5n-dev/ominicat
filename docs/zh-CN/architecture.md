@@ -25,7 +25,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | 入口 | 执行与所有权 | 成本边界 |
 | --- | --- | --- |
 | `Pipeline.process(frame, sink)` | 在调用方线程同步调用处理器。调用方串行访问有状态处理器，并负责清理。已被会话接管或包含 `AsyncProcessor` 的管线拒绝直接使用。 | 预绑定的 `DirectStage` 计划提供后继节点；每次处理器调用创建新的作用域内 `DirectInvocation`。不引入会话 FIFO 或阶段间编解码。 |
-| `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。已接纳回调将 `(frame, generation, nextStage)` 放入同一 FIFO，由该工作线程续接下游阶段。 | 同步调用仍使用 `SynchronousSink` 和捕获式续接。执行仍有队列锁、待处理记录、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
+| `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。已接纳回调将 `(frame, generation, nextStage)` 放入同一 FIFO，由该工作线程续接下游阶段。 | 同步调用使用 `SessionInvocation` 保存续接并检查所属线程。执行仍有队列锁、待处理记录、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
 
 [![预绑定的直接阶段拓扑与逐次调用状态](../assets/previews/reports--performance-audit--direct-state-2026-11-02--structure-zh-CN.png)](../assets/zh-CN/reports/performance-audit/direct-state-2026-11-02/structure.svg)
 
@@ -33,7 +33,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 [配对结构实验报告](reports/performance-audit/direct-state-2026-11-02/README.md) 记录了这项取舍。在采用预建处理器桩的四阶段构造 fixture 中，管线构建的分配增加约 **136 B/op**；构建管线并进行首次直接调用的合计分配增加约 **32 B/op**。这些是在已预热 JVM 中测得的新管线成本，不是 JVM 冷启动延迟，也不是存活堆统计。评估实测稳态直接分发收益时，需要同时考虑新增的组装工作。这些不同的 fixture 无法给出精确的盈亏平衡调用次数，直接路径收益也不能证明默认会话执行变快。
 
-独立服务器使用 Netty NIO 事件循环处理传输。帧解码和连接／阶段组装发生在 I/O 回调中；正常处理器执行与输出编码发生在会话工作线程上，之后交由 Netty 写出。这是处理边界，不表示所有昂贵操作都已移出事件循环。
+Netty NIO 事件循环负责连接建立、帧解码和传输计时。升级后，服务端通过 `PipelineSession.openOnWorker` 在同一个会话工作线程上创建处理器、派发帧、编码输出并清理资源。`PipelineAssembly` 负责组装过程，失败时逆序关闭已创建的阶段。移交成功后由会话独占管线。Java 调用方仍可在已经构建好的管线上调用 `openSession`。
 
 源码：[Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[PipelineSession](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[服务器回调与输出](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)。
 
@@ -53,6 +53,8 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 同一份 Java 17 字节码可运行于 Java 17、21 和 25。`WorkerThreads` 在 Java 17 使用命名守护平台线程，在 Java 21+ 通过公开 JDK API 发现虚拟线程工厂。工作线程能力发现发生在初始化期间，不在帧分发路径中。两个后端的分支执行器都有显式并发与队列上限。详见 [Java 兼容性](java-compatibility.md)。
 
+`WorkerThreads.TaskExecutor` 使用有界先进先出队列。`Future.get` 等待超时后任务仍有效。显式取消排队中的 `submit` 任务或 `invokeAll` 批量超时取消会标记待回收项。队列满时，提交方在拒绝前可扫描一次回收已取消的直接提交项。容量不超过 128 时直接做有界扫描。较长队列共享取消标记，所有任务仍有效时可跳过扫描。运行中的任务仍会占用工作线程直至退出。`ExecutorCompletionService` 的包装任务需要执行才能发布内部任务的完成通知。
+
 每个会话独占新建的管线及处理器实例。同步处理器调用、重置钩子和清理都在一个会话工作线程上串行执行。处理器可同步输出零帧、一帧或多帧，不得保存同步 `FrameSink` 供以后使用。
 
 `AsyncProcessor` 是独立的回调契约。它的 emitter 携带原始取消 generation，把续接放入队列，从下一阶段继续。回调线程绝不直接进入下游处理器。续接共享有界会话队列；活跃异步调用另有独立计数上限。`tryEmit` 成功只表示队列接纳，不表示下游已执行或结果已交付。生产者必须处理拒绝，并最终调用 `complete()` 或 `fail()`。
@@ -61,23 +63,27 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 [![锁职责、回调交接与 HTTP 响应体所有权](../assets/previews/locking-boundaries-zh-CN.png)](../assets/zh-CN/locking-boundaries.svg)
 
-单个会话工作线程串行处理状态；`ReentrantLock` 协调调用方、回调生产者与工作线程。锁保护的是短暂的状态和队列操作，不覆盖一次完整处理调用。同步下游阶段在 FIFO 出队后，继续由同一工作线程执行，并在每个阶段边界重新检查 generation。检查结束后先释放会话锁，再调用阶段或输出 sink。
+每个会话由一个工作线程串行处理状态。`ReentrantLock` 协调接纳、回调、队列操作与生命周期变化。工作线程在每个同步阶段和输出入口读取 volatile 代次，无须重复获取会话锁。中断、失败和取消都在锁内发布新代次。排空期间当前代次保持有效，最后一次派发结束后才会终止。异步接纳仍在同一把锁内检查代次、容量并入队。
+
+工作线程和等待容量的生产者分别使用两个条件变量。首项入队唤醒工作线程，每次出队唤醒一个等待的生产者。若生产者醒来时已经超时或在重新获取锁期间被中断，它会把空位交给下一位等待者。入口关闭或代次变化会唤醒所有等待者。FIFO 从成功接纳时开始排序，会话不保证竞争空位的调用方之间公平。
+
+`submit(frame, timeout)` 对获取锁和等待容量共用一次单调计时预算。零时长只尝试一次。线程调度与条件等待后重新获取锁可能推迟返回，但等待超时后不能再入队。`submit` 和 `trySubmit` 等待期间若会话发生中断，旧提交都会被拒绝并计入拒绝数。只有已接纳工作才能计入取消数。限时等待期间若调用线程自身被中断，方法会抛出异常，不计入接纳数或拒绝数。
 
 | 保护机制 | 保护的职责 | 持有期间的边界 |
 | --- | --- | --- |
-| 会话 `ReentrantLock` 与 `Condition` | 入口状态、generation、FIFO、活跃句柄、取消队列与指标 | 队列接纳／取出及生命周期变更。处理器调用、取消动作、重置钩子与逆序清理均在此锁外执行。 |
+| 会话 `ReentrantLock` 与 `Condition` | 入口状态、代次更新、FIFO、活跃句柄、取消队列与指标 | 获取锁超时会直接更新原子拒绝计数。处理器调用、取消动作、重置钩子与逆序清理均在此锁外执行。 |
 | 信封与可选观测包装器的 monitor | 回调终态、元数据与委托句柄引用 | 输出时可能在仍持有包装器 monitor 的情况下进入核心会话锁。提供方取消动作在包装器释放自身 monitor 后执行。 |
 | 显式并行分支锁 | 每个分支的处理、重置与关闭所有权 | 分支代码执行时持有自身锁。这不同于调用处理器前即释放的会话锁。 |
-| HTTP 响应体 `stateLock` | subscription／需求状态、当前字节缓冲区与终态 | 本地检查及缓冲区／队列更新。阻塞的 `items.take()`、`Subscription.request(1)` 与 `Subscription.cancel()` 均在此 monitor 外执行。 |
-| 服务器 `outputLock` | 可写性检查、载荷字节预留、写出提交与关闭帧提交 | `writeAndFlush` 提交发生在 monitor 内，网络完成是异步的；其 future 无论成功或失败都会归还预留量。 |
+| HTTP 响应体 `stateLock` | 订阅和需求量、当前字节缓冲区与终态 | 条件等待期间释放锁。`Subscription.request(1)` 和 `Subscription.cancel()` 在锁外调用。 |
+| 服务器 `outputLock` | WebSocket 中断、输出代际检查、可写性、字节预留与写入提交 | 服务端在持有此锁时使代际失效或提交输出。工作线程核对派发代次与已发布的代次。写入完成后归还预留量。 |
 | `PluginRegistry` monitor | 工厂注册、查找与处理器创建 | `register` 在同步保护内调用 `factory.type`，`create` 在同步保护内调用 `factory.create`。`describe` 获取配置快照后，在 monitor 外调用描述方法。发现流程不属于逐帧分发路径。 |
-| 可选 `ActivityJournal` monitor | 环形记录写入、会话编号与事件分页序列化 | 当前 `json` 在写入方共用的 monitor 内构建并编码页面，并未对脱离锁的快照进行序列化。 |
+| 可选 `ActivityJournal` monitor | 环形记录写入、会话编号、游标信息、事件引用与一份编码页面 | `json` 在锁内复制至多 128 个不可变事件引用，随后在锁外编码。只有游标与日志版本均相符时才能复用结果。 |
 
 对于带信封且开启观测的异步输出，包装器嵌套顺序为信封 monitor → 观测 monitor → 会话锁。观测包装器追加 journal 事件前，核心已释放自己的锁，但包装器 monitor 可能仍被持有。这是当前实现的嵌套关系，不表示任意插件调用都无锁，或总在所有锁外执行。Studio 观测需要显式启用；序号表示 journal 插入顺序，不是全局因果顺序。
 
 直接路径每次新建的 `DirectInvocation` 仅持有 `owner`、`nextStage` 和 `output` 引用，只允许在所属调用线程上输出。处理器返回或抛出时，`finally` 调用 `retire()` 并清除全部三个引用。`owner == null` 表示调用已退休；所属线程仍有效时，`nextStage == null` 是合法的末端调用，会转发给输出。句柄不会池化或重新激活。无状态的直接调用可以重叠执行，不共享调用所属线程、输出或可变游标；有状态处理器仍由调用方串行访问。
 
-会话与组合包装器继续使用 `SynchronousSink`。`process` 返回或抛出时，它的 `finally` 路径会清除所属线程与下游委托引用。两种已退休的同步表示都会拒绝复用并断开下游对象图；直接路径的变化不改变会话锁或 generation 隔离。核心异步句柄则以弱引用指向所属会话。会话强引用活跃句柄，并在各操作结束时移除；已完成句柄会清除取消动作引用。信封包装器在结束时还会断开 emitter、元数据、ID 供应器与时钟引用。插件或 SDK 如果自行捕获了媒体或应用对象，仍需自行管理那些引用。
+会话路径使用 `SessionInvocation`，在 `finally` 中清除所属线程、处理器数组、代际检查、终点输出接收器和异步派发回调。阶段退出时，即使插件仍持有失效句柄，这些引用也会释放，复用时会报生命周期错误。使用 `SynchronousSink` 的组合包装器会在 `finally` 中清除所属线程与下游委托。核心异步句柄则以弱引用指向所属会话。会话强引用活跃句柄，并在各操作结束时移除；已完成句柄会清除取消动作引用。信封包装器在结束时还会断开 emitter、元数据、ID 供应器与时钟引用。插件或 SDK 如果自行捕获了媒体或应用对象，仍需自行管理那些引用。
 
 ## 生命周期、取消与释放
 
@@ -87,23 +93,27 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | --- | --- | --- |
 | 普通 `Frame.Control(END)` | 应用载荷，没有隐含的内核状态变更。服务器在接纳 END 命令后，另行调用 `finish()`。 | 标记可能在更早的异步调用发出最终续接前经过下游，并不是排空屏障。 |
 | `finish()` | `OPEN` → `DRAINING`。关闭外部入口；活跃 emitter 仍可在容量允许时加入续接。 | 工作线程等待 FIFO 为空且没有活跃句柄后，再执行清理。永不结束的回调可能阻止排空；插件需要有限截止时间。 |
-| `interrupt()` | 仅在 `OPEN` 生效：推进 generation、清空排队工作、使句柄失效并中断工作线程；入口保持开放。 | 工作线程先执行取消动作，再按阶段顺序执行 `onInterrupt()` 重置，随后恢复处理工作。当前 generation 的取消／重置若失败，则进入 `FAILED` 并清理；重置会在首个抛错钩子处停止，不再续接工作。多次请求可以合并成一次重置，不保证每次请求都对应一次钩子调用。 |
+| `interrupt()` | 仅在 `OPEN` 生效：推进 generation、清空排队工作、使句柄失效并中断处理。构造期间只安排重置，入口保持开放。 | 工作线程先执行取消动作，再按阶段顺序执行 `onInterrupt()` 重置，随后恢复处理工作。当前 generation 的取消／重置若失败，则进入 `FAILED` 并清理；重置会在首个抛错钩子处停止，不再续接工作。多次请求可以合并成一次重置，不保证每次请求都对应一次钩子调用。 |
 | `close()` | `OPEN` 或 `DRAINING` → `CANCELLED`：关闭入口、清空排队工作、使句柄失效并中断工作线程。 | 不等待合作式清理即返回。完成 future 报告取消及保留的清理错误。 |
 | 当前 generation 的处理器异常或活跃 `AsyncEmitter.fail()` | 会话进入 `FAILED`，推进 generation，取消待处理与活跃工作。 | 取消动作与阶段逆序清理均先于异常完成；清理错误会附加保留。 |
 
 工作线程在会话锁内从队列取出取消动作，解锁后再调用。最终收尾时，它排空剩余取消动作，逆序关闭处理器，发布逻辑 `TERMINATED`，再完成 future。`completion()` 是这个清理屏障。future 在工作线程上完成，因此同步完成回调可能在线程返回前就在该线程上运行；它不保证物理线程已经完成 `Thread.join()`。
 
-`complete()` 结束一次异步调用，不确认其已入队输出是否已被消费。正常完成会清除注册的取消动作，而不执行它；插件必须自行释放正常路径的提供方资源。取消动作只允许在会话工作线程的 `processAsync` 调用期间注册一次。一个已正常完成的句柄，即使随后会话被中断，也仍保持正常完成状态；但此前已入队的输出仍可能被后续中断丢弃。
+`complete()` 结束一次异步调用，不确认其已入队输出是否已被消费。正常完成会清除注册的取消动作，而不执行它；插件必须自行释放正常路径的提供方资源。取消动作只允许在会话工作线程的 `processAsync` 调用期间注册一次。若失效早于注册，工作线程仍会为失效时尚未结束的句柄执行一次取消动作。提供方已成功调用 `complete()` 时，正常清理仍由提供方负责。一个已正常完成的句柄，即使随后会话被中断，也仍保持正常完成状态；但此前已入队的输出仍可能被后续中断丢弃。
 
-generation 检查阻止陈旧续接入队，并检查下游入口。它不会撤销已经获准进入调用的输出或外部作用。缓慢或不配合取消的处理器代码、取消动作或清理过程都可能拖延工作线程；中断与配置中的超时均不是硬实时关闭保证。
+代际检查阻止旧续接入队，并检查下游入口。WebSocket 输出端先编码处理器输出，再获取 `outputLock`。持锁后，`PipelineSession.isCurrentOutput()` 核对工作线程的当前派发代际，然后才预留字节并提交写入。中断处理器获取同一把锁，使代际失效，并把确认帧排入 Netty 事件循环，放在工作线程已提交写入之后。关闭帧也会排在已经提交的写入和确认之后。编解码和处理器代码在会话锁外执行。
+
+接纳 `END` 后继续排空，此时中断确认表示收到命令。开放会话中的确认表示逻辑失效已经生效，工作线程重置、提供方清理与客户端播放有各自的完成边界。见 [WebSocket 协议](protocol.md#控制取消与失败事件)。
+
+WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时限。它属于连接策略，由通道事件循环管理计时器。处理完成与超时竞争一次终结关闭。到期后发起取消，接纳名额仍要等到通道失活和处理清理均完成后释放。内核保留原有的 `finish()` 行为。
 
 传输另有生命周期。裸 TCP 连接槽位在 channel 关闭时归还。已接纳的 WebSocket 会话槽位则只归还一次，而且必须同时确认 socket 已不活跃、工作线程清理已完成。单独关闭 socket 不会释放该会话容量。Netty 写出 future 归还载荷字节预留量，也不表示对端已消费消息。
 
 ### HTTP 适配器与响应所有权
 
-内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建的仍是同步 `Processor`。在会话路径上，工作线程发起 HTTP 请求并读取响应。JDK Flow 回调写入独立的内部响应体队列；它们不是 `AsyncEmitter` 回调，不执行下游阶段。一个请求中的 `List<ByteBuffer>` 批次与一个终态槽位提供背压，无需轮询或为每个响应建立读取线程。批次数量与原始响应字节预算是两种独立限制。
+内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。
 
-HTTP 请求超时与响应体截止时间分属两个阶段：后者在响应头到达后才开始。过期状态先记录，再关闭响应体。阻塞读取响应体时若发生中断，会取消 subscription、恢复线程中断标志并抛出 `InterruptedIOException`。关闭会清除队列／缓冲区／subscription 引用、唤醒读取方，再在响应体 monitor 外取消上游；迟到数据被忽略。正常终态通知释放 subscription 引用，但会保留先到数据，按顺序读取后才暴露 EOF 或错误。即使解析或下游代码抛出，每个适配器也会关闭自己的 `Response`，取消截止时间任务并关闭响应体。共享 HTTP 连接池与守护截止时间调度器仍属于进程生命周期。
+响应头到达后开始独立的响应体总时限，超时后先记录过期状态再关闭响应体。可选的 `bodyIdleTimeoutMillis` 为每次非零长度读取提供一份单调时钟预算。空批次不能续期，收到字节也不会延长总时限。条件等待使用剩余时间，无须逐块安排定时任务。空闲超时抛出 `HttpTimeoutException`。被中断的读取会恢复中断标志并抛出 `InterruptedIOException`。两者均会关闭流，清除缓冲区与订阅引用，唤醒读取方并在锁外取消仍活跃的订阅。迟到数据会被忽略。每个适配器都会关闭 `Response` 并取消总时限任务，解析或下游代码抛出异常时也一样。共享 HTTP 连接池与守护定时器的生命周期与进程一致。
 
 Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[DONE]` 时不会输出成功的 `TURN_END`。Speech 只在完整读取并校验 PCM 响应后输出音频。转写与语音合成在请求前已消耗相应缓冲输入，失败不会自动将它重新排队，也不会自动重试远端操作。转写中断会丢弃待处理 PCM，同时保留已接纳采样的时间线。这些本地清理动作均无法回滚提供方已经收到的远端请求。
 
@@ -112,7 +122,7 @@ Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[
 | 契约 | 实现 | 本地可执行证据 |
 | --- | --- | --- |
 | 有界回调 → FIFO → 工作线程续接；END 与排空的区别 | [PipelineSession](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[AsyncEmitter](../../ominicat-core/src/main/java/io/ominicat/core/AsyncEmitter.java) | [AsyncSessionTest](../../ominicat-core/src/test/java/io/ominicat/core/AsyncSessionTest.java)、[AsyncRaceStressTest](../../ominicat-core/src/test/java/io/ominicat/core/AsyncRaceStressTest.java) |
-| 直接／会话调用生命周期与回调引用释放 | [Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[EnvelopeProcessor](../../ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java) | [DirectInvocationLifecycleTest](../../ominicat-core/src/test/java/io/ominicat/core/DirectInvocationLifecycleTest.java)、[SinkLifetimeTest](../../ominicat-core/src/test/java/io/ominicat/core/SinkLifetimeTest.java)、[RetiredCallbackRetentionTest](../../ominicat-core/src/test/java/io/ominicat/core/RetiredCallbackRetentionTest.java) |
+| 直接／会话调用生命周期与回调引用释放 | [Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[EnvelopeProcessor](../../ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java) | [DirectInvocationLifecycleTest](../../ominicat-core/src/test/java/io/ominicat/core/DirectInvocationLifecycleTest.java)、[SinkLifetimeTest](../../ominicat-core/src/test/java/io/ominicat/core/SinkLifetimeTest.java)、[RetiredCallbackRetentionTest](../../ominicat-core/src/test/java/io/ominicat/core/RetiredCallbackRetentionTest.java)、[SessionSinkRetentionTest](../../ominicat-core/src/test/java/io/ominicat/core/SessionSinkRetentionTest.java) |
 | 并行分支处理／重置／关闭的串行化 | [ParallelProcessor](../../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java) | [CompositeLifetimeTest](../../ominicat-core/src/test/java/io/ominicat/core/CompositeLifetimeTest.java) |
 | HTTP 需求量、终态顺序、取消与截止时间 | [CompatibleClient](../../ominicat-providers/src/main/java/io/ominicat/providers/CompatibleClient.java) | [PublisherInputStreamTest](../../ominicat-providers/src/test/java/io/ominicat/providers/PublisherInputStreamTest.java)、[ProviderFaultMatrixTest](../../ominicat-providers/src/test/java/io/ominicat/providers/ProviderFaultMatrixTest.java) |
 | 提供方响应体保持开启：断连释放及同一 socket 的中断恢复 | [ChatFactory](../../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java)、[服务器生命周期](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) | [HttpBodyCancellationTest](../../ominicat-server/src/test/java/io/ominicat/server/HttpBodyCancellationTest.java)、[SpeechFactoryTest](../../ominicat-providers/src/test/java/io/ominicat/providers/SpeechFactoryTest.java) |
@@ -139,6 +149,8 @@ Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[
 ## 组合与失败
 
 `ParallelProcessor` 拥有具名且彼此独立的分支实例，限制各分支缓冲帧数，应用一个截止时间，并仅在所有分支成功后按声明顺序输出汇合结果。失败、超时或父级中断会取消兄弟分支。它是显式 fork/join 节点，不是任意 YAML DAG 调度器。
+
+每个并行任务只发出一次完成信号。取消会将尚未执行的任务从有界执行器队列中移除。关闭时会取消已丢弃任务，让等待相应信号的父调用及时退出。分支锁获取、调度和等待完成共用一份单调时钟预算。汇合成功后，使用长度与结果一致的私有数组按声明顺序交付。时限不包含下游交付。正在运行的处理器仍需配合中断。
 
 `FallbackProcessor` 仅在主处理器尚未输出任何内容就失败时使用备用处理器。它不会重放已经部分交付的流，也不会在中断时降级。适配器截止时间仍需显式设置。`AsyncOutlet` 用有界队列把慢交付与会话工作线程分开；饱和、sink 失败和排空完成均可观察。它不提供持久化重试或恰好一次交付。
 

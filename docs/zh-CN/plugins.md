@@ -47,6 +47,8 @@ stages:
 
 注册表拒绝重复插件名。工厂必须为每个会话创建新的处理器状态，拒绝未知／无效选项，并在 `close()` 中释放资源。服务器在绑定前执行创建／关闭预检。避免在构造时发起网络请求；应在处理或启动回调中执行由插件管理的 I/O。
 
+绑定前同步执行预检。升级后由新会话的工作线程调用各工厂。请为每项阻塞操作设置独立时限。轮次 `interrupt` 会丢弃已排队的输入并安排重置，允许会话工厂完成构造，重置后才处理替换输入。会话取消会中断构造，并在阶段间检查关闭状态。抛错的工厂须自行释放已获取的资源，服务器按逆序关闭之前已返回的处理器。忽略取消的工厂会一直占用会话名额，直至清理完成。
+
 ## 可选能力声明
 
 I1a 新增可选接口 `DescribedProcessorFactory`；现有 `ProcessorFactory` 实现和 ServiceLoader 注册保持有效。实现 `describe(options)`，为所给配置返回不可变的 `ProcessorDescription`。`PluginRegistry.describe(type, options)` 不调用 `create`；`requireDeclaredCapabilities(type, options, required)` 会拒绝已知不支持及未知的要求。这些是显式的绑定期操作，不是逐帧检查。

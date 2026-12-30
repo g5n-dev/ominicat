@@ -29,7 +29,13 @@ Choose **Prepare offline example** to prefill synthetic text and enter the separ
 
 In the debugger, connect to create a WebSocket session, then send text, a final transcript, an image or a bounded microphone utterance. Transcript speaker/role and media positions are frame data; a transcript input does not perform speech recognition. Microphone capture requires localhost or HTTPS and browser permission. Interruption stops local capture/playback and asks the runtime to fence the current generation. Disconnect releases the browser session and local media resources. Leaving the debugger also cancels local capture/playback and invalidates unfinished media reads.
 
+Studio allows 15 s for a WebSocket handshake. On expiry the client closes that attempt and resets the connection controls. A manual retry starts its own deadline. This limit stops at open and never interrupts an established session or its final drain.
+
+Studio allows 30 s in total for microphone permission, loading the audio worklet and resuming the audio context. Once recording starts it has its own 15 s limit. Reading a selected image has a separate 30 s deadline. If setup times out, Studio resets the affected control and sends no partial input. Leaving an input mode cancels its pending media setup. Retry explicitly. The browser may still display its native permission prompt. Studio stops any late audio tracks and discards late file bytes.
+
 The graph shows the configured stage order. Its flow animation is driven by this browser's actual send/receive events and illustrates direction; it does not certify that every stage handled a particular frame. The aggregate API declares `nodeTracing: false`: ordinary connections are not traced. Optional activity recording adds stage event observations, but stage queue depths and individual node CPU usage remain unavailable. Client response timing uses one browser clock and an explicitly correlated first output, rather than subtracting client and server timestamps. An output is not necessarily a completed model response or final result.
+
+Studio tracks up to 64 unanswered correlated requests. One timer follows the oldest entry. Each measurement ends at the first matching reply or after 60 s on the browser clock, including when runtime polling is unavailable. A reply at or beyond the deadline still appears in the log and cannot update the timing. Interruption and disconnect clear outstanding measurements. Expiry affects only local measurements and sends no cancellation.
 
 Runtime counters cover all connections, while the local frame stream describes this browser. The runtime snapshot is a collection of concurrent aggregate gauges, not an atomic checkpoint. HTTP observation requests themselves count as TCP connections. Zero pending output is not by itself proof that every session has drained; admission and pipeline-worker gauges remain relevant.
 
@@ -58,7 +64,7 @@ Runtime metadata deliberately omits plugin options, model names, prompts, endpoi
 | Field | Contents |
 | --- | --- |
 | `pipeline` | Ordered stage IDs, indexes and plugin types; `editable: false`, `nodeTracing: false` |
-| `config` | An allowlist of capacities and idle/message/output limits |
+| `config` | An allowlist of capacities and idle, drain, message and output limits |
 | `security` | Whether bearer authentication is required, without its value or environment reference |
 | `activity` | Whether connection-opt-in activity recording is supported |
 | `runtime` | Java version, worker backend, processor count and JVM uptime |
@@ -69,11 +75,17 @@ The endpoint uses the existing bearer authentication, loopback Host validation a
 
 Snapshots are generated only on HTTP requests. Ordinary WebSocket connections have no activity processor wrappers or per-stage observation clocks. Browser observation and rendering have their own costs and are outside the recorded numeric-frame kernel benchmark.
 
+Studio gives each metadata and activity request its own 5 s deadline covering both response headers and JSON. Refreshing, hiding or leaving the page retires pending reads immediately. Late responses cannot change the display, move an activity cursor or start another retry. Restoring the page resumes observation without reconnecting the WebSocket or starting capture.
+
+Metadata retries after 1 s. Advertised activity polls after 700 ms, immediately follows pages that advance the cursor and retries failed reads, 408, 429 and server errors after 2 s at the last accepted cursor. Other 4xx responses pause the activity reader until explicit activity refresh or a token change. A token change or 401/403 on either endpoint clears task previews and resets the cursor. After a token change, Studio waits for a new snapshot advertising activity support.
+
 ## Optional activity API
 
 Connect to `/ws?observe=1` to record that connection. `/ws` and `/ws?observe=0` generate no activity events. Studio's **Record task activity** checkbox chooses this for the next connection. Recording is optional and implemented in the server adapter; it does not add a kernel domain contract or change frame payloads.
 
 `GET /api/activity?after=N` returns at most 128 events from a process-local 1,024-event ring. The response includes `streamId`, `oldestSeq`, `latestSeq`, `nextCursor`, `gap`, `lost`, `reset` and `incomplete`. A restart or overwritten history must remain visibly incomplete. Nanosecond event times are decimal strings so JavaScript does not lose integer precision. Time differences are meaningful only inside this server clock domain.
+
+The server captures a consistent page before encoding. It can reuse one response body for the same cursor until the next append. This in-memory optimization leaves HTTP caching disabled. A concurrent reader can finish an earlier snapshot. Use its returned cursor to continue.
 
 Events include server session, caller session/correlation, frame/causation and invocation references, configured stage, phase, outcome and preview. Known text/transcripts retain at most 240 characters; audio/images retain metadata rather than media bytes. Unknown frame types are not reflected or stringified. Exception messages and plugin options are excluded. **Text previews are content**: authorized API readers can see previews from other opted-in connections in this process. This is a runtime-wide operator view, not a tenant-isolated or durable audit store. Use synthetic content when demonstrating it.
 

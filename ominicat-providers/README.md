@@ -30,11 +30,16 @@ All three HTTP factories accept the following options. A model name is always ex
 | `baseUrl` | `https://api.openai.com/v1` | HTTPS; loopback HTTP allowed for local services |
 | `apiKeyEnv` | `OPENAI_API_KEY` | Environment variable name; empty allowed only with loopback URL |
 | `timeoutSeconds` | `30` | 1–300; request timeout and a finite response-body deadline |
+| `bodyIdleTimeoutMillis` | `0` | 0–300000 ms. Zero disables the idle limit. A positive value bounds the wait for bytes during one body read. |
 | `maxResponseBytes` | `8388608` | 1024–67108864; raw response byte budget, including SSE |
 
 URLs containing credentials, query strings or fragments are rejected. Redirects are disabled. Non-success HTTP responses expose the status code without including response bodies or credentials. `ProviderException.retryable()` identifies 429 and 5xx statuses; adapters do not retry automatically.
 
+For streaming chat with `timeoutSeconds: "30"` and `bodyIdleTimeoutMillis: "5000"`, each read that delivers bytes gives the next read a fresh 5 s budget. Even SSE comments count as byte progress. Empty batches and spurious wakeups consume the current budget. Parsing and downstream work do not consume the next read's idle budget. The independent 30 s body deadline after headers continues to run throughout. Idle expiry cancels the subscription and raises `HttpTimeoutException`. Already emitted text remains visible. A failed request emits no successful `TURN_END`. The same option applies to transcription and speech.
+
 Streaming chat also applies conservative character budgets: total line characters may not exceed one quarter of `maxResponseBytes`, and each line/event is limited to 65536 characters. Raw bytes are counted before decoding, including ignored fields and carriage returns. Invalid UTF-8 fails instead of altering text. LF, CRLF and CR line endings and an initial UTF-8 BOM are supported. This bounds decoded UTF-8 memory as well as response data. Deadlines cover stalled response bodies after headers arrive; a timeout is marked before closing the stream, and completed requests remove canceled deadline tasks immediately. A session interruption cancels cooperative HTTP work and fences stale downstream emissions.
+
+The stream reader scans blocks of at most 8192 UTF-16 code units. A CR ends the current line immediately. A subsequent LF is consumed once, even when it arrives in a separate read. Both line and combined event limits apply independently of the transport chunk boundaries.
 
 ## Separate audio streams
 
@@ -73,6 +78,8 @@ Each stream has its own cumulative sample cursor. A known first `startSample` an
 
 Each emitted transcript has a deterministic session-local segment ID `<streamId>:<utterance sequence>`, revision zero, a distinct speaker/role attribution, and confidence `-1` to indicate that confidence is unavailable. Sequence numbers are allocated before the request; failed or interrupted requests can leave sequence gaps. Interruption discards buffered PCM while preserving accepted sample cursors, stream formats and sequence counters. Discarded accepted media therefore still advances the timeline. Buffered arrays are released at flush/interruption, and no track's audio is mixed into another track.
 
+One boundary covers every track. A timeout, provider error or downstream failure during the flush discards pending audio on all tracks and releases the pending byte budget. A direct caller can start a new utterance without an extra interrupt. Accepted sample cursors and formats survive. Only attempted uploads consume sequence numbers. Earlier transcripts remain delivered, and the failed boundary is not forwarded. Sessions still fail on an unhandled processor error.
+
 ## Transcript revisions
 
 Place `transcript-gate` before processors that trigger external work from transcripts. It defaults to `maxSegments: "256"`, `maxTextChars: "65536"`, and `passPartials: "false"`.
@@ -80,6 +87,8 @@ Place `transcript-gate` before processors that trigger external work from transc
 The gate tracks stable segment IDs and monotonic revisions. Older uncommitted revisions are ignored; conflicting facts at the same revision are rejected. A partial can become final at the same revision when its text and interval are unchanged. Speaker and role remain stable across revisions. Final speaker, role, text and interval are immutable: identical repeated finals emit nothing, while conflicting finals are rejected. Changing confidence or revision metadata does not replace an already committed final.
 
 Setting `passPartials: "true"` forwards each accepted partial revision once. It does not create final transcripts from partials. An interruption removes uncommitted partial state and retains committed final identities. Retention is bounded by `maxSegments` (1–10000); oldest segment identities are evicted first, and replay after eviction may emit again. This is bounded session deduplication, with no durable delivery guarantee.
+
+The gate indexes unfinished IDs and drops them on commit or eviction. The index covers 32 simultaneous tracks. For windows above 1024 it grows with the integer square root of `maxSegments`, up to 100 IDs. Above that count it discards the index. An interruption then clears a wholly unfinished window or scans a mixed window to preserve final transcripts. Indexing resumes once no unfinished IDs remain. Only `maxSegments` determines total retention.
 
 ## Text and images
 
@@ -92,6 +101,8 @@ Additional options are `systemPrompt` (default `Be concise and helpful.`), `imag
 ## Energy transitions
 
 `rms-vad` compares normalized PCM RMS against `threshold` (default `0.02`, range greater than zero through one). It emits `SPEECH_STARTED` before the first active frame, and `SPEECH_STOPPED` after `silenceMillis` of inactive samples (default 300, range 1–60000). Sample duration accounts for sample rate and channel count. `END` emits a pending stop transition and resets state; interruption resets state.
+
+The detector counts silent sample frames per channel at a fixed rate, so a change in packet size cannot move an exact threshold. A rate change carries the preceding duration in fractional milliseconds. Active audio clears accumulated silence. A direct `INTERRUPT` control and the session reset hook both clear speaking and elapsed silence without emitting a stop. `END` clears state before sending a pending stop, even if the consumer then rejects it.
 
 The energy detector has one logical speaking state per stage. Feed one logical stream to it; do not combine independent tracks into that state. It is a deterministic energy threshold, without neural voice classification, automatic utterance semantics or speaker identification.
 

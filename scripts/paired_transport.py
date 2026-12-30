@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Collect and recheck complete loopback exchanges with two packaged server builds on one host."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import tempfile
+
+from paired_workload import ROOT, SERVER, HEAP, environment, parse_json, privacy_check, schedule, sha
+
+TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
+CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
+PROBES = 'validation/transport/'
+WORKLOADS = {
+    'assembly': dict(fixture='SessionRoundTrip', warmup=64, samples=192,
+                     cases={'one': 4, 'four': 4, 'sixteen': 4, 'delay': 4},
+                     shared=[TRANSPORT + 'FrameCodec.java', CORE + 'spi/PluginRegistry.java',
+                             CORE + 'EnvelopeProcessor.java', CORE + 'WorkerThreads.java'],
+                     changed=[CORE + 'Pipeline.java', CORE + 'PipelineSession.java'],
+                     added=[TRANSPORT + 'PipelineAssembly.java'],
+                     helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+                     classes=['SessionRoundTrip$CountingFactory.class', 'SessionRoundTrip$CountingFactory$1.class',
+                              'RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
+}
+MATRIX = {'variants': ('A', 'B')}
+
+
+def files(spec):
+    common = [SERVER, TRANSPORT + 'OminiCatServer.java', TRANSPORT + 'RuntimeConfig.java',
+              *spec['shared'], *spec.get('changed', [])]
+    return {'A': common, 'B': common + spec['added'],
+            'fixture': [PROBES + 'TransportTrial.java', PROBES + spec['fixture'] + '.java', *spec['helpers'],
+                        'scripts/paired_transport.py', 'scripts/paired_workload.py']}
+
+
+def hashes(base, spec):
+    return {side: {name: sha((base if side == 'A' else ROOT) / name) for name in names}
+            for side, names in files(spec).items()}
+
+
+def collect(base, workload):
+    spec = WORKLOADS[workload]
+    data = dict(host=environment(), javaArgs=HEAP, workload=workload, hashes=hashes(base, spec), rows=[])
+    with tempfile.TemporaryDirectory() as tmp:
+        sources = [ROOT / name for name in files(spec)['fixture'] if name.endswith('.java')]
+        subprocess.run(['javac', '--release', '17', '-cp', ROOT / SERVER, '-d', tmp, *sources], check=True)
+        data['compiled'] = {p.name: sha(p) for p in sorted(Path(tmp).rglob('*.class'))}
+        for case in spec['cases']:
+            for block, side in schedule(MATRIX):
+                jar = (base if side == 'A' else ROOT) / SERVER
+                cp = os.pathsep.join([str(jar), tmp])
+                cmd = ['java', *HEAP, '-cp', cp, 'io.ominicat.server.' + spec['fixture'], case]
+                result = parse_json(case, subprocess.check_output(cmd, text=True, timeout=120))
+                data['rows'].append(dict(side=side, block=block, **result))
+                print(case, block, side, round(result['complete']['totalNs'] / result['samples']), flush=True)
+    if hashes(base, spec) != data['hashes']:
+        raise ValueError('source or artifact changed during collection')
+    return data
+
+
+def positive(value):
+    return type(value) is int and 0 < value < 2**63
+
+
+def summarize(data):
+    spec = WORKLOADS[data['workload']]
+    if data['javaArgs'] != HEAP or 'version "17.' not in data['host']['jvm'][0]:
+        raise ValueError('wrong runtime')
+    classes = ['TransportTrial.class', 'TransportTrial$Exchange.class', spec['fixture'] + '.class', *spec['classes']]
+    for actual, names in [(data['hashes'][k], v) for k, v in files(spec).items()] + [(data['compiled'], classes)]:
+        if set(actual) != set(names) or any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in actual.values()):
+            raise ValueError('source or artifact set differs')
+    if data['hashes']['A'][SERVER] == data['hashes']['B'][SERVER]:
+        raise ValueError('server artifacts must differ')
+    for path in spec['shared']:
+        if data['hashes']['A'][path] != data['hashes']['B'][path]:
+            raise ValueError('the shared fixture changed between builds')
+    order = [(case, block, side) for case in spec['cases'] for block, side in schedule(MATRIX)]
+    if [(r['scenario'], r['block'], r['side']) for r in data['rows']] != order:
+        raise ValueError('missing, extra or reordered measurements')
+    for row in data['rows']:
+        if (row['responses'] != spec['cases'][row['scenario']] or row['samples'] != spec['samples']
+                or row['warmup'] != spec['warmup']
+                or not all(positive(row[k]) for k in ('allocatedBytes', 'cpuNs', 'coldNs'))):
+            raise ValueError('wrong workload or counters')
+        for key in ('first', 'complete'):
+            timing = row[key]
+            if (not all(positive(timing[k]) for k in ('totalNs', 'p50Ns', 'p99Ns', 'maxNs'))
+                    or not timing['p50Ns'] <= timing['p99Ns'] <= timing['maxNs'] <= timing['totalNs']
+                    or timing['totalNs'] > timing['maxNs'] * row['samples']):
+                raise ValueError('inconsistent timings')
+        if (any(row['first'][key] > row['complete'][key] for key in row['first'])
+                or (row['responses'] == 1 and row['first'] != row['complete'])):
+            raise ValueError('first reply cannot be later than the complete exchange')
+    for case in spec['cases']:
+        for phase in ('first', 'complete'):
+            a, b = [[row[phase]['totalNs'] / row['samples'] for row in data['rows']
+                     if (row['scenario'], row['side']) == (case, side)] for side in ('A', 'B')]
+            ratios = [sum(a[i:i+2]) / sum(b[i:i+2]) for i in range(0, 6, 2)]
+            print(case, phase, f'{statistics.mean(a):.1f} -> {statistics.mean(b):.1f} ns',
+                  f'{statistics.mean(ratios):.2f}x [{min(ratios):.2f}, {max(ratios):.2f}]')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('file', type=Path)
+    parser.add_argument('--base', type=Path, help='built baseline checkout')
+    parser.add_argument('--collect', choices=WORKLOADS)
+    args = parser.parse_args()
+    if bool(args.base) != bool(args.collect) or (args.collect and args.file.exists()):
+        parser.error('collection needs --base, --collect and a new file')
+    if args.collect:
+        raw = (json.dumps(collect(args.base.resolve(), args.collect), indent=2) + '\n').encode()
+    else:
+        raw = args.file.read_bytes()
+    summarize(parse_json('transport', privacy_check('transport', raw)))
+    if args.collect:
+        with args.file.open('xb') as output:
+            output.write(raw)
+
+
+if __name__ == '__main__':
+    main()

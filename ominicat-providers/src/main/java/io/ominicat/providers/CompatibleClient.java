@@ -2,23 +2,19 @@ package io.ominicat.providers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.ominicat.core.WorkerThreads;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.FilterInputStream;
-import java.io.InterruptedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.nio.ByteBuffer;
-import java.util.Iterator;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Flow;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -39,6 +35,7 @@ final class CompatibleClient {
     private final URI base;
     private final String key;
     private final Duration timeout;
+    private final int bodyIdleTimeoutMillis;
 
     CompatibleClient(Map<String, String> options) {
         String address = options.getOrDefault("baseUrl", "https://api.openai.com/v1").replaceAll("/+$", "");
@@ -58,6 +55,7 @@ final class CompatibleClient {
             throw new IllegalArgumentException("missing provider credential environment variable: " + env);
         }
         timeout = Duration.ofSeconds(Options.integer(options, "timeoutSeconds", 30, 1, 300));
+        bodyIdleTimeoutMillis = Options.integer(options, "bodyIdleTimeoutMillis", 0, 0, 300_000);
         maxBytes = Options.integer(options, "maxResponseBytes", 8 * 1024 * 1024, 1024, 64 * 1024 * 1024);
     }
 
@@ -69,7 +67,7 @@ final class CompatibleClient {
                 .header("Content-Type", contentType).POST(HttpRequest.BodyPublishers.ofByteArray(body));
         if (key != null && !key.isBlank()) request.header("Authorization", "Bearer " + key);
         HttpResponse<Flow.Publisher<List<ByteBuffer>>> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofPublisher());
-        PublisherInputStream stream = new PublisherInputStream();
+        PublisherInputStream stream = new PublisherInputStream(bodyIdleTimeoutMillis);
         try { response.body().subscribe(stream); }
         catch (RuntimeException | Error failure) {
             try { stream.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
@@ -84,180 +82,53 @@ final class CompatibleClient {
             expired.set(true);
             try { stream.close(); } catch (IOException ignored) { /* best effort deadline */ }
         }, timeout.toMillis(), TimeUnit.MILLISECONDS);
-        return new Response(stream, deadline, maxBytes, expired);
+        return new Response(stream, deadline, maxBytes, expired, lengthHint(response));
     }
 
-    /**
-     * One demanded data batch plus a terminal slot. Unlike the JDK 17 input-stream
-     * subscriber, a blocked read preserves and propagates thread interruption.
-     * Request/cancel run outside stateLock; callbacks never wait for the reader.
-     */
-    static final class PublisherInputStream extends InputStream implements Flow.Subscriber<List<ByteBuffer>> {
-        private record Item(List<ByteBuffer> buffers, IOException failure) { }
-        private final Object stateLock = new Object();
-        private final ArrayBlockingQueue<Item> items = new ArrayBlockingQueue<>(2);
-        private Flow.Subscription subscription;
-        private boolean subscribed, outstanding, terminal, closed, eof, nextBatchNeeded;
-        private Iterator<ByteBuffer> currentBatch;
-        private ByteBuffer currentBuffer;
-        private IOException readFailure;
-
-        @Override public void onSubscribe(Flow.Subscription incoming) {
-            Objects.requireNonNull(incoming, "subscription");
-            boolean accepted;
-            synchronized (stateLock) {
-                accepted = !subscribed && !closed && !terminal;
-                subscribed = true;
-                if (accepted) { subscription = incoming; outstanding = true; }
-            }
-            if (accepted) request(incoming);
-            else incoming.cancel();
-        }
-
-        @Override public void onNext(List<ByteBuffer> buffers) {
-            Flow.Subscription cancel = null;
-            synchronized (stateLock) {
-                if (closed || terminal) return;
-                if (!outstanding || buffers == null) {
-                    cancel = subscription;
-                    finishLocked(new IOException("provider published a body batch without demand"));
-                } else {
-                    outstanding = false;
-                    if (!items.offer(new Item(buffers, null))) {
-                        throw new IllegalStateException("provider body queue invariant violated");
-                    }
-                }
-            }
-            if (cancel != null) cancel.cancel();
-        }
-
-        @Override public void onError(Throwable failure) {
-            Objects.requireNonNull(failure, "failure");
-            synchronized (stateLock) {
-                if (!closed && !terminal) finishLocked(failure instanceof IOException io ? io
-                        : new IOException("provider response failed", failure));
-            }
-        }
-
-        @Override public void onComplete() {
-            synchronized (stateLock) { if (!closed && !terminal) finishLocked(null); }
-        }
-
-        private void finishLocked(IOException failure) {
-            terminal = true; outstanding = false; subscription = null;
-            if (!items.offer(new Item(null, failure))) {
-                throw new IllegalStateException("provider body terminal slot invariant violated");
-            }
-        }
-
-        private void request(Flow.Subscription active) {
-            try { active.request(1); }
-            catch (RuntimeException failure) {
-                synchronized (stateLock) {
-                    if (!closed && !terminal) finishLocked(new IOException("provider body demand failed", failure));
-                }
-                active.cancel();
-            }
-        }
-
-        @Override public int read() throws IOException {
-            byte[] single = new byte[1];
-            return read(single, 0, 1) == -1 ? -1 : single[0] & 0xff;
-        }
-
-        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
-            Objects.checkFromIndexSize(offset, length, bytes.length);
-            if (length == 0) return 0;
-            while (true) {
-                if (Thread.currentThread().isInterrupted()) throw interrupted(null);
-                Flow.Subscription request = null;
-                synchronized (stateLock) {
-                    checkOpen();
-                    if (readFailure != null) throw readFailure;
-                    if (eof) return -1;
-                    while (currentBatch != null) {
-                        if (currentBuffer == null || !currentBuffer.hasRemaining()) {
-                            if (!currentBatch.hasNext()) { currentBuffer = null; currentBatch = null; break; }
-                            currentBuffer = Objects.requireNonNull(currentBatch.next(), "provider body buffer");
-                            if (!currentBuffer.hasRemaining()) continue;
-                        }
-                        int count = Math.min(length, currentBuffer.remaining());
-                        currentBuffer.get(bytes, offset, count);
-                        if (!currentBuffer.hasRemaining() && !currentBatch.hasNext()) {
-                            currentBuffer = null; currentBatch = null;
-                        }
-                        return count;
-                    }
-                    if (nextBatchNeeded) {
-                        nextBatchNeeded = false;
-                        if (!terminal && !outstanding && subscription != null) {
-                            outstanding = true; request = subscription;
-                        }
-                    }
-                }
-                if (request != null) request(request);
-                Item item;
-                try { item = items.take(); }
-                catch (InterruptedException interruption) { throw interrupted(interruption); }
-                synchronized (stateLock) {
-                    checkOpen();
-                    if (item.buffers() == null) {
-                        if (item.failure() != null) { readFailure = item.failure(); throw readFailure; }
-                        eof = true;
-                        return -1;
-                    }
-                    currentBatch = item.buffers().iterator();
-                    nextBatchNeeded = true;
-                }
-            }
-        }
-
-        private InterruptedIOException interrupted(InterruptedException cause) {
-            InterruptedIOException failure = new InterruptedIOException("provider response interrupted");
-            if (cause != null) failure.initCause(cause);
-            try { close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
-            finally { Thread.currentThread().interrupt(); }
-            return failure;
-        }
-
-        private void checkOpen() throws IOException {
-            if (closed) throw new IOException("provider response closed");
-        }
-
-        @Override public void close() throws IOException {
-            Flow.Subscription cancel;
-            synchronized (stateLock) {
-                if (closed) return;
-                closed = true; outstanding = false; nextBatchNeeded = false;
-                cancel = subscription; subscription = null;
-                currentBatch = null; currentBuffer = null; readFailure = null;
-                items.clear();
-                items.offer(new Item(null, null));
-            }
-            if (cancel != null) {
-                try { cancel.cancel(); }
-                catch (RuntimeException failure) { throw new IOException("provider body cancellation failed", failure); }
-            }
+    private int lengthHint(HttpResponse<?> response) {
+        try {
+            long length = response.headers().firstValueAsLong("Content-Length").orElse(-1);
+            return length > 0 && length <= maxBytes ? (int) length : -1;
+        } catch (NumberFormatException invalid) {
+            return -1;
         }
     }
 
-    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired) implements AutoCloseable {
+    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired,
+                    int lengthHint) implements AutoCloseable {
         Response { stream = new BudgetedInputStream(stream, maxBytes); }
+        Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired) {
+            this(stream, deadline, maxBytes, expired, -1);
+        }
         Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes) {
             this(stream, deadline, maxBytes, new AtomicBoolean());
         }
         boolean timedOut() { return expired.get(); }
+
         byte[] bytes() throws IOException {
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[8192];
-            int length;
-            while ((length = stream.read(chunk)) != -1) {
+            // A length hint limits reallocations, never the required reads. Avoid reserving
+            // a multi-megabyte response on headers alone, and always verify actual EOF.
+            int initial = lengthHint > 0 ? Math.min(65_536, lengthHint) : 512;
+            byte[] body = new byte[Math.min(initial, maxBytes)];
+            int size = 0;
+            while (true) {
                 if (Thread.currentThread().isInterrupted()) throw new IOException("provider response interrupted");
-                if ((long) buffer.size() + length > maxBytes) throw new IOException("provider response exceeded byte budget");
-                buffer.write(chunk, 0, length);
+                if (size == body.length) {
+                    int extra = stream.read();
+                    if (extra < 0) break;
+                    int capacity = size + Math.min(size, maxBytes - size);
+                    if (lengthHint > size) capacity = Math.min(capacity, lengthHint);
+                    body = Arrays.copyOf(body, capacity);
+                    body[size++] = (byte) extra;
+                } else {
+                    int count = stream.read(body, size, body.length - size);
+                    if (count < 0) break;
+                    size += count;
+                }
             }
             if (timedOut()) throw new IOException("provider response deadline exceeded");
-            return buffer.toByteArray();
+            if (Thread.currentThread().isInterrupted()) throw new IOException("provider response interrupted");
+            return size == body.length ? body : Arrays.copyOf(body, size);
         }
         @Override public void close() throws IOException { deadline.cancel(false); stream.close(); }
     }

@@ -5,6 +5,7 @@ import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** Collects final transcripts and emits a policy evaluation before an END boundary. */
 public final class ConversationEvaluatorProcessor implements Processor {
@@ -13,6 +14,9 @@ public final class ConversationEvaluatorProcessor implements Processor {
     private final List<PolicyRule> rules;
     private final boolean evaluateOnTurnEnd;
     private final String policyVersion;
+    private final int indexCapacity;
+    private boolean evaluated;
+    private RollingEvaluation rolling;
 
     public ConversationEvaluatorProcessor(String targetSpeaker, List<PolicyRule> rules, int maxTurns,
                                            int maxTextChars, boolean evaluateOnTurnEnd, String policyVersion) {
@@ -27,6 +31,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
         this.window = new ConversationWindow(maxTurns, maxTextChars);
         this.evaluateOnTurnEnd = evaluateOnTurnEnd;
         this.policyVersion = policyVersion;
+        indexCapacity = evaluateOnTurnEnd && RollingEvaluation.supports(this.rules) ? maxTurns : 0;
     }
 
     public ConversationEvaluatorProcessor(String targetSpeaker, List<PolicyRule> rules, int maxTurns,
@@ -41,7 +46,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
     @Override
     public void process(Frame frame, FrameSink next) throws Exception {
         if (frame instanceof Frame.Transcript transcript) {
-            window.add(transcript);
+            if (window.add(transcript) && rolling != null) rolling.append(window.newest());
         } else if (frame instanceof Frame.Control control
                 && (control.signal() == Frame.Signal.END
                 || evaluateOnTurnEnd && control.signal() == Frame.Signal.TURN_END)) {
@@ -51,20 +56,33 @@ public final class ConversationEvaluatorProcessor implements Processor {
     }
 
     public EvaluationFrame evaluate() throws Exception {
+        // Pay no indexing cost for a one-shot evaluation.
+        if (indexCapacity > 0 && evaluated) {
+            if (rolling == null) {
+                rolling = new RollingEvaluation(targetSpeaker, indexCapacity, rules, window.retainedTurns());
+            }
+            return report(rolling.evaluate(), rolling.metrics(window), rolling.size(), window.evictedTurns());
+        }
         ConversationSnapshot snapshot = window.snapshot();
         List<RuleResult> results = new ArrayList<>(rules.size());
+        for (PolicyRule rule : rules) {
+            results.add(Objects.requireNonNull(rule.evaluate(snapshot, targetSpeaker), "null rule result"));
+        }
+        evaluated = true;
+        return report(results, snapshot.metrics(), snapshot.turns().size(), snapshot.evictedTurns());
+    }
+
+    private EvaluationFrame report(List<RuleResult> results, ConversationMetrics metrics, int retained, long evicted) {
         double scoreSum = 0;
         int applicable = 0;
-        for (PolicyRule rule : rules) {
-            RuleResult result = rule.evaluate(snapshot, targetSpeaker);
-            results.add(result);
+        for (RuleResult result : results) {
             if (result.score() != null) {
                 scoreSum += result.score();
                 applicable++;
             }
         }
         return new EvaluationFrame(policyVersion, targetSpeaker, applicable == 0 ? null : scoreSum / applicable,
-                results, snapshot.metrics(), snapshot.turns().size(), snapshot.evictedTurns());
+                results, metrics, retained, evicted);
     }
 
     public ConversationSnapshot snapshot() {
@@ -74,5 +92,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
     /** Restore a snapshot before processing resumes; callers must serialize access. */
     public void restore(ConversationSnapshot snapshot) {
         window.restore(snapshot);
+        rolling = null;
+        evaluated = false;
     }
 }

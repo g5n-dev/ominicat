@@ -1,8 +1,10 @@
 package io.ominicat.server;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.Objects;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
 import java.util.UUID;
@@ -11,46 +13,69 @@ import java.util.UUID;
 final class ActivityJournal {
     static final int CAPACITY = 1024;
     static final int PAGE_SIZE = 128;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper;
     private final String streamId = UUID.randomUUID().toString();
     private final Event[] ring = new Event[CAPACITY];
     private long latest;
     private long sessions;
+    private Encoded cached;
+
+    ActivityJournal() { this(new ObjectMapper()); }
+
+    ActivityJournal(ObjectMapper mapper) { this.mapper = Objects.requireNonNull(mapper); }
 
     synchronized ActivitySession openSession() { return new ActivitySession(this, "ws-" + streamId + "-" + ++sessions); }
 
     synchronized void append(String session, long invocation, int stage, String stageType, String phase,
                              Description frame, String outcome) {
+        cached = null;
         long seq = ++latest;
         String run = frame.correlationId().isEmpty() ? "" : session + ":correlation:" + frame.correlationId();
-        ring[(int) ((seq - 1) % CAPACITY)] = new Event(seq, System.nanoTime(), session, frame.clientSessionId(), run,
-                frame.correlationId(), frame.frameId(), frame.causationId(), invocation == 0 ? "" : session + ":invocation:" + invocation,
-                stage < 0 ? "transport" : "stage-" + stage, stage, stageType, phase, frame.frameType(), frame.preview(), outcome);
+        ring[(int) ((seq - 1) % CAPACITY)] = new Event(seq, System.nanoTime(), session, frame, run,
+                invocation == 0 ? "" : session + ":invocation:" + invocation,
+                stage < 0 ? "transport" : "stage-" + stage, stage, stageType, phase, outcome);
     }
 
-    synchronized String json(long after) throws JsonProcessingException {
+    String json(long after) throws JsonProcessingException {
+        Page page;
+        synchronized (this) {
+            if (cached != null && cached.after == after) return cached.json;
+            page = capture(after);
+        }
+        String json = mapper.writeValueAsString(page);
+        synchronized (this) {
+            // Never publish a page that a concurrent writer has already superseded.
+            if (latest == page.latestSeq) cached = new Encoded(after, json);
+        }
+        return json;
+    }
+
+    /** Caller holds the journal monitor. Copy references only, including across ring wrap. */
+    private Page capture(long after) {
         long oldest = latest == 0 ? 0 : Math.max(1, latest - CAPACITY + 1);
         boolean reset = after > latest;
         long cursor = reset ? 0 : after;
         long lost = oldest == 0 ? 0 : Math.max(0, oldest - cursor - 1);
         long first = Math.max(cursor + 1, oldest);
         long last = Math.min(latest, first + PAGE_SIZE - 1);
-        ObjectNode response = mapper.createObjectNode().put("schemaVersion", 1).put("streamId", streamId)
-                .put("capacity", CAPACITY).put("pageSize", PAGE_SIZE).put("oldestSeq", oldest).put("latestSeq", latest)
-                .put("nextCursor", last >= first ? last : cursor).put("gap", lost > 0).put("lost", lost)
-                .put("reset", reset).put("incomplete", reset || lost > 0);
-        var events = response.putArray("events");
-        for (long seq = first; seq <= last; seq++) {
-            Event event = ring[(int) ((seq - 1) % CAPACITY)];
-            events.addObject().put("seq", event.seq).put("timeNanos", Long.toString(event.timeNanos))
-                    .put("sessionId", event.sessionId).put("clientSessionId", event.clientSessionId).put("runId", event.runId)
-                    .put("correlationId", event.correlationId).put("frameId", event.frameId).put("causationId", event.causationId)
-                    .put("invocationId", event.invocationId).put("stageId", event.stageId).put("stageIndex", event.stageIndex)
-                    .put("stageType", event.stageType).put("phase", event.phase).put("frameType", event.frameType)
-                    .put("preview", event.preview).put("outcome", event.outcome);
+        int count = (int) Math.max(0, last - first + 1);
+        Event[] events = new Event[count];
+        if (count > 0) {
+            int start = (int) ((first - 1) % CAPACITY);
+            int contiguous = Math.min(count, CAPACITY - start);
+            System.arraycopy(ring, start, events, 0, contiguous);
+            if (contiguous < count) System.arraycopy(ring, 0, events, contiguous, count - contiguous);
         }
-        return mapper.writeValueAsString(response);
+        return new Page(1, streamId, CAPACITY, PAGE_SIZE, oldest, latest, count > 0 ? last : cursor,
+                lost > 0, lost, reset, reset || lost > 0, events);
     }
+
+    private record Encoded(long after, String json) { }
+
+    // Private wire records keep the schema explicit. The array never escapes the encoder.
+    private record Page(int schemaVersion, String streamId, int capacity, int pageSize, long oldestSeq,
+                        long latestSeq, long nextCursor, boolean gap, long lost, boolean reset,
+                        boolean incomplete, Event[] events) { }
 
     /** Only small immutable descriptions cross the observation boundary. No arbitrary serialization/toString. */
     static Description describe(Frame input) {
@@ -87,8 +112,8 @@ final class ActivityJournal {
         static final Description NONE = new Description("", "", "", "", "", "");
     }
 
-    private record Event(long seq, long timeNanos, String sessionId, String clientSessionId, String runId,
-                         String correlationId, String frameId, String causationId, String invocationId,
-                         String stageId, int stageIndex, String stageType, String phase, String frameType,
-                         String preview, String outcome) { }
+    private record Event(long seq, @JsonFormat(shape = JsonFormat.Shape.STRING) long timeNanos,
+                         String sessionId, @JsonUnwrapped Description frame, String runId,
+                         String invocationId, String stageId, int stageIndex, String stageType,
+                         String phase, String outcome) { }
 }

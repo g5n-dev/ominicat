@@ -1,0 +1,219 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "hashes": {
+    "A": {
+      "ominicat-server/target/ominicat-server.jar": "e61aa0d7e6f87aef70b83d8d61f01e8565d221c6cefd83c7dac51b2f122190b1",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeConfig.java": "8d2c07dc471497f9d83a0e16e17ec199a67146ed513e1aa7f9981969a59e2360",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeSnapshot.java": "fe3011f07b004c454202a4cf547cdb8147ea526ed06516c051c51d4b268a01de",
+      "ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java": "8fefc18ca86e3641a41241d5f5b8149507f68c0017668988df589311f4c93e23"
+    },
+    "B": {
+      "ominicat-server/target/ominicat-server.jar": "8d316304ca6011dd8d1d92ed38b1f1a9eea595bafbd1760d0386b83b72acf009",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeConfig.java": "d2d420f215559ffe41763815606adf1bf005bd712cb7329f1c6f45313dfb0aa5",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeSnapshot.java": "260b68e905af3cf4e6ef11e5f53bcc14eb5deedd0de89f3df6e2521fd83a0bee",
+      "ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java": "eb338442862e7cb7542d2f9db16940ac70056ac1469866d13857c1e66871269d"
+    },
+    "fixture": {
+      "validation/drain/GracefulDrain.java": "5e456ddb8487948ebd5af12d46c7a45f82e5172607052a824a3c2626c3913e4d",
+      "ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java": "1edeb3e725b82c15384e47ce12ac141bd6632b9eadaa1eb75eb8a460f375d79c",
+      "validation/drain.py": "70257694e8a57307bb70f5e22eb0b97a2dd679655db4913a28bc020092a0038c"
+    }
+  },
+  "javaArgs": [
+    "-Xms256m",
+    "-Xmx256m",
+    "-XX:MaxDirectMemorySize=128m"
+  ],
+  "rows": [
+    {
+      "side": "A",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 659735167,
+      "cpuNs": 835245000,
+      "allocatedBytes": 11361832,
+      "endP50Ns": 848375,
+      "endP99Ns": 6604750
+    },
+    {
+      "side": "B",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 648989125,
+      "cpuNs": 776496000,
+      "allocatedBytes": 11371280,
+      "endP50Ns": 748791,
+      "endP99Ns": 16594042
+    },
+    {
+      "side": "C",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 754354042,
+      "cpuNs": 879946000,
+      "allocatedBytes": 11392768,
+      "endP50Ns": 1005500,
+      "endP99Ns": 9037125
+    },
+    {
+      "side": "C",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 595355709,
+      "cpuNs": 781730000,
+      "allocatedBytes": 11386352,
+      "endP50Ns": 879834,
+      "endP99Ns": 2771625
+    },
+    {
+      "side": "B",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 550979333,
+      "cpuNs": 746190000,
+      "allocatedBytes": 11358976,
+      "endP50Ns": 814084,
+      "endP99Ns": 2633000
+    },
+    {
+      "side": "A",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 643494250,
+      "cpuNs": 809644000,
+      "allocatedBytes": 11358776,
+      "endP50Ns": 937500,
+      "endP99Ns": 3761000
+    },
+    {
+      "side": "B",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 573999000,
+      "cpuNs": 785091000,
+      "allocatedBytes": 11365152,
+      "endP50Ns": 817834,
+      "endP99Ns": 3745000
+    },
+    {
+      "side": "C",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 687409959,
+      "cpuNs": 798949000,
+      "allocatedBytes": 11375552,
+      "endP50Ns": 901833,
+      "endP99Ns": 5663041
+    },
+    {
+      "side": "A",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 709953916,
+      "cpuNs": 796691000,
+      "allocatedBytes": 11365224,
+      "endP50Ns": 940709,
+      "endP99Ns": 6399583
+    },
+    {
+      "side": "A",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 667937459,
+      "cpuNs": 752561000,
+      "allocatedBytes": 11360512,
+      "endP50Ns": 874667,
+      "endP99Ns": 5451458
+    },
+    {
+      "side": "C",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 646613583,
+      "cpuNs": 756000000,
+      "allocatedBytes": 11365808,
+      "endP50Ns": 792583,
+      "endP99Ns": 6131417
+    },
+    {
+      "side": "B",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 481505791,
+      "cpuNs": 801107000,
+      "allocatedBytes": 11354280,
+      "endP50Ns": 694417,
+      "endP99Ns": 4392834
+    },
+    {
+      "side": "C",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 472715250,
+      "cpuNs": 736733000,
+      "allocatedBytes": 11386880,
+      "endP50Ns": 696833,
+      "endP99Ns": 2272000
+    },
+    {
+      "side": "A",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 564015458,
+      "cpuNs": 809324000,
+      "allocatedBytes": 11348024,
+      "endP50Ns": 796709,
+      "endP99Ns": 4152250
+    },
+    {
+      "side": "B",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 462803666,
+      "cpuNs": 681325000,
+      "allocatedBytes": 11366304,
+      "endP50Ns": 652042,
+      "endP99Ns": 3672625
+    },
+    {
+      "side": "B",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 496938000,
+      "cpuNs": 799861000,
+      "allocatedBytes": 11373472,
+      "endP50Ns": 726250,
+      "endP99Ns": 3524291
+    },
+    {
+      "side": "A",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 604242167,
+      "cpuNs": 724049000,
+      "allocatedBytes": 11346176,
+      "endP50Ns": 790791,
+      "endP99Ns": 4522667
+    },
+    {
+      "side": "C",
+      "warmup": 96,
+      "samples": 256,
+      "elapsedNs": 505127292,
+      "cpuNs": 734332000,
+      "allocatedBytes": 11372720,
+      "endP50Ns": 702916,
+      "endP99Ns": 3000709
+    }
+  ]
+}

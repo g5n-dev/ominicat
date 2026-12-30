@@ -202,10 +202,10 @@ async function harness(options = {}) {
     message(value) { return this.emit('message', {data: typeof value === 'string' ? value : JSON.stringify(value)}); }
   }
   class AudioContext extends Events {
-    constructor() { super(); this.state = 'running'; this.sampleRate = 48000; this.destination = {}; this.nodes = []; contexts.push(this);
+    constructor() { super(); this.state = options.resume ? 'suspended' : 'running'; this.sampleRate = 48000; this.destination = {}; this.nodes = []; contexts.push(this);
       this.audioWorklet = {addModule: () => { const operation = deferred(); modules.push(operation); if (!options.delayModule) operation.resolve(); return operation.promise; }}; }
     get currentTime() { return time.now / 1000; }
-    resume() { return Promise.resolve(); }
+    resume() { return options.resume?.promise ?? Promise.resolve(); }
     close() { this.state = 'closed'; return Promise.resolve(); }
     node(extra = {}) { const node = {connect() {}, disconnect() { this.disconnected = true; }, ...extra}; this.nodes.push(node); return node; }
     createMediaStreamSource(stream) { return this.node({mediaStream: stream}); }
@@ -307,6 +307,22 @@ async function paint(h, frames = 1) {
   }
 }
 
+test('local YAML draft preserves the configured drain deadline and tolerates older servers', async t => {
+  for (const seconds of [0, 17, undefined]) {
+    const h = await harness({runtime() {
+      const value = runtime();
+      if (seconds !== undefined) value.config.drainTimeoutSeconds = seconds;
+      return value;
+    }});
+    t.after(() => h.dispose());
+    await h.element('reset-config').click(); await settle();
+    const yaml = h.element('config-draft').value;
+    assert.match(yaml, /^idleTimeoutSeconds: 60$/m);
+    if (seconds === undefined) assert.doesNotMatch(yaml, /drainTimeoutSeconds/);
+    else assert.ok(yaml.includes('drainTimeoutSeconds: ' + seconds + '\n'));
+  }
+});
+
 test('late microphone permission cannot capture into a replacement session; disconnect stops playback', async t => {
   const h = await harness(); t.after(() => h.dispose());
   h.element('token').value = 'synthetic-token-✓';
@@ -371,6 +387,184 @@ test('a delayed image read cannot cross disconnect/reconnect or interruption', a
   assert.equal(h.element('file').value, '');
 });
 
+test('microphone permission timeout allows retry and retires late tracks in the same session', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  let settled = false;
+  const first = h.element('record').click().then(() => { settled = true; });
+  await h.time.tick(29999);
+  assert.equal(h.element('record').disabled, true);
+  await h.time.tick(1);
+  assert.ok(settled, 'retire the setup handler even if the browser prompt remains unanswered');
+  assert.equal(h.element('record').disabled, false);
+  assert.match(h.element('toast').textContent, /超时/);
+  const next = h.element('record').click(); await settle();
+  const fresh = h.stream(); h.captures[1].resolve(fresh); await next;
+  const late = h.stream(); h.captures[0].resolve(late); await first; await settle();
+  assert.equal(late.track.stops, 1);
+  assert.equal(fresh.track.readyState, 'live');
+  assert.equal(h.worklets.length, 1);
+  await h.worklets[0].port.emit('message', {data: new Float32Array(480).fill(.2)});
+  await h.time.tick(14999);
+  assert.equal(fresh.track.readyState, 'live');
+  await h.time.tick(1);
+  assert.equal(fresh.track.stops, 1);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'audio', 'turn_end']);
+});
+
+test('worklet startup shares the permission deadline and a late module cannot revive capture', async t => {
+  const h = await harness({delayModule: true}); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const first = h.element('record').click();
+  await h.time.tick(29500);
+  const stream = h.stream(); h.captures[0].resolve(stream); await settle();
+  assert.equal(h.modules.length, 1);
+  await h.time.tick(499);
+  assert.equal(stream.track.readyState, 'live');
+  await h.time.tick(1);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(h.contexts[0].state, 'closed');
+  assert.equal(h.element('record').disabled, false);
+  h.modules[0].resolve(); await first; await settle();
+  assert.equal(h.worklets.length, 0);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(socket.sent.length, 1);
+});
+
+test('an unresolved audio resume releases tracks, context and worklet at the setup deadline', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const pending = h.element('record').click(); await settle();
+  const stream = h.stream(); h.captures[0].resolve(stream); await settle();
+  assert.equal(h.worklets.length, 1);
+  await h.time.tick(30000);
+  assert.equal(stream.track.stops, 1);
+  assert.equal(h.contexts[0].state, 'closed');
+  assert.ok(h.worklets[0].disconnected);
+  assert.equal(h.worklets[0].port.onmessage, null);
+  assert.equal(h.element('record').disabled, false);
+  resume.resolve(); await pending; await settle();
+  assert.equal(socket.sent.length, 1);
+  assert.equal(h.element('record').classList.contains('recording'), false);
+});
+
+test('image read timeout cannot transmit late bytes or release a replacement read', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'image');
+  const read = operation => {
+    h.element('file').files = [{type: 'image/png', size: 3, arrayBuffer: () => operation.promise}];
+    return h.element('file').emit('change');
+  };
+  const a = deferred(), b = deferred();
+  let settled = false;
+  const pending = read(a).then(() => { settled = true; });
+  await h.time.tick(30000);
+  assert.ok(settled);
+  assert.equal(h.element('image').disabled, false);
+  assert.match(h.element('toast').textContent, /超时/);
+  const next = read(b); await settle();
+  a.resolve(new Uint8Array([7,8,9]).buffer); await pending; await settle();
+  assert.equal(h.element('image').disabled, true);
+  assert.equal(socket.sent.length, 1);
+  b.resolve(new Uint8Array([1,2,3]).buffer); await next;
+  assert.equal(h.element('image').disabled, false);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'image', 'turn_end']);
+  assert.equal(payload(socket.sent[1]).data, 'AQID');
+});
+
+test('a delayed setup timer cannot allow expired permission or image reads to publish', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const recording = h.element('record').click(); await settle();
+  h.time.now = 30001;
+  const media = h.stream(); h.captures[0].resolve(media); await recording;
+  assert.equal(media.track.stops, 1);
+  assert.equal(h.worklets.length, 0);
+  await mode(h, 'image');
+  const image = deferred();
+  h.element('file').files = [{type: 'image/png', size: 1, arrayBuffer: () => image.promise}];
+  const pending = h.element('file').emit('change');
+  h.time.now += 30000;
+  image.resolve(new Uint8Array([1]).buffer); await pending;
+  assert.equal(socket.sent.length, 1);
+  assert.equal(h.element('image').disabled, false);
+});
+
+test('interruption retires an unanswered permission handler without a future timeout notification', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  let settled = false;
+  const pending = h.element('record').click().then(() => { settled = true; });
+  await h.element('interrupt').click(); await settle();
+  assert.ok(settled);
+  await h.time.tick(31000);
+  assert.doesNotMatch(h.element('toast').textContent, /超时/);
+  const media = h.stream(); h.captures[0].resolve(media); await pending; await settle();
+  assert.equal(media.track.stops, 1);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'interrupt']);
+});
+
+test('a stalled WebSocket handshake retires exactly once and a late open cannot replace a retry', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await h.element('debug-tab').click(); await h.element('connect').click();
+  const first = h.sockets[0];
+  await h.time.tick(14999);
+  assert.equal(first.readyState, 0);
+  await h.time.tick(1);
+  assert.equal(first.readyState, 3);
+  assert.match(h.element('status').textContent, /超时/);
+  assert.equal(h.element('observe-activity').disabled, false);
+  const retry = await connect(h);
+  await first.open(); await settle();
+  assert.equal(first.sent.length, 0);
+  assert.equal(first.readyState, 3);
+  await h.time.tick(16000);
+  assert.equal(retry.readyState, 1);
+  assert.equal(h.element('send').disabled, false);
+  assert.equal(h.sockets.length, 2, 'timeouts must not retry on their own');
+});
+
+test('a late open cannot send a start frame even if the browser delayed its timer', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await h.element('debug-tab').click(); await h.element('connect').click();
+  h.time.now += 15001;
+  const stale = h.sockets[0];
+  await stale.open(); await settle();
+  assert.equal(stale.sent.length, 0);
+  assert.equal(stale.readyState, 3);
+  assert.match(h.element('status').textContent, /超时/);
+});
+
+test('manual disconnect retires a handshake without shortening the replacement budget', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  await h.element('debug-tab').click(); await h.element('connect').click();
+  await h.time.tick(14000);
+  await h.element('connect').click(); await h.element('connect').click();
+  await h.time.tick(14999);
+  const replacement = h.sockets[1];
+  assert.equal(replacement.readyState, 0);
+  await replacement.open(); await settle();
+  assert.equal(payload(replacement.sent[0]).type, 'start');
+  await h.time.tick(16000);
+  assert.equal(replacement.readyState, 1);
+  assert.doesNotMatch(h.element('status').textContent, /超时/);
+});
+
+test('changing input mode retires an unanswered image read before re-entering image mode', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'image');
+  const image = deferred();
+  h.element('file').files = [{type: 'image/png', size: 1, arrayBuffer: () => image.promise}];
+  let done = false;
+  const reading = h.element('file').emit('change').then(() => { done = true; });
+  await mode(h, 'text'); await mode(h, 'image');
+  assert.equal(h.element('image').disabled, false);
+  assert.ok(done);
+  image.resolve(new Uint8Array([1]).buffer); await reading;
+  assert.equal(socket.sent.length, 1);
+});
+
 test('RTT records only the first correlated reply; pending/log/particles stay bounded', async t => {
   const h = await harness(); t.after(() => h.dispose()); const socket = await connect(h);
   await mode(h, 'text'); await submit(h, 'synthetic request');
@@ -425,6 +619,204 @@ test('metadata polling has one owned request and stops on hidden/pagehide', asyn
   await h.window.emit('pageshow', {persisted: true}); await settle(); await h.time.tick(0);
   assert.equal(h.fetches.length, count + 1, 'BFCache restoration must restart metadata polling');
   assert.equal(h.sockets.length, 0, 'restoration must not create a session or restart media');
+});
+
+function respond(request, data, status = 200) {
+  request.active = false;
+  request.operation.resolve({ok: status === 200, status, json: () => Promise.resolve(data)});
+  return settle();
+}
+const activityReads = h => h.fetches.filter(item => item.url.startsWith('/api/activity'));
+const runtimeReads = h => h.fetches.filter(item => item.url === '/api/runtime');
+
+test('a token change after a failed initial snapshot enables advertised activity exactly once', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], null, 401);
+  assert.equal(h.element('runtime-status').textContent, '需要访问令牌');
+  assert.equal(activityReads(h).length, 0);
+  h.element('token').value = 'fixture';
+  await h.element('token').emit('change');
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  assert.equal(activityReads(h).length, 1);
+  assert.equal(activityReads(h)[0].config.headers.Authorization, 'Bearer fixture');
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1)]));
+  assert.equal(h.element('task-total').textContent, '1');
+  await h.time.tick(1000);
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  assert.equal(activityReads(h).length, 2, 'metadata must not overlap an existing activity fetch');
+  assert.equal(activityReads(h)[1].url, '/api/activity?after=1');
+});
+
+test('one metadata deadline covers headers and a stuck body and fences late JSON', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const body = deferred(), original = h.fetches[0];
+  await h.time.tick(4900);
+  await respond(original, body.promise);
+  await h.time.tick(99);
+  assert.equal(original.config.signal.aborted, false);
+  await h.time.tick(1);
+  assert.ok(original.aborted);
+  assert.match(h.element('runtime-status').textContent, /离线/);
+  await h.time.tick(999); assert.equal(h.fetches.length, 1);
+  await h.time.tick(1); assert.equal(h.fetches.length, 2);
+  await respond(h.fetches[1], runtime());
+  const stale = observedRuntime(); stale.runtime.javaVersion = 'stale';
+  body.resolve(stale); await settle();
+  assert.doesNotMatch(h.element('runtime-version').textContent, /stale/);
+  assert.equal(activityReads(h).length, 0);
+  await h.time.tick(1000); assert.equal(h.fetches.length, 3);
+});
+
+test('refresh and BFCache restoration detach old pending bodies without waiting for rejection', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const old = deferred(), oldPage = deferred();
+  await respond(h.fetches[0], old.promise);
+  await h.element('refresh-runtime').click();
+  assert.ok(h.fetches[0].aborted);
+  assert.equal(h.fetches.length, 2);
+  await respond(h.fetches[1], observedRuntime());
+  await respond(activityReads(h)[0], oldPage.promise);
+  await h.window.emit('pagehide');
+  await h.time.tick(10000);
+  assert.equal(h.fetches.length, 3);
+  await h.window.emit('pageshow', {persisted: true}); await settle();
+  assert.equal(runtimeReads(h).length, 3);
+  assert.equal(activityReads(h).length, 2);
+  await respond(activityReads(h)[1], activityPage('new', [activityEvent(1, {preview: 'fresh'})]));
+  old.reject(new Error('late failure')); oldPage.resolve(activityPage('old', [activityEvent(2)])); await settle();
+  assert.match(h.element('scene-nodes').textContent, /fresh/);
+  assert.equal(h.element('runtime-status').textContent, '运行时在线');
+  await h.time.tick(700);
+  assert.equal(activityReads(h).at(-1).url, '/api/activity?after=1');
+  assert.equal(activityReads(h).length, 3);
+});
+
+test('activity retries a timeout and transient HTTP failures at the retained cursor, pauses on 401', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const latest = () => activityReads(h).at(-1);
+  await respond(h.fetches[0], observedRuntime());
+  await respond(latest(), activityPage('x', [activityEvent(1, {preview: 'earlier'})]));
+  await h.time.tick(700);
+  const body = deferred(), stuck = latest();
+  await respond(stuck, body.promise);
+  await h.time.tick(5000);
+  assert.ok(stuck.aborted);
+  await h.time.tick(1999);
+  assert.equal(activityReads(h).length, 2);
+  await h.time.tick(1);
+  assert.equal(activityReads(h).length, 3);
+  assert.equal(latest().url, '/api/activity?after=1');
+  await respond(latest(), null, 503);
+  await h.time.tick(1999); assert.equal(activityReads(h).length, 3);
+  await h.time.tick(1); assert.equal(activityReads(h).length, 4);
+  await respond(latest(), activityPage('x', [activityEvent(2, {preview: 'latest'})]));
+  body.resolve(activityPage('x', [activityEvent(3, {preview: 'stale'})])); await settle();
+  assert.match(h.element('scene-nodes').textContent, /latest/);
+  assert.doesNotMatch(h.element('scene-nodes').textContent, /stale/);
+  await h.time.tick(700);
+  assert.equal(latest().url, '/api/activity?after=2');
+  await respond(latest(), null, 401);
+  assert.equal(h.element('task-total').textContent, '0');
+  assert.doesNotMatch(h.element('scene-nodes').textContent, /earlier|latest/);
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  await h.time.tick(5000);
+  assert.equal(activityReads(h).length, 5);
+  await h.element('activity-refresh').click();
+  assert.equal(activityReads(h).length, 6);
+  assert.equal(latest().url, '/api/activity?after=0');
+});
+
+test('metadata authorization loss discards task details and fences the pending activity page', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], observedRuntime());
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1, {preview: 'retired'})]));
+  await h.element('scene-nodes').querySelector('.task-card').click();
+  await h.time.tick(1000);
+  const page = deferred();
+  await respond(activityReads(h)[1], page.promise);
+  await respond(runtimeReads(h)[1], null, 401);
+  assert.ok(activityReads(h)[1].aborted);
+  page.resolve(activityPage('a', [activityEvent(2, {preview: 'stale'})])); await settle();
+  assert.equal(h.element('overview-details').hidden, true);
+  assert.doesNotMatch(h.element('task-detail').textContent, /retired|stale/);
+  assert.equal(h.element('task-total').textContent, '0');
+  await h.time.tick(1000);
+  await respond(runtimeReads(h)[2], observedRuntime());
+  assert.equal(activityReads(h)[2].url, '/api/activity?after=0');
+});
+
+test('expired metadata loses to the deadline even when the timer task has not run yet', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const body = deferred();
+  await respond(h.fetches[0], body.promise);
+  h.time.now = 5001;
+  body.resolve(observedRuntime()); await settle();
+  assert.ok(h.fetches[0].aborted);
+  assert.match(h.element('runtime-status').textContent, /离线/);
+  assert.equal(activityReads(h).length, 0);
+  await h.time.tick(1000);
+  assert.equal(h.fetches.length, 2);
+  await respond(h.fetches[1], runtime());
+  assert.equal(h.element('runtime-status').textContent, '运行时在线');
+});
+
+test('changing a token drops the old projection, waits for support and restarts at zero', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], observedRuntime());
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1, {preview: 'previous'})]));
+  await h.time.tick(700);
+  h.element('token').value = 'replacement';
+  await h.element('token').emit('change');
+  assert.equal(h.element('task-total').textContent, '0');
+  assert.ok(activityReads(h)[1].aborted);
+  assert.equal(activityReads(h).length, 2);
+  await respond(runtimeReads(h).at(-1), runtime());
+  await h.time.tick(1000);
+  assert.equal(activityReads(h).length, 2, 'older metadata never enables automatic activity');
+  await respond(runtimeReads(h).at(-1), observedRuntime());
+  assert.equal(activityReads(h).length, 3);
+  assert.equal(activityReads(h)[2].url, '/api/activity?after=0');
+  assert.equal(activityReads(h)[2].config.headers.Authorization, 'Bearer replacement');
+});
+
+test('only forward pagination can bypass the activity retry delay', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const latest = () => activityReads(h).at(-1);
+  await respond(h.fetches[0], observedRuntime());
+  await respond(latest(), activityPage('x', [activityEvent(1)], {latestSeq: 2}));
+  await h.time.tick(0);
+  assert.equal(latest().url, '/api/activity?after=1');
+  for (const nextCursor of [1, 0, 3]) {
+    const count = activityReads(h).length;
+    await respond(latest(), activityPage('x', [], {oldestSeq: 1, latestSeq: 2, nextCursor}));
+    await h.time.tick(1999);
+    assert.equal(activityReads(h).length, count, 'malformed pagination must back off');
+    await h.time.tick(1);
+    assert.equal(latest().url, '/api/activity?after=1');
+    assert.equal(h.element('task-total').textContent, '1');
+  }
+  await respond(latest(), activityPage('x', [], {reset: true}));
+  await h.time.tick(0);
+  assert.equal(latest().url, '/api/activity?after=0');
+  const reset = latest();
+  await respond(reset, activityPage('x', [], {reset: true}));
+  await h.time.tick(1999);
+  assert.equal(latest(), reset, 'a second reset at zero cannot create a busy loop');
+  await h.time.tick(1);
+  assert.notEqual(latest(), reset);
+});
+
+test('a closed task inspector cannot retain a hidden preview across token replacement', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  await respond(h.fetches[0], observedRuntime());
+  await respond(activityReads(h)[0], activityPage('a', [activityEvent(1, {preview: 'withdrawn'})]));
+  await h.element('scene-nodes').querySelector('.task-card').click();
+  assert.match(h.element('task-detail').textContent, /withdrawn/);
+  await h.element('overview-close').click();
+  h.element('token').value = 'new';
+  await h.element('token').emit('change');
+  assert.doesNotMatch(h.element('task-detail').textContent, /withdrawn/);
+  assert.equal(h.element('task-detail').children.length, 0);
 });
 
 test('overloaded END restores controls for an explicit drain retry', async t => {
@@ -620,6 +1012,118 @@ test('activity gaps, bounded task eviction and stream resets remain visible with
   assert.equal(h.fetches.filter(item => item.active).length, 0);
 });
 
+test('idle pages, runtime metrics and replay preserve task card, path, scroll and detail identity', async t => {
+  const stage = {stageId: 'stage-0', stageIndex: 0, stageType: 'echo', invocationId: 'call', phase: 'enter'};
+  const page = activityPage('a', [activityEvent(1), activityEvent(2, stage)]);
+  const pages = [page];
+  const h = await harness({runtime: observedRuntime, activity: () => pages.shift() ||
+    activityPage('a', [], {oldestSeq: 1, latestSeq: 2, nextCursor: 2})}); t.after(() => h.dispose());
+  const cards = () => h.element('scene-nodes').querySelector('.execution-card');
+  const card = cards(), lane = card.closest('.lane-cards'), path = h.element('task-paths').children[0];
+  assert.ok(path);
+  lane.scrollTop = 17;
+  card.focus();
+  await h.time.tick(700);
+  assert.ok(cards() === card, 'an empty cursor page must preserve the card');
+  assert.ok(h.document.activeElement === card);
+  assert.ok(h.element('task-paths').children[0] === path);
+  await h.time.tick(300);
+  assert.ok(cards() === card, 'metadata must not reconstruct the task board');
+  assert.equal(lane.scrollTop, 17);
+  await card.click();
+  const identity = h.element('task-detail').querySelector('.task-identity');
+  identity.open = true;
+  const summary = identity.querySelector('summary');
+  summary.focus();
+  await h.element('replay-latest').click();
+  await paint(h);
+  assert.ok(card.classList.contains('is-replaying'));
+  assert.match(h.element('replay-status').textContent, /seq 2/);
+  await paint(h, 50);
+  assert.ok(!card.classList.contains('is-replaying'));
+  assert.ok(h.element('task-detail').querySelector('.task-identity') === identity);
+  assert.ok(h.document.activeElement === summary);
+  assert.equal(identity.open, true);
+  assert.ok(cards() === card && h.element('task-paths').children[0] === path);
+  pages.push(activityPage('a', [activityEvent(3, {...stage, phase: 'output', frameId: 'result', preview: 'updated'})]));
+  await h.element('activity-refresh').click(); await settle();
+  assert.match(cards().textContent, /updated/);
+  assert.match(h.element('task-detail').textContent, /updated/);
+  assert.equal(h.element('task-detail').querySelector('.task-identity').open, true);
+  assert.ok(h.document.activeElement === h.element('task-detail').querySelector('summary'));
+});
+
+test('client frame metrics cannot invalidate activity and changing views restores links from new activity', async t => {
+  const pages = [activityPage('a', [activityEvent(1)])];
+  let last = 1;
+  const h = await harness({runtime: observedRuntime, activity: () => pages.shift() ||
+    activityPage('a', [], {oldestSeq: 1, latestSeq: last, nextCursor: last})}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  const card = h.element('scene-nodes').querySelector('.task-card');
+  await socket.message({type: 'text', text: 'socket event'}); await settle();
+  assert.ok(h.element('scene-nodes').querySelector('.task-card') === card);
+  assert.equal(h.element('received-total').textContent, '1 frames');
+  await h.element('debug-tab').click(); await settle();
+  last = 2;
+  pages.push(activityPage('a', [activityEvent(2, {stageId: 'stage-0', stageIndex: 0, stageType: 'echo', phase: 'enter'})]));
+  await h.element('activity-refresh').click(); await settle();
+  assert.equal(h.element('task-paths').children.length, 0);
+  await h.element('workspace-tab').click(); await settle();
+  assert.equal(h.element('task-paths').children.length, 1);
+  const newCard = h.element('scene-nodes').querySelector('.execution-card');
+  await h.window.emit('resize');
+  assert.ok(h.element('scene-nodes').querySelector('.execution-card') === newCard);
+  assert.equal(h.element('task-paths').children.length, 1);
+});
+
+test('empty gap pages update visible history and stage changes replace old lanes', async t => {
+  const model = observedRuntime();
+  const pages = [activityPage('a', [activityEvent(1), activityEvent(2, {
+    stageId: 'stage-0', stageIndex: 0, stageType: 'echo', phase: 'enter'})])];
+  const h = await harness({runtime: () => model, activity: () => pages.shift()}); t.after(() => h.dispose());
+  assert.ok(h.element('scene-nodes').querySelector('.execution-card'));
+  pages.push(activityPage('a', [], {oldestSeq: 5, latestSeq: 5, nextCursor: 5, gap: true, incomplete: true, lost: 2}));
+  await h.element('activity-refresh').click(); await settle();
+  assert.match(h.element('activity-gap').textContent, /丢失 2 条/);
+  assert.match(h.element('scene-nodes').querySelector('.task-card').textContent, /记录不完整/);
+  model.pipeline.stages = [{id: 'stage-0', index: 0, type: 'transcript-gate'}];
+  await h.element('refresh-runtime').click(); await settle();
+  assert.equal(h.element('scene-nodes').querySelectorAll('.execution-card').length, 0);
+  assert.equal(h.element('task-paths').children.length, 0);
+});
+
+test('task inspection advances a 64-row window across unrelated activity and releases old details', async t => {
+  const events = Array.from({length: 64}, (_, index) => activityEvent(index + 1, {preview: 'retained-' + (index + 1)}));
+  const pages = [activityPage('x', events)];
+  const h = await harness({runtime: observedRuntime, activity: () => pages.shift()}); t.after(() => h.dispose());
+  const refresh = async events => {
+    pages.push(activityPage('x', events));
+    await h.element('activity-refresh').click(); await settle();
+  };
+  const cards = () => h.element('scene-nodes').querySelectorAll('.task-card');
+  const list = () => h.element('task-detail').querySelector('.task-event-list');
+  const selected = cards()[0];
+  await selected.click();
+  const initial = list(), second = initial.children[1];
+  await refresh([activityEvent(65, {correlationId: 'other', preview: 'other task'})]);
+  assert.ok(list() === initial && cards()[1] === selected);
+  await refresh([activityEvent(66, {preview: 'latest here'})]);
+  assert.equal(list().children.length, 64);
+  assert.ok(list().children[0] === second);
+  assert.equal(list().children[0].dataset.eventSeq, '2');
+  assert.match(list().children[63].textContent, /latest here/);
+  await refresh([activityEvent(67, {phase: 'session_settled', runId: '', outcome: 'drained'})]);
+  assert.match(h.element('task-detail').textContent, /drained/);
+  assert.ok(list().children[0] === second);
+  await cards()[0].click();
+  assert.equal(list().children.length, 1);
+  assert.match(list().textContent, /other task/);
+  assert.doesNotMatch(list().textContent, /latest here/);
+  await h.element('overview-close').click();
+  assert.ok(h.document.activeElement === cards()[0]);
+  assert.equal(h.element('task-detail').children.length, 0);
+});
+
 test('dragging a scaled module preserves task identity and moves both structural and frame handoff links', async t => {
   const events = [activityEvent(1),
     activityEvent(2, {stageId: 'stage-0', stageIndex: 0, stageType: 'echo', invocationId: 'drag-invoke-0', phase: 'enter'}),
@@ -770,4 +1274,118 @@ test('energy barge-in interrupts local playback, throttles, and stays a client e
   await h.element('record').click(); await settle();
   const frames = socket.sent.map(payload);
   assert.ok(frames.some(frame => frame.type === 'audio'), 'recording must still send after barge-in');
+});
+
+async function unobservedClient(t) {
+  const h = await harness({delayFetch: true});
+  t.after(() => h.dispose());
+  const socket = await connect(h);
+  await mode(h, 'text');
+  await respond(runtimeReads(h).at(-1), null, 403);
+  assert.equal(h.element('runtime-status').textContent, '需要访问令牌');
+  return {h, socket, count: () => Number(h.element('pending-count').textContent)};
+}
+
+test('correlations expire at their own deadline without messages or metadata polling', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'older');
+  await h.time.tick(200);
+  await submit(h, 'newer');
+  await h.hide();
+  const prior = h.fetches.length;
+  const sent = socket.sent.length;
+  await h.time.tick(59799);
+  assert.equal(count(), 2);
+  await h.time.tick(1);
+  assert.equal(count(), 1);
+  await h.time.tick(200);
+  assert.equal(count(), 0);
+  assert.equal(h.fetches.length, prior);
+  assert.equal(socket.sent.length, sent);
+  assert.equal(socket.readyState, 1);
+});
+
+test('a reply at expiry cannot report RTT when the callback is delayed', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'delayed');
+  const request = socket.sent.find(wire => payload(wire).type === 'text');
+  h.time.now += 60000;
+  await socket.message({...request, frame: {type: 'text', text: 'arrived at the cutoff'}});
+  assert.equal(count(), 0);
+  assert.ok(h.element('first-response').textContent.includes('—'));
+  assert.ok(h.element('feed').textContent.includes('arrived at the cutoff'));
+});
+
+test('manual disconnect clears displayed correlations even when observation is offline', async t => {
+  const {h, count} = await unobservedClient(t);
+  await submit(h, 'unanswered');
+  assert.equal(count(), 1);
+  await h.element('connect').click();
+  assert.equal(count(), 0);
+  assert.equal(h.element('session-duration').textContent, '—');
+});
+
+test('one pending timer follows the oldest entry across replies, interruption, reconnect and pagehide', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  const longTimers = () => [...h.time.timers.values()].filter(timer => timer.at >= 60000);
+  await submit(h, 'first');
+  const oldest = socket.sent.find(wire => payload(wire).type === 'text');
+  await h.time.tick(25);
+  for (let i = 0; i < 32; i++) await submit(h, 'additional ' + i);
+  assert.equal(count(), 33);
+  assert.deepEqual(longTimers().map(timer => timer.at), [60000]);
+  const stale = longTimers()[0].callback;
+  await socket.message({...oldest, frame: {type: 'text', text: 'first reply'}});
+  assert.equal(count(), 32);
+  assert.deepEqual(longTimers().map(timer => timer.at), [60025]);
+  await h.element('interrupt').click();
+  assert.equal(count(), 0);
+  assert.equal(longTimers().length, 0);
+  await submit(h, 'before reconnect');
+  await h.element('connect').click();
+  assert.equal(longTimers().length, 0);
+  await connect(h);
+  await h.time.tick(20);
+  await submit(h, 'replacement');
+  stale();
+  assert.equal(count(), 1);
+  assert.deepEqual(longTimers().map(timer => timer.at), [60045]);
+  await h.window.emit('pagehide');
+  assert.equal(count(), 0);
+  assert.equal(longTimers().length, 0);
+});
+
+test('expiry follows FIFO eviction and the last reply releases its timer immediately', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'evicted');
+  const oldest = socket.sent.find(wire => payload(wire).type === 'text');
+  await h.time.tick(10);
+  for (let i = 0; i < 64; i++) await submit(h, 'queued ' + i);
+  await socket.message({...oldest, frame: {type: 'text', text: 'late reply'}});
+  assert.equal(count(), 64);
+  assert.ok(h.element('first-response').textContent.includes('—'));
+  assert.deepEqual([...h.time.timers.values()].filter(timer => timer.at >= 60000).map(timer => timer.at), [60010]);
+  await h.time.tick(59990);
+  assert.equal(count(), 64);
+  await h.time.tick(10);
+  assert.equal(count(), 0);
+  await submit(h, 'last');
+  const last = socket.sent.filter(wire => payload(wire).type === 'text').at(-1);
+  await h.time.tick(17);
+  await socket.message({...last, frame: {type: 'text', text: 'reply'}});
+  assert.equal(count(), 0);
+  assert.equal(parseFloat(h.element('first-response').textContent), 17);
+  assert.ok(![...h.time.timers.values()].some(timer => timer.at === 120010));
+});
+
+test('a visible pending count expires even when every metadata retry times out', async t => {
+  const {h, socket, count} = await unobservedClient(t);
+  await submit(h, 'visible');
+  const previous = runtimeReads(h).length;
+  assert.equal(count(), 1);
+  await h.time.tick(62000);
+  assert.ok(runtimeReads(h).length > previous);
+  assert.equal(h.document.hidden, false);
+  assert.equal(socket.readyState, 1);
+  assert.equal(count(), 0);
 });

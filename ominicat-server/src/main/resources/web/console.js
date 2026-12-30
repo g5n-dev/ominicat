@@ -5,28 +5,27 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
-    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15,
+    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const state = { socket: null, sessionEpoch: 0, mediaEpoch: 0, captureEpoch: 0,
+  const state = { socket: null, handshakeTimer: 0, sessionEpoch: 0, mediaEpoch: 0,
     sessionId: '', connectedAt: 0, finishing: false, runtime: null, runtimeState: 'loading',
-    sent: 0, received: 0, bytes: 0, lastRtt: null, pending: new Map(), samples: [],
+    sent: 0, received: 0, bytes: 0, lastRtt: null, pending: responseTimings(clientMetrics), samples: [],
     selected: 'client-input', nodes: [], edges: [], topologyKey: '', graphWidth: 800,
     graphHeight: 250, zoom: 1, panX: 0, panY: 0, particles: [], motion: !reducedMotion.matches,
-    recording: null, pendingCapture: null, recordPending: false, imageOperation: null,
+    recording: null, pendingCapture: null, imageOperation: null,
     playback: null, playhead: 0, playbackSources: new Set(), sound: true, sequence: 0, disposed: false,
     bargeInLoud: 0, bargeInAt: null, bargeInDisabled: false,
     view: null, recent: [] };
   const scene = { nodes: [], edges: [], ambient: [], particles: [], tokens: [], selected: 'current-pipeline',
     zoom: 1, panX: 0, panY: 0, width: 1280, height: 650, raf: 0, renderedAt: 0 };
   const activity = { streamId: null, cursor: 0, latest: 0, tasks: new Map(), origins: new Map(),
-    events: [], selectedTask: null, focusTargets: new Map(), returnFocus: null, incomplete: false,
-    lost: 0, unlinked: 0, evicted: 0, controller: null, timer: 0, timeout: 0, epoch: 0,
-    supported: true, status: '等待任务活动', replay: [], replaySkipped: 0, replayFocus: null, replayAt: 0,
+    events: [], selectedTask: null, inspector: null, focusTargets: new Map(), returnFocus: null, incomplete: false,
+    lost: 0, unlinked: 0, evicted: 0,
+    paused: false, status: '等待任务活动', replay: [], replaySkipped: 0, replayFocus: null, replayAt: 0,
     observeSocket: false, taskEdges: new Map() };
   const TASK_LIMIT = { tasks: 48, events: 512, perTask: 64, stages: 64, invocations: 128, origins: 512, replay: 48 };
   const CONTROL_TYPES = new Set(['start','end','turn_end','interrupt','speech_started','speech_stopped']);
-  let pollTimer = 0, pollController = null, pollTimeout = 0, pollEpoch = 0;
   let animationId = 0, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
   const short = (value, max = LIMIT.preview) => String(value ?? '').slice(0, max);
@@ -68,7 +67,7 @@
   function controls() {
     const open = isOpen();
     $('send').disabled = !open;
-    $('record').disabled = !open || state.recordPending;
+    $('record').disabled = !open || !!state.pendingCapture;
     $('image').disabled = !open || !!state.imageOperation;
     $('interrupt').disabled = !open;
     $('finish').disabled = !open;
@@ -99,9 +98,54 @@
     renderInspector();
     sceneMetrics();
   }
-  function expirePending() {
-    const cutoff = now() - LIMIT.pendingMs;
-    for (const [id, item] of state.pending) if (item.started < cutoff) state.pending.delete(id);
+  // An established WebSocket can outlive successful metadata reads. Keep
+  // expiry independent of polling, with a single alarm for the earliest entry.
+  function responseTimings(onExpire) {
+    const starts = new Map();
+    let alarm = null;
+    function schedule() {
+      const first = starts.values().next();
+      const deadline = first.done ? null : first.value + LIMIT.pendingMs;
+      if (deadline === alarm?.deadline) return;
+      if (alarm) clearTimeout(alarm.timer);
+      alarm = null;
+      if (deadline === null) return;
+      const ticket = {deadline};
+      alarm = ticket;
+      ticket.timer = setTimeout(() => {
+        if (alarm !== ticket) return;
+        alarm = null;
+        expire();
+        onExpire();
+      }, Math.max(0, Math.ceil(deadline - now())));
+    }
+    function prune(at) {
+      for (const [id, start] of starts) {
+        if (at < start + LIMIT.pendingMs) break;
+        starts.delete(id);
+      }
+    }
+    function expire() { prune(now()); schedule(); }
+    return {
+      get size() { return starts.size; },
+      expire,
+      clear() { starts.clear(); schedule(); },
+      track(id, start) {
+        prune(start);
+        starts.delete(id);
+        if (starts.size >= LIMIT.pending) starts.delete(starts.keys().next().value);
+        starts.set(id, start);
+        schedule();
+      },
+      reply(id) {
+        const at = now();
+        prune(at); // A delayed timer cannot admit a late reply.
+        const start = starts.get(id);
+        starts.delete(id);
+        schedule();
+        return start === undefined ? null : at - start;
+      }
+    };
   }
   function requestContext() {
     return { correlationId: unique(), turnId: unique(), envelope: $('use-envelope').checked };
@@ -136,15 +180,11 @@
     try { state.socket.send(json); } catch (_) { toast('发送失败，请检查连接状态', true); return false; }
     if (trackResponse) {
       state.lastRtt = null;
-      if (context.envelope) {
-        expirePending();
-        if (state.pending.size >= LIMIT.pending) state.pending.delete(state.pending.keys().next().value);
-        state.pending.set(context.correlationId, { started, sessionEpoch: state.sessionEpoch });
-      }
+      if (context.envelope) state.pending.track(context.correlationId, started);
     }
     state.sent++; state.bytes += size;
     log('TX ↑', frame.type, preview(frame));
-    pulse('sent', frame.type); clientMetrics(); return true;
+    pulse('sent'); clientMetrics(); return true;
   }
   function stopPlayback() {
     for (const source of state.playbackSources) {
@@ -191,9 +231,32 @@
     return owner.socket === state.socket && owner.sessionEpoch === state.sessionEpoch
       && owner.mediaEpoch === state.mediaEpoch && isOpen() && !document.hidden && state.view === 'debug';
   }
+  // Native permission prompts and Blob reads cannot always be aborted. Retire
+  // the handler on cancellation and give all awaits in one setup a single budget.
+  function mediaSetup() {
+    const expires = now() + LIMIT.mediaSetupMs;
+    let retire, timedOut = false;
+    const stopped = new Promise(resolve => { retire = resolve; });
+    const timer = setTimeout(() => { timedOut = true; retire(); }, LIMIT.mediaSetupMs);
+    return {
+      async wait(work) {
+        const result = await Promise.race([work, stopped]);
+        if (timedOut || now() >= expires) throw new DOMException('media setup expired', 'TimeoutError');
+        return result;
+      },
+      finish() { clearTimeout(timer); retire(); }
+    };
+  }
+  function acquireMicrophone(capture) {
+    return navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true}}).then(stream => {
+      if (capture.disposed) stream.getTracks().forEach(track => track.stop());
+      else capture.stream = stream;
+    });
+  }
   function disposeCapture(capture) {
     if (!capture || capture.disposed) return;
     capture.disposed = true;
+    capture.setup?.finish();
     clearTimeout(capture.timer);
     if (capture.moduleUrl) { URL.revokeObjectURL(capture.moduleUrl); capture.moduleUrl = null; }
     if (capture.worklet) capture.worklet.port.onmessage = null;
@@ -203,9 +266,7 @@
   }
   function stopRecording(transmit) {
     const capture = state.recording; state.recording = null;
-    state.captureEpoch++;
     const pending = state.pendingCapture; state.pendingCapture = null; disposeCapture(pending);
-    state.recordPending = false;
     $('record').classList.remove('recording'); text('record', '开始录音');
     text('capture-time', '00:00'); $('capture-level').style.width = '0%';
     if (!capture) { controls(); return; }
@@ -229,8 +290,15 @@
     }
     capture.chunks.length = 0; controls();
   }
+  function cancelImage() {
+    state.imageOperation?.finish();
+    state.imageOperation = null;
+  }
   function cancelMedia() {
-    state.mediaEpoch++; stopRecording(false); state.imageOperation = null; stopPlayback(); controls();
+    state.mediaEpoch++;
+    stopRecording(false);
+    cancelImage();
+    stopPlayback(); controls();
     state.bargeInLoud = 0; state.bargeInAt = null;
   }
   /**
@@ -256,27 +324,27 @@
   }
   async function startRecording() {
     if (state.recording) { stopRecording(true); return; }
-    if (!isOpen() || state.recordPending || state.view !== 'debug') return;
+    if (!isOpen() || state.pendingCapture || state.view !== 'debug') return;
     if (!navigator.mediaDevices?.getUserMedia) { toast('录音需要 localhost / HTTPS 与麦克风权限', true); return; }
-    const owner = operation(), epoch = ++state.captureEpoch;
-    state.recordPending = true; controls(); text('record', '等待麦克风权限…');
-    let capture = null;
+    const owner = operation(), setup = mediaSetup();
+    const capture = {setup, chunks: [], length: 0};
+    const pending = () => state.pendingCapture === capture && current(owner);
+    state.pendingCapture = capture;
+    controls(); text('record', '等待麦克风权限…');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true } });
-      capture = { owner, stream, chunks: [], length: 0, context: null };
-      if (!current(owner) || epoch !== state.captureEpoch) { disposeCapture(capture); return; }
+      await setup.wait(acquireMicrophone(capture));
+      if (!pending()) { disposeCapture(capture); return; }
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) throw new Error('浏览器不支持 Web Audio');
       const context = new Audio(); capture.context = context; capture.rate = context.sampleRate;
-      state.pendingCapture = capture;
       if (!context.audioWorklet || typeof AudioWorkletNode !== 'function') throw new Error('浏览器不支持 AudioWorklet');
       const module = URL.createObjectURL(new Blob(["class OminiCapture extends AudioWorkletProcessor{process(inputs){const data=inputs[0]&&inputs[0][0];if(data)this.port.postMessage(data.slice());return true;}}registerProcessor('ominicat-capture',OminiCapture);"], { type: 'text/javascript' }));
       capture.moduleUrl = module;
-      try { await context.audioWorklet.addModule(module); } finally {
+      try { await setup.wait(context.audioWorklet.addModule(module)); } finally {
         if (capture.moduleUrl) { URL.revokeObjectURL(capture.moduleUrl); capture.moduleUrl = null; }
       }
-      if (!current(owner) || epoch !== state.captureEpoch) { disposeCapture(capture); return; }
-      capture.source = context.createMediaStreamSource(stream);
+      if (!pending()) { disposeCapture(capture); return; }
+      capture.source = context.createMediaStreamSource(capture.stream);
       capture.worklet = new AudioWorkletNode(context, 'ominicat-capture');
       capture.mute = context.createGain(); capture.mute.gain.value = 0;
       capture.worklet.port.onmessage = event => {
@@ -296,23 +364,33 @@
         if (capture.length >= capture.rate * LIMIT.captureSeconds) stopRecording(true);
       };
       capture.source.connect(capture.worklet); capture.worklet.connect(capture.mute); capture.mute.connect(context.destination);
-      if (context.state === 'suspended') await context.resume();
-      if (!current(owner) || epoch !== state.captureEpoch) { disposeCapture(capture); return; }
-      state.pendingCapture = null; state.recording = capture;
+      if (context.state === 'suspended') await setup.wait(context.resume());
+      if (!pending()) { disposeCapture(capture); return; }
+      capture.owner = owner; state.recording = capture;
       capture.timer = setTimeout(() => { if (state.recording === capture) stopRecording(true); }, LIMIT.captureSeconds * 1000);
       text('record', '停止录音并发送 ■'); $('record').classList.add('recording');
       log('LOCAL', 'microphone', '正在采集单声道音频，停止后转换为 16 kHz PCM16。', 'system');
-    } catch (_) {
+    } catch (error) {
       disposeCapture(capture);
-      if (current(owner) && epoch === state.captureEpoch) { toast('无法录音，请检查权限与浏览器支持', true); text('record', '开始录音'); }
+      if (pending()) {
+        toast(error?.name === 'TimeoutError' ? '录音准备超时，可重新尝试' : '无法录音，请检查权限与浏览器支持', true);
+        text('record', '开始录音');
+      }
     } finally {
-      if (epoch === state.captureEpoch) { state.recordPending = false; if (state.pendingCapture === capture) state.pendingCapture = null; controls(); }
+      setup.finish();
+      capture.setup = null;
+      if (state.pendingCapture === capture) { state.pendingCapture = null; controls(); }
     }
+  }
+  function clearHandshake() {
+    clearTimeout(state.handshakeTimer);
+    state.handshakeTimer = 0;
   }
   function disconnect(reason = '会话已断开') {
     const socket = state.socket;
+    clearHandshake();
     state.socket = null; state.sessionEpoch++; state.finishing = false; state.connectedAt = 0;
-    state.pending.clear(); cancelMedia(); controls(); text('status', reason);
+    state.pending.clear(); cancelMedia(); controls(); clientMetrics(); text('status', reason);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client closed');
   }
   function connect() {
@@ -322,20 +400,29 @@
     text('session-id', state.sessionId.slice(0, 8)); $('session-id').title = state.sessionId;
     const protocols = ['ominicat'];
     if ($('token').value) protocols.push('bearer.' + base64(new TextEncoder().encode($('token').value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    const deadline = now() + LIMIT.handshakeMs;
     let socket;
     activity.observeSocket = $('observe-activity').checked;
     try { socket = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws' + (activity.observeSocket ? '?observe=1' : ''), protocols); }
     catch (_) { toast('无法创建 WebSocket 连接，请检查当前地址', true); return; }
     state.socket = socket; controls(); clientMetrics(); text('status', '正在建立同源连接…');
+    function expireHandshake() {
+      if (state.socket !== socket || !state.handshakeTimer) return;
+      disconnect('连接超时 · 可重试');
+      log('LOCAL', 'connection', 'WebSocket 握手超时，已断开，可尝试重新连接。', 'err');
+    }
+    state.handshakeTimer = setTimeout(expireHandshake, Math.max(0, deadline - now()));
     socket.onopen = () => {
       if (state.socket !== socket) { socket.close(); return; }
+      if (now() >= deadline) { expireHandshake(); return; }
+      clearHandshake();
       state.connectedAt = now(); text('status', '已连接 · /ws'); controls();
       log('LOCAL', 'connected', '会话已建立。配置处理器与节点示意见中央画布。', 'system');
       send({ type: 'start' }); refreshSoon(); refreshActivity();
     };
     socket.onclose = event => {
       if (state.socket !== socket) return;
-      disconnect('连接关闭 · ' + event.code); clientMetrics();
+      disconnect('连接关闭 · ' + event.code);
       log('LOCAL', 'closed', 'WebSocket ' + event.code + (event.reason ? ' · ' + short(event.reason, 140) : ''), 'system');
     };
     socket.onerror = () => { if (state.socket === socket) { toast('连接失败，请检查令牌与运行时', true); log('LOCAL', 'connection', 'WebSocket 连接失败；不会显示令牌。', 'err'); } };
@@ -351,14 +438,13 @@
           state.finishing = false; controls(); text('status', 'END 未被接收 · 可等待后重试');
           toast('入口拥塞，END 未被接收；可等待排空后重试或中断', true);
         }
-        expirePending();
-        if (wire.type === 'envelope' && typeof wire.correlationId === 'string') {
-          const item = state.pending.get(wire.correlationId);
-          if (item && item.sessionEpoch === state.sessionEpoch) { state.lastRtt = now() - item.started; state.pending.delete(wire.correlationId); }
+        if (wire.type === 'envelope' && typeof wire.correlationId === 'string' && state.pending.size) {
+          const elapsed = state.pending.reply(wire.correlationId);
+          if (elapsed !== null) state.lastRtt = elapsed;
         }
         log('RX ↓', frame.type, preview(frame), frame.type === 'error' || frame.type === 'failure' ? 'err' : 'out');
         if (frame.type === 'audio') playAudio(frame);
-        pulse('received', frame.type); clientMetrics();
+        pulse('received'); clientMetrics();
       } catch (error) { log('LOCAL', 'client', short(error.message, 180), 'err'); }
     };
   }
@@ -472,8 +558,8 @@
     $('flow-particles').replaceChildren();
     for (const node of state.nodes) node.element?.classList.remove('observed');
   }
-  function pulse(direction, type = 'frame') {
-    if (state.view === 'overview') { scenePulse(direction, type); return; }
+  function pulse(direction) {
+    if (state.view === 'overview') { startScene(); return; }
     if (!state.motion || reducedMotion.matches || document.hidden) return;
     lastActivity = now();
     const endpoint = state.nodes.find(node => node.id === (direction === 'sent' ? 'client-input' : 'client-output'));
@@ -522,7 +608,6 @@
     }
     drawChart(); clientMetrics();
     buildScene();
-    if(runtime?.activity?.supported && activity.supported && !activity.controller && !activity.timer)pollActivity();
   }
   function drawChart() {
     text('sample-count', state.samples.length + ' snapshots');
@@ -534,46 +619,87 @@
     $('heap-chart-path').setAttribute('d', path);
     text('chart-scope', (state.runtime ? '真实快照 · ' : '历史快照 / 当前不可用 · ') + bytes(minimum) + ' — ' + bytes(maximum) + '，纵轴按采样范围缩放');
   }
-  function stopPoll() {
-    pollEpoch++; clearTimeout(pollTimer); clearTimeout(pollTimeout); pollTimer = 0; pollTimeout = 0;
-    if (pollController) pollController.abort();
-  }
-  async function pollRuntime() {
-    if (document.hidden || state.disposed || pollController) return;
-    const epoch = pollEpoch, controller = new AbortController(); pollController = controller;
-    pollTimeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const headers = $('token').value ? { Authorization: 'Bearer ' + $('token').value } : {};
-      const response = await fetch('/api/runtime', { headers, signal: controller.signal, cache: 'no-store', credentials: 'same-origin' });
-      if (epoch !== pollEpoch || document.hidden) return;
-      if (!response.ok) {
-        state.runtime = null; state.runtimeState = response.status === 401 ? 'auth' : 'offline';
-        text('runtime-status', response.status === 401 ? '需要访问令牌' : '状态接口不可用 · ' + response.status);
-        $('runtime-dot').className = 'error'; renderRuntime(null); return;
-      }
-      const data = await response.json();
-      if (epoch !== pollEpoch || document.hidden) return;
-      if (data.schemaVersion !== 1 || !Array.isArray(data.pipeline?.stages) || data.pipeline.stages.length > 64
-          || typeof data.runtime?.javaVersion !== 'string' || typeof data.runtime?.workerBackend !== 'string') throw new Error('unsupported runtime response');
-      state.runtime = data; state.runtimeState = 'online';
-      text('runtime-status', '运行时在线'); $('runtime-dot').className = 'live';
-      text('snapshot-time', 'SNAPSHOT ' + time()); renderRuntime(data);
-      expirePending(); clientMetrics();
-    } catch (_) {
-      if (epoch === pollEpoch && !document.hidden) {
-        state.runtime = null; state.runtimeState = 'offline';
-        text('runtime-status', '运行时离线 / 读取失败'); $('runtime-dot').className = 'error'; renderRuntime(null);
-      }
-    } finally {
-      if (pollController === controller) {
-        clearTimeout(pollTimeout); pollTimeout = 0; pollController = null;
-        if (!document.hidden && !state.disposed) pollTimer = setTimeout(pollRuntime, epoch === pollEpoch ? 1000 : 0);
-      }
+  // Own one fetch and one wakeup per endpoint. A retired read can still finish
+  // parsing JSON after abort. Only its original owner may publish or reschedule.
+  function jsonPoll(url, receive, failed) {
+    const timeoutMs = 5000;
+    let owner = null, timer = 0;
+    function stop() {
+      clearTimeout(timer); timer = 0;
+      const previous = owner;
+      owner = null;
+      previous?.abort();
     }
+    function schedule(delay) {
+      if (delay === null || document.hidden || state.disposed) return;
+      timer = setTimeout(() => { timer = 0; start(); }, delay);
+    }
+    function start() {
+      if (owner || timer || document.hidden || state.disposed) return;
+      const request = new AbortController();
+      owner = request;
+      const deadline = now() + timeoutMs;
+      function fail(status) {
+        if (owner !== request) return;
+        stop();
+        if (!document.hidden && !state.disposed) schedule(failed(status));
+      }
+      function current() {
+        if (owner !== request) return false;
+        if (document.hidden || state.disposed) stop();
+        else if (now() >= deadline) fail(0); // A timer task can run after a late promise.
+        return owner === request;
+      }
+      timer = setTimeout(() => fail(0), timeoutMs);
+      async function read() {
+        try {
+          const headers = $('token').value ? { Authorization: 'Bearer ' + $('token').value } : {};
+          const response = await fetch(url(), {headers, signal: request.signal, cache: 'no-store', credentials: 'same-origin'});
+          if (!current()) return;
+          if (!response.ok) { fail(response.status); return; }
+          const data = await response.json();
+          if (!current()) return;
+          const delay = receive(data);
+          if (owner !== request) return;
+          clearTimeout(timer); timer = 0; owner = null;
+          schedule(delay);
+        } catch (_) { fail(0); }
+      }
+      read();
+    }
+    return {start, stop};
   }
-  function refreshSoon() { stopPoll(); if (!document.hidden && !state.disposed) pollRuntime(); }
+
+  const runtimePoll = jsonPoll(() => '/api/runtime', data => {
+    if (data?.schemaVersion !== 1 || !Array.isArray(data.pipeline?.stages) || data.pipeline.stages.length > 64
+        || typeof data.runtime?.javaVersion !== 'string' || typeof data.runtime?.workerBackend !== 'string') {
+      throw new Error('unsupported runtime response');
+    }
+    state.runtime = data; state.runtimeState = 'online';
+    text('runtime-status', '运行时在线'); $('runtime-dot').className = 'live';
+    text('snapshot-time', 'SNAPSHOT ' + time()); renderRuntime(data);
+    if (data.activity?.supported === true) {
+      if (!activity.paused) activityPoll.start();
+    } else {
+      activityPoll.stop();
+    }
+    return 1000;
+  }, status => {
+    const denied = status === 401 || status === 403;
+    state.runtime = null; state.runtimeState = denied ? 'auth' : 'offline';
+    if (denied) {
+      activityPoll.stop();
+      resetActivity('活动接口需要访问令牌');
+      renderTasks();
+    }
+    text('runtime-status', denied ? '需要访问令牌' : status ? '状态接口不可用 · ' + status : '运行时离线 / 读取失败');
+    $('runtime-dot').className = 'error'; renderRuntime(null);
+    return 1000;
+  });
+  function refreshSoon() { runtimePoll.stop(); runtimePoll.start(); }
   function selectMode(mode) {
-    if (mode !== 'audio' && (state.recording || state.recordPending)) stopRecording(false);
+    if (mode !== 'image' && state.imageOperation) { cancelImage(); controls(); }
+    if (mode !== 'audio' && (state.recording || state.pendingCapture)) stopRecording(false);
     $('mode').value = mode;
     for (const tab of document.querySelectorAll('[data-mode]')) { const selected = tab.dataset.mode === mode; tab.classList.toggle('active', selected); tab.setAttribute('aria-selected', selected); }
     $('text-input').hidden = mode === 'audio' || mode === 'image';
@@ -591,7 +717,7 @@
     if (runtime.security?.bearerRequired) {
       lines.push('# 必须替换为原部署的鉴权环境变量名；此占位保持 fail-closed。', 'tokenEnv: REPLACE_WITH_EXISTING_TOKEN_ENV');
     }
-    for (const name of ['queueCapacity', 'maxSessions', 'maxConnections', 'maxFrameBytes', 'idleTimeoutSeconds']) {
+    for (const name of ['queueCapacity', 'maxSessions', 'maxConnections', 'maxFrameBytes', 'idleTimeoutSeconds', 'drainTimeoutSeconds']) {
       if (known(config[name])) lines.push(name + ': ' + config[name]);
     }
     lines.push('stages:');
@@ -627,17 +753,27 @@
   function activityPreview(event) {
     return event.preview || (CONTROL_TYPES.has(event.frameType)?'CONTROL · '+event.frameType:'（空 '+event.frameType+'）');
   }
+  function clearTaskSelection() {
+    if (!activity.selectedTask) return;
+    activity.selectedTask = null;
+    activity.inspector = null;
+    activity.returnFocus = null;
+    $('task-detail').replaceChildren();
+    $('task-detail').hidden = true;
+    $('overview-fields').replaceChildren();
+    text('overview-title', '');
+  }
   function forgetSelectedTask(message) {
     if(!activity.selectedTask)return;
     const wasOpen=!$('overview-details').hidden;
-    activity.selectedTask=null;activity.returnFocus=null;scene.returnFocusId=null;
-    $('task-detail').replaceChildren();$('task-detail').hidden=true;$('overview-fields').replaceChildren();
+    clearTaskSelection();scene.returnFocusId=null;
     text('overview-title',message);text('overview-description','该任务已不在当前本地活动窗口。');
     $('overview-details').hidden=true;document.body.classList.remove('inspector-open');
     if(wasOpen&&state.view==='overview')$('scene-viewport').focus({preventScroll:true});
   }
   function resetActivity(message) {
     forgetSelectedTask(message);stopScene();
+    activity.streamId=null;activity.replayAt=0;
     activity.tasks.clear();activity.origins.clear();activity.events.length=0;activity.selectedTask=null;
     activity.replay.length=0;activity.replayFocus=null;activity.incomplete=false;activity.lost=0;activity.unlinked=0;
     activity.evicted=0;activity.replaySkipped=0;activity.returnFocus=null;activity.taskEdges.clear();
@@ -678,13 +814,19 @@
   }
   function ingestActivity(data) {
     const replayCandidates=[];
-    if(data.gap||data.incomplete){activity.incomplete=true;activity.lost+=data.lost;for(const task of activity.tasks.values())task.incomplete=true;}
+    // A new input can change the task without touching its stage cards.
+    // Only retain changed objects for the duration of this page.
+    const changed = new Set();
+    if(data.gap||data.incomplete){activity.incomplete=true;activity.lost+=data.lost;for(const task of activity.tasks.values()){task.incomplete=true;changed.add(task);}}
     for(const event of data.events){
       if(event.seq<=activity.cursor)continue;
       activity.events.push(event);if(activity.events.length>TASK_LIMIT.events)activity.events.shift();
       if(!event.runId){
         if(event.phase==='session_settled'){
-          for(const task of activity.tasks.values())if(task.sessionId===event.sessionId)task.sessionOutcome=event.outcome;
+          for(const task of activity.tasks.values())if(task.sessionId===event.sessionId){
+            task.sessionOutcome=event.outcome;
+            changed.add(task);
+          }
         }else activity.unlinked++;
         continue;
       }
@@ -701,6 +843,7 @@
           input:null,output:null,produced:false,outputCount:0,error:false,incomplete:activity.incomplete,sessionOutcome:''};
         activity.tasks.set(key,task);
       }
+      changed.add(task);
       task.events.push(event);if(task.events.length>TASK_LIMIT.perTask){task.events.shift();task.incomplete=true;}
       task.lastSeq=event.seq;task.lastPhase=event.phase;
       if(event.phase==='ingress_accepted'&&!CONTROL_TYPES.has(event.frameType)){task.input=event;rememberOrigin(key,event.frameId,'client-input');}
@@ -711,6 +854,7 @@
           task.stages.set(event.stageId,stage);
         }
         if(stage){
+          changed.add(stage);
           if(event.invocationId&&stage.invocations.size<TASK_LIMIT.invocations)stage.invocations.add(event.invocationId);
           if(event.phase==='enter'&&(!stage.input||CONTROL_TYPES.has(stage.input.frameType)))stage.input=event;
           if(event.phase==='output'){
@@ -732,12 +876,14 @@
       activity.replay.push(item);
     }
     activity.status='已读取服务端活动 · 仅 observe=1 会话记录';
-    renderTasks();startScene();
+    // A settled page can still change the status after an error.
+    if (changed.size || data.gap || data.incomplete) renderTasks(changed);
+    else renderActivityStatus();
+    startScene();
   }
-  function taskCard(task,kind,stage=null) {
+  function taskCard(task,kind,stage,key) {
     const button=element('button',kind==='stage'?'execution-card':kind==='output'?'result-card task-card':'task-card');
     button.type='button';button.dataset.taskKey=task.key;if(stage)button.dataset.stageId=stage.id;
-    const key=JSON.stringify([task.key,kind,stage?.id||'']);activity.focusTargets.set(key,button);
     button.dataset.focusKey=key;
     const top=element('div','task-card-top');
     const stageError=stage&&['invocation_error','downstream_error','output_rejected'].includes(stage.lastPhase);
@@ -753,32 +899,65 @@
       button.append(element('strong','task-content',event?activityPreview(event):'尚未观测到数据入站'));
       button.append(element('small','card-meta',(event?.frameType||'unknown')+' · seq '+task.lastSeq+(task.incomplete?' · 记录不完整':'')));
     }
-    button.classList.toggle('is-replaying',activity.replayFocus?.taskKey===task.key&&(!stage||activity.replayFocus.event.stageId===stage.id));
     button.onclick=()=>openTask(task.key,key);
     return button;
   }
-  function renderTasks() {
-    if(!scene.nodes.length)return;
-    const focused=document.activeElement?.dataset?.focusKey;
-    const tasks=[...activity.tasks.values()].reverse();activity.focusTargets.clear();
-    for(const node of scene.nodes){
-      if(node.resource)continue;
-      node.cards.replaceChildren();let visible=[];
-      if(node.id==='client-input')visible=tasks.slice(0,6);
-      else if(node.id==='client-output')visible=tasks.filter(task=>task.produced).slice(0,4);
-      else visible=tasks.filter(task=>task.stages.get(node.id)?.type===node.label).slice(0,4);
-      for(const task of visible)node.cards.append(taskCard(task,node.id==='client-input'?'input':node.id==='client-output'?'output':'stage',task.stages.get(node.id)));
-      if(!visible.length)node.cards.append(element('div','lane-empty',node.id==='client-input'?'尚无带关联的任务输入':node.id==='client-output'?'尚未观测到写出结果':'等待真实阶段活动'));
-      node.value.textContent=node.id==='client-input'?String(tasks.length):node.id==='client-output'?String(tasks.filter(task=>task.produced).length)
-        :String(tasks.reduce((total,task)=>total+(task.stages.get(node.id)?.invocations.size||0),0));
+  function renderActivityStatus() {
+    const status = activity.status + (activity.unlinked ? ' · ' + activity.unlinked + ' 条无关联活动未串成任务' : '');
+    if ($('activity-status').textContent !== status) text('activity-status', status);
+  }
+  function renderReplay() {
+    const focus = activity.replayFocus;
+    for (const card of activity.focusTargets.values()) {
+      const {taskKey, stageId} = card.dataset;
+      card.classList.toggle('is-replaying', focus?.taskKey === taskKey && (!stageId || stageId === focus.event.stageId));
+    }
+    text('replay-status',activity.replayFocus?'回放 seq '+activity.replayFocus.event.seq+' · 非后台耗时':activity.replay.length?'待回放 '+activity.replay.length+' 次交接':'等待 / 回放已同步');
+  }
+  function renderLane(node, tasks, changed, previous) {
+    const input = node.id === 'client-input', output = node.id === 'client-output';
+    const kind = input ? 'input' : output ? 'output' : 'stage';
+    const visible = input ? tasks.slice(0, 6) : output ? tasks.filter(task => task.produced).slice(0, 4)
+      : tasks.filter(task => task.stages.get(node.id)?.type === node.label).slice(0, 4);
+    const cards = visible.map(task => {
+      const stage = kind === 'stage' ? task.stages.get(node.id) : null;
+      const key = JSON.stringify([task.key, kind, stage?.id || '']);
+      const retained = changed && !changed.has(stage || task) && previous.get(key);
+      const card = retained || taskCard(task, kind, stage, key);
+      activity.focusTargets.set(key, card);
+      return card;
+    });
+    const current = node.cards.children;
+    if (!cards.length) {
+      if (!current[0]?.classList.contains('lane-empty')) {
+        const hint = input ? '尚无带关联的任务输入' : output ? '尚未观测到写出结果' : '等待真实阶段活动';
+        node.cards.replaceChildren(element('div', 'lane-empty', hint));
+      }
+    } else if (cards.length !== current.length || cards.some((card, index) => card !== current[index])) {
+      node.cards.replaceChildren(...cards);
+    }
+    const count = input ? tasks.length : output ? tasks.filter(task => task.produced).length
+      : tasks.reduce((sum, task) => sum + (task.stages.get(node.id)?.invocations.size || 0), 0);
+    if (node.value.textContent !== String(count)) node.value.textContent = String(count);
+  }
+  function renderTasks(changed = null) {
+    if (!scene.nodes.length) return;
+    const focused = document.activeElement?.dataset?.focusKey;
+    const tasks = [...activity.tasks.values()].reverse();
+    const previous = activity.focusTargets;
+    activity.focusTargets = new Map();
+    for (const node of scene.nodes) {
+      if (!node.resource) renderLane(node, tasks, changed, previous);
     }
     text('task-total',tasks.length);text('task-produced',tasks.filter(task=>task.produced).length);text('task-errors',tasks.filter(task=>task.error).length);
-    text('activity-status',activity.status+(activity.unlinked?' · '+activity.unlinked+' 条无关联活动未串成任务':''));
+    renderActivityStatus();
     $('activity-gap').hidden=!activity.incomplete&&!activity.evicted;
     text('activity-gap',(activity.incomplete?'记录存在缺口，丢失 '+activity.lost+' 条':'')+(activity.evicted?' · 本地移出 '+activity.evicted+' 个关联组':''));
     $('overview-empty').hidden=tasks.length>0;
-    text('replay-status',activity.replayFocus?'回放 seq '+activity.replayFocus.event.seq+' · 非后台耗时':activity.replay.length?'待回放 '+activity.replay.length+' 次交接':'等待 / 回放已同步');
-    if(activity.selectedTask)renderTaskDetails();
+    renderReplay();
+    if (activity.selectedTask) {
+      if (!changed || changed.has(activity.tasks.get(activity.selectedTask))) renderTaskDetails(changed);
+    } else renderOverviewDetails();
     layoutTaskConnections();
     if(focused)activity.focusTargets.get(focused)?.focus({preventScroll:true});
   }
@@ -789,8 +968,14 @@
     renderTaskDetails();$('overview-close').focus({preventScroll:true});
   }
   function layoutTaskConnections(){
-    activity.taskEdges.clear();$('task-paths').replaceChildren();$('task-ports').replaceChildren();
-    if(state.view!=='overview')return;
+    activity.taskEdges.clear();
+    if (state.view !== 'overview') {
+      $('task-paths').replaceChildren();
+      $('task-ports').replaceChildren();
+      return;
+    }
+    // Keep all geometry reads ahead of SVG insertion.
+    const paths = document.createDocumentFragment(), ports = document.createDocumentFragment();
     const world=$('scene-world').getBoundingClientRect();
     function visibleCard(card){
       const list=card.closest('.lane-cards');
@@ -831,10 +1016,10 @@
       const edge={p0,p3,segments};
       const path=svg('path',{class:'task-connection',fill:'none',stroke:'#67c9b7','stroke-width':1.5,opacity:.8,
         d:edgePath(edge),'marker-end':'url(#task-arrow)'});
-      path.dataset.taskKey=task.key;path.dataset.eventSeq=String(event.seq);$('task-paths').append(path);
+      path.dataset.taskKey=task.key;path.dataset.eventSeq=String(event.seq);paths.append(path);
       for(const [point,kind]of [[p0,'out'],[p3,'in']]){
         const port=svg('circle',{class:'task-port task-port-'+kind,cx:point[0],cy:point[1],r:3.4});
-        $('task-ports').append(port);
+        ports.append(port);
       }
       activity.taskEdges.set(JSON.stringify([task.key,event.seq]),edge);
     }
@@ -842,6 +1027,8 @@
       for(const stage of task.stages.values())if(stage.input)connectTask(task,stage.input,'stage',stage.id);
       if(task.output)connectTask(task,task.output,'output','');
     }
+    $('task-paths').replaceChildren(paths);
+    $('task-ports').replaceChildren(ports);
     for(const name of ['particles','tokens'])scene[name]=scene[name].filter(item=>{
       if(!item.edgeKey)return true;
       const edge=activity.taskEdges.get(item.edgeKey);
@@ -849,95 +1036,145 @@
       item.edge=edge;return true;
     });
   }
-  function renderTaskDetails(){
-    const task=activity.tasks.get(activity.selectedTask);
-    if(!task){forgetSelectedTask('任务已移出本地窗口');return;}
-    text('overview-title','任务 '+(task.correlationId?.slice(0,8)||'未关联'));
-    text('overview-subtitle','任务处理记录 / 活动回放');
-    $('overview-fields').replaceChildren();
-    for(const [label,value]of [['后台观测',taskPhase(task)],['保留记录',task.events.length+' 条 · '+(task.incomplete?'记录有缺口':'当前窗口')]]){
-      const row=element('div');row.append(element('dt','',label),element('dd','',value));$('overview-fields').append(row);
+  function detailField(container, label, value) {
+    const row = element('div'), field = element('dd', '', value);
+    row.append(element('dt', '', label), field);
+    container.append(row);
+    return field;
+  }
+  function stageSection(stage) {
+    const section = element('section', 'task-stage-detail');
+    section.append(element('h4', '', String(stage.index+1).padStart(2, '0') + ' ' + stage.type),
+      element('span', 'phase', phaseLabel(stage.lastPhase)),
+      element('p', '', '输入 · ' + (stage.input ? activityPreview(stage.input) : '未观测')),
+      element('p', '', '输出 · ' + (stage.output ? activityPreview(stage.output) : '未观测输出')),
+      element('small', '', stage.invocations.size + ' 次调用；最后结果 ' + (stage.lastOutcome || '未提供')));
+    return section;
+  }
+  function eventRow(event, firstTime) {
+    const row = element('li');
+    row.dataset.eventSeq = String(event.seq);
+    let delta = '—';
+    try { delta = (Number(BigInt(event.timeNanos) - BigInt(firstTime)) / 1000000).toFixed(3) + ' ms'; } catch (_) {}
+    row.append(element('small', 'mono', '#' + event.seq + ' · 相对首条记录 ' + delta),
+      element('strong', '', event.stageType + ' / ' + phaseLabel(event.phase)),
+      element('span', '', event.frameType + ' · ' + activityPreview(event)),
+      element('small', '', event.outcome));
+    const refs = element('dl', 'event-refs');
+    for (const [name, value] of [['invocation', event.invocationId], ['frame', event.frameId],
+      ['causation', event.causationId], ['correlation', event.correlationId]]) {
+      detailField(refs, name, value || '未提供');
     }
-    text('overview-description','查看各阶段实际处理的内容。飞行是活动回放；调用返回和输出写出不代表整项任务完成。');
-    const body=$('task-detail'),oldIdentity=body.querySelector('.task-identity');
-    const identityOpen=!!oldIdentity?.open,identityFocused=!!oldIdentity&&document.activeElement===oldIdentity.querySelector('summary');
-    body.hidden=false;body.replaceChildren(element('h3','','各阶段输入与输出'));
-    for(const stage of [...task.stages.values()].sort((a,b)=>a.index-b.index)){
-      const section=element('section','task-stage-detail');section.append(element('h4','',String(stage.index+1).padStart(2,'0')+' '+stage.type),
-        element('span','phase',phaseLabel(stage.lastPhase)),element('p','', '输入 · '+(stage.input?activityPreview(stage.input):'未观测')),
-        element('p','', '输出 · '+(stage.output?activityPreview(stage.output):'未观测输出')),
-        element('small','',stage.invocations.size+' 次调用；最后结果 '+(stage.lastOutcome||'未提供')));
-      body.append(section);
+    row.append(refs);
+    return row;
+  }
+  function syncEventRows(list, task) {
+    // Accepted events have strictly increasing sequence numbers. Only the head
+    // can be evicted and the interior of the retained window is immutable.
+    while (list.children.length && Number(list.children[0].dataset.eventSeq) < task.events[0].seq) {
+      list.children[0].remove();
     }
-    const identity=element('details','task-identity'),summary=element('summary','','关联与会话标识');
-    identity.open=identityOpen;identity.append(summary);
-    const identifiers=element('dl','detail-list');
-    for(const [label,value]of [['关联范围','server session + qualified run'],['会话',task.sessionId],['Run',task.runId],
-      ['Correlation',task.correlationId],['完整性',task.incomplete?'有缺口或已淘汰':'窗口内记录；不代表事务完整'],['会话收尾',task.sessionOutcome||'未观测']]){
-      const row=element('div');row.append(element('dt','',label),element('dd','',value));identifiers.append(row);
+    const rows = list.children;
+    const previous = Number(rows[rows.length - 1]?.dataset.eventSeq || 0);
+    for (const event of task.events) {
+      if (event.seq > previous) list.append(eventRow(event, task.firstTime));
     }
-    identity.append(identifiers);body.append(identity);
-    if(identityFocused)summary.focus({preventScroll:true});
-    body.append(element('h3','','服务端事件时间线 · 记录顺序'));
-    if(!task.input)body.append(element('p','activity-warning','数据入站尚未在本地窗口观测到，不推断输入起始时间。'));
-    const list=element('ol','task-event-list');
-    for(const event of task.events){
-      const row=element('li');
-      let delta='—';try{delta=(Number(BigInt(event.timeNanos)-BigInt(task.firstTime))/1000000).toFixed(3)+' ms';}catch(_){}
-      row.append(element('small','mono','#'+event.seq+' · 相对首条记录 '+delta),
-        element('strong','',event.stageType+' / '+phaseLabel(event.phase)),
-        element('span','',event.frameType+' · '+activityPreview(event)),
-        element('small','',event.outcome));
-      const refs=element('dl','event-refs');
-      for(const [name,value]of [['invocation',event.invocationId],['frame',event.frameId],['causation',event.causationId],['correlation',event.correlationId]]){
-        const pair=element('div');pair.append(element('dt','',name),element('dd','',value||'未提供'));refs.append(pair);
+  }
+  function createTaskInspector(task) {
+    text('overview-title', '任务 ' + (task.correlationId?.slice(0,8) || '未关联'));
+    text('overview-subtitle', '任务处理记录 / 活动回放');
+    text('overview-description', '查看各阶段实际处理的内容。飞行是活动回放；调用返回和输出写出不代表整项任务完成。');
+    const fields = $('overview-fields');
+    fields.replaceChildren();
+    const phase = detailField(fields, '后台观测', '');
+    const retained = detailField(fields, '保留记录', '');
+    const body = $('task-detail'), stages = element('div'), identity = element('details', 'task-identity');
+    const identifiers = element('dl', 'detail-list');
+    detailField(identifiers, '关联范围', 'server session + qualified run');
+    detailField(identifiers, '会话', task.sessionId);
+    detailField(identifiers, 'Run', task.runId);
+    detailField(identifiers, 'Correlation', task.correlationId);
+    const completeness = detailField(identifiers, '完整性', '');
+    const settlement = detailField(identifiers, '会话收尾', '');
+    identity.append(element('summary', '', '关联与会话标识'), identifiers);
+    const list = element('ol', 'task-event-list');
+    const warning = element('p', 'activity-warning', '数据入站尚未在本地窗口观测到，不推断输入起始时间。');
+    body.hidden = false;
+    body.replaceChildren(element('h3', '', '各阶段输入与输出'), stages, identity,
+      element('h3', '', '服务端事件时间线 · 记录顺序'), warning, list);
+    return {
+      task,
+      update(changed) {
+        phase.textContent = taskPhase(task);
+        retained.textContent = task.events.length + ' 条 · ' + (task.incomplete ? '记录有缺口' : '当前窗口');
+        completeness.textContent = task.incomplete ? '有缺口或已淘汰' : '窗口内记录；不代表事务完整';
+        settlement.textContent = task.sessionOutcome || '未观测';
+        warning.hidden = !!task.input;
+        const ordered = [...task.stages.values()];
+        if (!changed || ordered.some(stage => changed.has(stage))) {
+          stages.replaceChildren(...ordered.sort((a,b) => a.index - b.index).map(stageSection));
+        }
+        syncEventRows(list, task);
       }
-      row.append(refs);
-      list.append(row);
+    };
+  }
+  function renderTaskDetails(changed = null) {
+    const task = activity.tasks.get(activity.selectedTask);
+    if (!task) { forgetSelectedTask('任务已移出本地窗口'); return; }
+    if (activity.inspector?.task !== task) {
+      activity.inspector = createTaskInspector(task);
+      changed = null;
     }
-    body.append(list);
+    activity.inspector.update(changed);
   }
-  function stopActivity(){
-    activity.epoch++;clearTimeout(activity.timer);clearTimeout(activity.timeout);activity.timer=0;activity.timeout=0;
-    activity.controller?.abort();
-  }
-  async function pollActivity(){
-    if(document.hidden||state.disposed||activity.controller||!activity.supported)return;
-    const epoch=activity.epoch,after=activity.cursor,controller=new AbortController();activity.controller=controller;
-    activity.timeout=setTimeout(()=>controller.abort(),5000);
-    let delay=700;
-    try{
-      const headers=$('token').value?{Authorization:'Bearer '+$('token').value}:{};
-      const response=await fetch('/api/activity?after='+after,{headers,signal:controller.signal,cache:'no-store',credentials:'same-origin'});
-      if(epoch!==activity.epoch||document.hidden)return;
-      if(!response.ok){activity.status=response.status===401?'活动接口需要访问令牌':'活动接口暂不可用 · '+response.status;activity.supported=false;renderTasks();return;}
-      const data=normalizeActivity(await response.json());
-      if(epoch!==activity.epoch||document.hidden)return;
-      if(activity.streamId&&activity.streamId!==data.streamId||data.reset){
-        resetActivity('活动流重置，重新读取');activity.streamId=data.streamId;delay=0;renderTasks();return;
-      }
-      activity.streamId=data.streamId;ingestActivity(data);
-      if(data.nextCursor<data.latestSeq)delay=0;
-    }catch(_){if(epoch===activity.epoch&&!document.hidden){activity.status='无法读取任务活动；不生成模拟执行';renderTasks();delay=2000;}}
-    finally{
-      if(activity.controller===controller){clearTimeout(activity.timeout);activity.controller=null;activity.timeout=0;
-        if(!document.hidden&&!state.disposed&&activity.supported)activity.timer=setTimeout(pollActivity,epoch===activity.epoch?delay:0);}
+  const activityPoll = jsonPoll(() => '/api/activity?after=' + activity.cursor, payload => {
+    const data = normalizeActivity(payload);
+    if ((activity.streamId && activity.streamId !== data.streamId) || data.reset) {
+      const atStart = activity.cursor === 0;
+      resetActivity('活动流重置，重新读取');
+      activity.streamId = data.streamId;
+      renderTasks();
+      return atStart ? 2000 : 0;
     }
-  }
-  function refreshActivity(force=false){
-    stopActivity();activity.supported=force||state.runtime?.activity?.supported===true;
-    if(!activity.supported){activity.status='运行时尚未提供任务活动；客户端帧仍可调试';renderTasks();return;}
-    if(!document.hidden&&!state.disposed)pollActivity();
+    if (data.nextCursor < activity.cursor || data.nextCursor > data.latestSeq
+        || (data.nextCursor === activity.cursor && data.nextCursor < data.latestSeq)) {
+      throw new Error('invalid activity pagination');
+    }
+    activity.streamId = data.streamId;
+    ingestActivity(data);
+    return data.nextCursor < data.latestSeq ? 0 : 700;
+  }, status => {
+    if (status === 401 || status === 403) {
+      resetActivity('活动接口需要访问令牌');
+      renderTasks();
+    } else {
+      activity.status = status ? '活动接口暂不可用 · ' + status : '无法读取任务活动；不生成模拟执行';
+      renderActivityStatus();
+    }
+    activity.paused = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    return activity.paused ? null : 2000;
+  });
+  function refreshActivity(force = false) {
+    activityPoll.stop();
+    if (force) activity.paused = false;
+    if (activity.paused) return;
+    if (!force && state.runtime?.activity?.supported !== true) {
+      activity.status = '运行时尚未提供任务活动；客户端帧仍可调试';
+      renderActivityStatus();
+      return;
+    }
+    activityPoll.start();
   }
   function queueTaskReplay(task){
     activity.replay=task.events.filter(event=>event.phase==='enter'||event.phase==='transport_output_written')
       .slice(-TASK_LIMIT.replay).map(event=>({taskKey:task.key,event}));
-    activity.replayFocus=null;activity.replayAt=0;startScene();renderTasks();
+    activity.replayFocus=null;activity.replayAt=0;startScene();renderReplay();
   }
   function tickTaskReplay(timestamp){
     if(!activity.replay.length||timestamp<activity.replayAt)return;
     const item=activity.replay.shift();activity.replayAt=timestamp+500;activity.replayFocus=item;
-    const task=activity.tasks.get(item.taskKey);if(!task)return;
+    const task=activity.tasks.get(item.taskKey);
+    if(!task){activity.replayFocus=null;renderReplay();return;}
     const event=item.event;
     let from=event.frameId?activity.origins.get(originKey(task.key,event.frameId)):null;
     const to=event.phase==='enter'?event.stageId:'client-output';
@@ -958,7 +1195,7 @@
       const token=element('div','flight-token',short(task.correlationId,6)+' · '+event.frameType+' · '+short(event.preview,36)+(origin?'':' · 父事件未关联'));
       $('scene-tokens').append(token);scene.tokens.push({node:token,edge,edgeKey,started:timestamp});
     }
-    renderTasks();
+    renderReplay();
   }
   function prepareOfflineExample(){
     const stages=state.runtime?.pipeline?.stages;
@@ -974,8 +1211,8 @@
   function buildScene() {
     const stages = state.runtime?.pipeline?.stages || [];
     const signature = JSON.stringify(stages.map(stage => [stage.id, stage.type]));
-    if (scene.boardSignature === signature && scene.nodes.length) { sceneMetrics(); startScene(); return; }
-    scene.boardSignature = signature; scene.taskMode = true;
+    if (scene.boardSignature === signature && scene.nodes.length) { startScene(); return; }
+    scene.boardSignature = signature;
     stopScene(); scene.nodes = []; scene.edges = [];
     $('scene-nodes').replaceChildren(); $('scene-paths').replaceChildren();
     const resources = element('div', 'resource-strip');
@@ -986,7 +1223,7 @@
       const value = element('strong', 'resource-value', '—');
       button.append(element('span', 'resource-label', label), value); button.onclick = () => openOverview(id);
       resources.append(button); scene.nodes.push({ id,label,type:'RUNTIME OBSERVATION',role:id==='client-response'?'client':'metric',
-        element:button,value,meta:element('span'),tags:element('div'),x:0,y:0,width:0,height:0,dx:0,dy:0,resource:true });
+        element:button,value,resource:true });
     }
     $('scene-nodes').append(resources);
     const definitions = [{id:'client-input',label:'任务输入',type:'01 / 任务输入',role:'client',x:24,width:216,y:95},
@@ -1011,15 +1248,15 @@
       const cards=element('div','lane-cards');
       cards.tabIndex=0;cards.setAttribute('aria-label',node.label+'任务列表，可滚动；方向键或 PageDown 查看更多');
       lane.append(header,cards);$('scene-nodes').append(lane);
-      Object.assign(node,{element:header,value,meta:element('span'),tags:element('div'),cards,lane,height:72,dx:0,dy:0});
+      Object.assign(node,{element:header,value,cards,lane});
       scene.nodes.push(node);
     }
     const laneNodes=scene.nodes.filter(node=>!node.resource);
     for(let index=0;index<laneNodes.length-1;index++){
       const path=svg('path',{class:'graph-edge data-edge module-connection','marker-end':'url(#module-arrow)'});$('scene-paths').append(path);
-      scene.edges.push({from:laneNodes[index],to:laneNodes[index+1],data:true,path,index});
+      scene.edges.push({from:laneNodes[index],to:laneNodes[index+1],path,index});
     }
-    layoutSceneEdges();sceneMetrics();fitScene(false);startScene();
+    layoutSceneEdges();fitScene(false);sceneMetrics();renderTasks();startScene();
   }
   function sceneMetrics() {
     if(!scene.nodes.length)return;
@@ -1032,29 +1269,28 @@
       'client-response':state.lastRtt===null?'—':state.lastRtt.toFixed(1)+' ms'
     };
     for(const node of scene.nodes){
-      if(node.resource)node.value.textContent=values[node.id];
+      if(node.resource && node.value.textContent !== values[node.id])node.value.textContent=values[node.id];
       node.element.classList.toggle('selected',scene.selected===node.id&&!$('overview-details').hidden&&!activity.selectedTask);
     }
-    renderTasks();renderOverviewDetails();
+    renderOverviewDetails();
   }
   function openOverview(id) {
-    activity.selectedTask=null;activity.returnFocus=null;$('task-detail').hidden=true;
+    clearTaskSelection();
     scene.returnFocusId = id;
     scene.selected = id; $('overview-details').hidden = false;
-    document.body.classList.add('inspector-open'); renderOverviewDetails(); sceneMetrics();
+    document.body.classList.add('inspector-open'); sceneMetrics();
     $('overview-close').focus({ preventScroll: true });
   }
   function closeOverview(restoreFocus = true) {
     const wasOpen = !$('overview-details').hidden;
     const returnNode = activity.focusTargets.get(activity.returnFocus) || scene.nodes.find(node => node.id === scene.returnFocusId)?.element;
-    activity.returnFocus=null;activity.selectedTask=null;$('task-detail').hidden=true;
+    clearTaskSelection();
     scene.returnFocusId = null;
     $('overview-details').hidden = true; document.body.classList.remove('inspector-open'); sceneMetrics();
     if (restoreFocus && wasOpen) returnNode?.focus({ preventScroll: true });
   }
   function renderOverviewDetails() {
-    if ($('overview-details').hidden) return;
-    if(activity.selectedTask){renderTaskDetails();return;}
+    if ($('overview-details').hidden || activity.selectedTask) return;
     const node = scene.nodes.find(item => item.id === scene.selected);
     if (!node) return;
     const runtime = state.runtime, metrics = runtime?.metrics, memory = runtime?.memory;
@@ -1086,24 +1322,12 @@
   function layoutSceneEdges() {
     for (const edge of scene.edges) {
       const from = edge.from, to = edge.to;
-      if(scene.taskMode){
-        edge.p0=[from.x+from.width*.76,from.y];edge.p3=[to.x+to.width*.24,to.y];
-        const channel=45+(edge.index%3)*3;
-        edge.p1=[edge.p0[0],Math.min(channel,from.y-18)];
-        edge.p2=[edge.p3[0],Math.min(channel,to.y-18)];
-        edge.path.setAttribute('d',edgePath(edge));
-        continue;
-      }
-      const a = [from.x + from.width / 2 + from.dx, from.y + from.height / 2 + from.dy];
-      const b = [to.x + to.width / 2 + to.dx, to.y + to.height / 2 + to.dy];
-      const dx = b[0] - a[0], dy = b[1] - a[1];
-      const p0 = Math.abs(dx) > Math.abs(dy) ? [a[0] + Math.sign(dx) * from.width / 2, a[1]] : [a[0], a[1] + Math.sign(dy) * from.height / 2];
-      const p3 = Math.abs(dx) > Math.abs(dy) ? [b[0] - Math.sign(dx) * to.width / 2, b[1]] : [b[0], b[1] - Math.sign(dy) * to.height / 2];
-      const curve = (edge.index % 2 ? 1 : -1) * (edge.data ? 24 : 65);
-      edge.p0 = p0; edge.p3 = p3;
-      edge.p1 = [p0[0] + (p3[0] - p0[0]) * .35, p0[1] + (p3[1] - p0[1]) * .15 + curve];
-      edge.p2 = [p0[0] + (p3[0] - p0[0]) * .65, p0[1] + (p3[1] - p0[1]) * .85 - curve];
-      edge.path.setAttribute('d', 'M' + p0.join(',') + ' C' + edge.p1.join(',') + ' ' + edge.p2.join(',') + ' ' + p3.join(','));
+      edge.p0 = [from.x + from.width * .76, from.y];
+      edge.p3 = [to.x + to.width * .24, to.y];
+      const channel = 45 + (edge.index % 3) * 3;
+      edge.p1 = [edge.p0[0], Math.min(channel, from.y - 18)];
+      edge.p2 = [edge.p3[0], Math.min(channel, to.y - 18)];
+      edge.path.setAttribute('d', edgePath(edge));
     }
   }
   function edgePath(edge){
@@ -1124,11 +1348,14 @@
     $('scene-world').style.transform = 'translate(' + scene.panX + 'px,' + scene.panY + 'px) scale(' + scene.zoom + ')';
     text('scene-zoom-level', Math.round(scene.zoom * 100) + '%');
   }
-  function moveLane(node,x,y){
+  function positionLane(node,x,y){
     node.x=Math.max(12,Math.min(scene.width-node.width-12,x));
     const height=Math.max(100,node.lane.getBoundingClientRect().height/(scene.zoom||1));
     node.y=Math.max(60,Math.min(scene.height-height-12,y));
     node.lane.style.left=node.x+'px';node.lane.style.top=node.y+'px';
+  }
+  function moveLane(node,x,y){
+    positionLane(node,x,y);
     layoutSceneEdges();layoutTaskConnections();
   }
   function fitScene(all = false) {
@@ -1142,7 +1369,7 @@
     const viewport = $('scene-viewport'), old = scene.zoom;
     scene.zoom = Math.max(.15, Math.min(2.2, old * factor));
     scene.panX = viewport.clientWidth / 2 - (viewport.clientWidth / 2 - scene.panX) * scene.zoom / old;
-    scene.panY = viewport.clientHeight / 2 - (viewport.clientHeight / 2 - scene.panY) * scene.zoom / old; sceneTransform();
+    scene.panY = viewport.clientHeight / 2 - (viewport.clientHeight / 2 - scene.panY) * scene.zoom / old; sceneTransform(); layoutTaskConnections();
   }
   function stopScene() {
     cancelAnimationFrame(scene.raf); scene.raf = 0;
@@ -1159,34 +1386,12 @@
     }
     if (!scene.raf && (state.runtime || scene.particles.length)) scene.raf = requestAnimationFrame(animateScene);
   }
-  function scenePulse(direction, type) {
-    if(scene.taskMode){startScene();return;}
-    if (!state.motion || reducedMotion.matches || document.hidden || state.view !== 'overview') return;
-    const edges = scene.edges.filter(edge => edge.data && (direction === 'sent' ? edge.to.id !== 'client-output' : edge.to.id === 'client-output'));
-    for (let index = 0; index < edges.length; index++) {
-      if (scene.particles.length >= LIMIT.particles) scene.particles.shift().node.remove();
-      const node = svg('circle', { r: 3.2, class: 'flow-particle' }); $('scene-particles').append(node);
-      scene.particles.push({ node, edge: edges[index], started: now() + index * 120 });
-    }
-    if (edges.length) {
-      if (scene.tokens.length >= 8) scene.tokens.shift().node.remove();
-      const node = element('div', 'flight-token', short(type, 20).toUpperCase() + ' · ' + (direction === 'sent' ? 'TX ↑' : 'RX ↓'));
-      $('scene-tokens').append(node); scene.tokens.push({ node, edge: edges[edges.length - 1], started: now() });
-    }
-    startScene();
-  }
   function animateScene(timestamp) {
     scene.raf = 0;
     if (state.view !== 'overview' || !state.motion || reducedMotion.matches || document.hidden || state.disposed) { stopScene(); return; }
     if (timestamp - scene.renderedAt < 32) { scene.raf = requestAnimationFrame(animateScene); return; }
     scene.renderedAt = timestamp;
     tickTaskReplay(timestamp);
-    for (let index = 0; index < scene.nodes.length; index++) {
-      const node = scene.nodes[index];
-      node.dx = scene.taskMode?0:Math.sin(timestamp / 7400 + index * 1.7) * 4; node.dy = scene.taskMode?0:Math.cos(timestamp / 8700 + index * 1.2) * 5;
-      node.element.style.transform = 'translate(' + node.dx.toFixed(2) + 'px,' + node.dy.toFixed(2) + 'px)';
-    }
-    layoutSceneEdges();
     for (const item of scene.ambient) {
       const point = scenePoint(item.edge, (timestamp / 12000 + item.phase) % 1);
       item.node.setAttribute('cx', point[0]); item.node.setAttribute('cy', point[1]);
@@ -1204,7 +1409,7 @@
       item.node.style.transform = 'translate(' + point[0].toFixed(1) + 'px,' + (point[1] - 22).toFixed(1) + 'px)';
       item.node.style.opacity = String(Math.min(1, (1 - t) * 3)); return true;
     });
-    if(activity.replayFocus&&!activity.replay.length&&!scene.particles.length&&!scene.tokens.length){activity.replayFocus=null;renderTasks();}
+    if(activity.replayFocus&&!activity.replay.length&&!scene.particles.length&&!scene.tokens.length){activity.replayFocus=null;renderReplay();}
     if (state.runtime || scene.particles.length || scene.tokens.length || activity.replay.length) scene.raf = requestAnimationFrame(animateScene);
   }
   function applyView(view) {
@@ -1218,7 +1423,7 @@
     document.body.classList.remove('inputs-open', 'timeline-open');
     $('workspace-tab').classList.toggle('active', target === 'overview'); $('debug-tab').classList.toggle('active', target === 'debug');
     text('view-title', target === 'overview' ? '运行大盘' : '流程调试');
-    if (target === 'overview') { clearParticles(); buildScene(); fitScene(false); startScene(); }
+    if (target === 'overview') { clearParticles(); buildScene(); fitScene(false); layoutTaskConnections(); }
     else { stopScene(); topology(state.runtime?.pipeline?.stages || []); fitGraph(); }
     if (previous !== null && previous !== target)
       $(target === 'overview' ? 'workspace-tab' : 'debug-tab').focus({ preventScroll: true });
@@ -1256,17 +1461,24 @@
   $('image').onclick = () => { if (isOpen()) $('file').click(); };
   $('file').onchange = async () => {
     const file = $('file').files?.[0]; $('file').value = '';
-    if (!file || !isOpen() || state.view !== 'debug') return;
+    if (!file || !isOpen() || state.imageOperation || state.view !== 'debug') return;
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > LIMIT.imageBytes) { toast('请选择不超过 600 KB 的 PNG / JPEG / WebP 图片', true); return; }
-    const owner = operation(); state.imageOperation = owner; controls();
+    const owner = operation(), setup = mediaSetup();
+    state.imageOperation = setup; controls();
     try {
-      const buffer = await file.arrayBuffer();
-      if (!current(owner) || state.imageOperation !== owner) return;
+      const buffer = await setup.wait(file.arrayBuffer());
+      if (!current(owner) || state.imageOperation !== setup) return;
       if (buffer.byteLength > LIMIT.imageBytes) throw new Error('oversize');
       const context = requestContext();
       if (send({ type: 'image', mimeType: file.type, data: base64(new Uint8Array(buffer)) }, context, true)) send({ type: 'turn_end' }, context);
-    } catch (_) { if (current(owner)) toast('无法读取图片', true); }
-    finally { if (state.imageOperation === owner) { state.imageOperation = null; controls(); } }
+    } catch (error) {
+      if (current(owner) && state.imageOperation === setup) {
+        toast(error?.name === 'TimeoutError' ? '图片读取超时，可重新选择' : '无法读取图片', true);
+      }
+    } finally {
+      setup.finish();
+      if (state.imageOperation === setup) { state.imageOperation = null; controls(); }
+    }
   };
   $('interrupt').onclick = () => {
     send({ type: 'interrupt' }); state.pending.clear(); state.lastRtt = null; cancelMedia(); clientMetrics();
@@ -1291,7 +1503,13 @@
   };
   $('clear').onclick = () => { $('feed').replaceChildren(); state.recent.length = 0; renderRecent(); text('count', '0'); toast('时间线与详情记录已清空，会话计数保持不变'); };
   $('refresh-runtime').onclick = refreshSoon;
-  $('token').onchange = () => { refreshSoon(); refreshActivity(); };
+  $('token').onchange = () => {
+    activityPoll.stop();
+    activity.paused = false;
+    resetActivity('访问令牌已更新，等待运行时');
+    renderTasks();
+    refreshSoon();
+  };
   $('zoom-in').onclick = () => zoomBy(1.2); $('zoom-out').onclick = () => zoomBy(1 / 1.2); $('fit').onclick = fitGraph;
   $('motion').onclick = () => { state.motion = !state.motion; setMotion(); };
   reducedMotion.addEventListener('change', setMotion);
@@ -1320,7 +1538,7 @@
       graphTransform();
     }
   });
-  window.addEventListener('resize', () => { topology(state.runtime?.pipeline?.stages || []); fitGraph(); fitScene(false); });
+  window.addEventListener('resize', () => { topology(state.runtime?.pipeline?.stages || []); fitGraph(); fitScene(false); layoutTaskConnections(); });
   function selectTimeline(metrics) {
     $('metrics-view').hidden = !metrics; $('timeline-view').hidden = metrics;
     $('metrics-tab').classList.toggle('active', metrics); $('timeline-tab').classList.toggle('active', !metrics);
@@ -1359,8 +1577,8 @@
   $('overview-zoom-in').onclick = () => zoomScene(1.2);
   $('overview-zoom-out').onclick = () => zoomScene(1 / 1.2);
   $('overview-reset-layout').onclick=()=>{
-    for(const node of scene.nodes)if(!node.resource){node.cards.scrollTop=0;moveLane(node,node.defaultX,node.defaultY);}
-    fitScene(false);layoutTaskConnections();toast('已恢复模块布局；配置执行顺序保持不变');
+    for(const node of scene.nodes)if(!node.resource){node.cards.scrollTop=0;positionLane(node,node.defaultX,node.defaultY);}
+    layoutSceneEdges();fitScene(false);layoutTaskConnections();toast('已恢复模块布局；配置执行顺序保持不变');
   };
   let sceneDrag = null;
   $('scene-viewport').addEventListener('pointerdown', event => {
@@ -1448,11 +1666,11 @@
     setTimeout(() => URL.revokeObjectURL(url), 0); toast('YAML 已下载；补齐必要配置后重启服务端');
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { stopPoll(); stopActivity(); clearParticles(); stopScene(); cancelMedia(); }
-    else { refreshSoon(); refreshActivity(); expirePending(); clientMetrics(); startScene(); }
+    if (document.hidden) { runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); cancelMedia(); }
+    else { refreshSoon(); refreshActivity(); state.pending.expire(); clientMetrics(); startScene(); }
     document.body.classList.toggle('motion-stopped', document.hidden || !state.motion || reducedMotion.matches);
   });
-  window.addEventListener('pagehide', () => { state.disposed = true; stopPoll(); stopActivity(); clearParticles(); stopScene(); disconnect(); clearTimeout(toastTimer); });
+  window.addEventListener('pagehide', () => { state.disposed = true; runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); disconnect(); clearTimeout(toastTimer); });
   window.addEventListener('pageshow', event => {
     if (event.persisted) { state.disposed = false; refreshSoon(); refreshActivity(); startScene(); }
   });

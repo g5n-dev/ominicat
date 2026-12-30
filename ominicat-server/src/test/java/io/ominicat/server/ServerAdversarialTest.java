@@ -74,10 +74,22 @@ class ServerAdversarialTest {
         }
     }
 
-    @Test void idleNativeClientsExpireAndCapacityRecovers() throws Exception {
-        try (var server = server(1, 1024, 1, () -> (frame, next) -> next.accept(frame)).start(); var idle = new RawWebSocketClient(server.port())) {
-            assertEquals(101, idle.status); Thread.sleep(1600);
-            try (var recovered = new RawWebSocketClient(server.port())) { assertEquals(101, recovered.status); }
+    @Test void pingRenewsInboundIdleTimeoutAndSilenceReleasesTheSlot() throws Exception {
+        try (var server = server(1, 1024, 1, () -> (frame, next) -> next.accept(frame)).start();
+             var client = new RawWebSocketClient(server.port())) {
+            assertEquals(101, client.status);
+            // Remain connected beyond the original one-second deadline using pings alone.
+            for (int i = 0; i < 6; i++) {
+                Thread.sleep(200);
+                client.frame(9, new byte[] {(byte) i});
+                assertEquals(10, client.read().opcode());
+            }
+            assertEquals(1, server.resources().admittedSessions());
+            await(() -> server.resources().admittedSessions() == 0 && server.resources().pipelineWorkers() == 0,
+                    Duration.ofSeconds(4));
+            try (var recovered = new RawWebSocketClient(server.port())) {
+                assertEquals(101, recovered.status);
+            }
         }
     }
 
