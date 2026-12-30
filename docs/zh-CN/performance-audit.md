@@ -814,6 +814,44 @@ python3 scripts/paired_workload.py reports/local/wire.json --base reports/local/
 python3 scripts/paired_workload.py reports/performance-audit/outbound-frames-2026-12-30/paired.json
 ```
 
+## 并行超时后的实例复用
+
+`ParallelJoinProbe` 测量加入恢复机制后的正常成功路径。场景名依次给出分支数以及每个分支输出数。一般组将上限设为每分支输出数且至少为一。另三组 `wide` 声明上限 `1_000_000`，每分支分别输出 1、11 或 3001 帧。一个调用者按对象身份与声明顺序检查每个输出。所有分支均同步执行。故意等待超时会计入配置的时限，恢复行为单独用闭锁测试。两侧都额外保留与工作线程退出相关的第六次迭代，统计固定使用前五次。
+
+基线 `ac6b63b`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/parallel-deadline-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `1-0` | 6795.29 [6546.78–6863.69] | 6835.83 [6785.12–6884.68] | 0.99× [0.99–1.00] | 432.78 → 417.13 |
+| `1-1` | 6676.78 [6580.96–6784.64] | 6844.53 [6810.41–6903.60] | 0.98× [0.96–0.99] | 537.45 → 464.99 |
+| `4-1` | 10001.22 [9727.96–11087.67] | 9618.35 [9539.85–9752.37] | 1.04× [1.01–1.09] | 1264.61 → 975.91 |
+| `8-4` | 12077.06 [11809.05–12891.82] | 11895.39 [11655.18–12112.51] | 1.02× [1.00–1.03] | 2275.42 → 1698.35 |
+| `4-256` | 18327.20 [18139.94–18471.29] | 17371.11 [16911.32–17917.50] | 1.06× [1.05–1.07] | 23222.13 → 9494.73 |
+| `2-4096` | 54978.12 [54766.78–55143.13] | 43169.83 [42124.66–47316.28] | 1.27× [1.23–1.30] | 133924.53 → 66485.40 |
+| `1-1-wide` | 6704.33 [6599.13–6835.03] | 6783.22 [6682.94–6930.78] | 0.99× [0.98–1.00] | 537.82 → 496.46 |
+| `4-11-wide` | 10325.31 [9926.73–11084.03] | 10167.96 [10051.96–10264.67] | 1.02× [0.99–1.05] | 1746.86 → 1778.95 |
+| `2-3001-wide` | 45323.83 [43522.33–48653.61] | 36019.58 [34351.90–37499.31] | 1.26× [1.22–1.28] | 125170.52 → 90531.99 |
+
+[恢复测试](../../ominicat-core/src/test/java/io/ominicat/core/ParallelDeadlineResetTest.java)覆盖输出前降级、忽略取消后迟到的写入、重置失败、重置自身超出新时限、显式重置、下游超时和关闭。[首次重置试验](../../reports/performance-audit/parallel-deadline-trial-2026-12-30/paired.json)以同一基线运行六个一般场景。首版 `aa7f068` 在最大汇合场景为 0.93× [0.89–1.00]。最终实现使用按需增长的私有数组，增长不超出配置上限。先停用同步接收器，再将结果交给父调用。每个分支输出一次时，单分支和四分支分别测得 0.98× [0.96–0.99] 与 1.04× [1.01–1.09]。四分支分配量为 1265 → 976 B/op。最大汇合场景为 1.27× [1.23–1.30]，分配量为 133925 → 66485 B/op。放宽上限且每分支实际输出 3001 帧时为 1.26× [1.22–1.28]，分配量为 125171 → 90532 B/op。
+
+```sh
+git worktree add --detach reports/local/fork-reset-base ac6b63b7e988c3e7a04512b020222f2afed2441e
+(cd reports/local/fork-reset-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/fork-reset.json --base reports/local/fork-reset-base --collect fork-reset
+python3 scripts/paired_workload.py reports/performance-audit/parallel-deadline-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/local/fork-steady.json --base reports/local/fork-reset-base --collect fork-steady
+python3 scripts/paired_workload.py reports/performance-audit/parallel-steady-2026-12-30/paired.json
+```
+
+候选版的大批量汇合有时在计时阶段仍在加速。为此做了[延长预热的独立复测](../../reports/performance-audit/parallel-steady-2026-12-30/paired.json)，三组大批量用例使用相同主机、输入、JAR、堆与计时设置，另启 36 个独立 JVM，各预热 16 × 500 毫秒。最大汇合场景测得 1.16× [1.12–1.18]。报告保留两次测量，区组范围描述实际观察到的波动。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `4-256` | 18615.50 [18310.46–19431.20] | 17520.53 [17161.85–17764.49] | 1.06× [1.05–1.07] | 23221.70 → 9492.37 |
+| `2-4096` | 54917.51 [54748.51–55055.99] | 47501.19 [46585.09–51157.22] | 1.16× [1.12–1.18] | 133924.08 → 66485.48 |
+| `2-3001-wide` | 45913.64 [43578.98–48340.68] | 39597.12 [38225.33–40404.53] | 1.16× [1.14–1.17] | 125170.06 → 90533.52 |
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

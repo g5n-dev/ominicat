@@ -249,6 +249,10 @@ Java 17 coverage and SBOM passed 597 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 601 tests and 512 stress seeds. Java 21 passed 86 focused tests. Actual TCP checks cover exact and exceeded limits, audio, images, envelopes, close codes and release. Independent alphabet, padding and byte checks include supplementary and isolated surrogates.
 
+## Reusing a parallel processor after timeout
+
+[Parallel deadline recovery](performance-audit.md#reusing-a-parallel-processor-after-timeout) protects a reused fork. The original code discarded buffered outputs but could carry processor state into the next turn. A completed sibling and a late writer both reproduced stale text. Recovery runs on next use and has to finish for every branch before processing starts. Explicit resets satisfy the request. 6 controls failed before the fix. Java 17 coverage and SBOM passed 610 tests and 512 stress seeds. Java 21 passed 82 focused tests. The 72-fork trial found a large-join slowdown. Across 108 final JVMs, four single-emission branches measured 1.04× [1.01–1.09]. Two branches emitting 4096 frames each measured 1.27× [1.23–1.30] with 133925 → 66485 B/op.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

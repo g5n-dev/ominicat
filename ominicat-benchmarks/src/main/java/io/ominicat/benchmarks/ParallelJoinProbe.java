@@ -23,7 +23,7 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class ParallelJoinProbe implements FrameSink {
     private static final Frame REQUEST = new Frame.Text("request");
-    @Param({"1-0", "1-1", "4-1", "8-4", "4-256", "2-4096"})
+    @Param({"1-0", "1-1", "4-1", "8-4", "4-256", "2-4096", "1-1-wide", "4-11-wide", "2-3001-wide"})
     public String scenario;
     private ParallelProcessor parallel;
     private Frame[] ordered;
@@ -44,7 +44,8 @@ public class ParallelJoinProbe implements FrameSink {
                 for (int j = start; j < start + perBranch; j++) next.accept(ordered[j]);
             }));
         }
-        parallel = new ParallelProcessor(branches, Duration.ofSeconds(5), Math.max(1, perBranch));
+        int limit = limits.length == 3 ? 1_000_000 : Math.max(1, perBranch);
+        parallel = new ParallelProcessor(branches, Duration.ofSeconds(5), limit);
     }
 
     @Benchmark public int join() throws Exception {
