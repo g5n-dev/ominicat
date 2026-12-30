@@ -149,9 +149,7 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
                 request(active);
             }
         } catch (InterruptedException cause) {
-            var interruption = new InterruptedIOException("provider response interrupted");
-            interruption.initCause(cause);
-            try { throw abort(interruption); }
+            try { throw abort(interrupted(cause)); }
             finally { Thread.currentThread().interrupt(); }
         }
         if (hardExpired) throw abort(new IOException("provider response deadline exceeded"));
@@ -188,6 +186,18 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
             current = Objects.requireNonNull(remaining.next(), "provider body buffer");
         }
         return true;
+    }
+
+    // An interrupt can arrive after a successful read, before the next wait.
+    // Preserve the flag and report the same cause as an interrupted condition.
+    static void checkInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw interrupted(new InterruptedException());
+    }
+
+    private static InterruptedIOException interrupted(InterruptedException cause) {
+        var failure = new InterruptedIOException("provider response interrupted");
+        failure.initCause(cause);
+        return failure;
     }
 
     private IOException abort(IOException reason) {

@@ -6,6 +6,7 @@ import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import io.ominicat.core.spi.DescribedProcessorFactory;
 import io.ominicat.core.spi.ProcessorDescription;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -32,6 +33,16 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
     @Override public ProcessorDescription describe(Map<String, String> options) {
         Options.allowedHttp(options, OPTION_NAMES);
         return DESCRIPTION;
+    }
+
+    static String readTranscript(CompatibleClient.Response response) throws IOException {
+        var json = CompatibleClient.JSON.readTree(response.bytes());
+        if (json == null || !json.path("text").isTextual()) {
+            throw new ProviderException("provider transcription omitted text", 502);
+        }
+        String text = json.path("text").asText();
+        response.checkActive();
+        return text;
     }
 
     @Override public Processor create(Map<String, String> options) {
@@ -124,12 +135,9 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
                 bufferedBytes -= length;
                 try (CompatibleClient.Response response = client.post("/audio/transcriptions", body,
                         "multipart/form-data; boundary=" + boundary)) {
-                    var json = CompatibleClient.JSON.readTree(response.bytes());
-                    if (json == null || !json.path("text").isTextual()) {
-                        throw new ProviderException("provider transcription omitted text", 502);
-                    }
+                    String text = readTranscript(response);
                     String attributedSpeaker = speakers.getOrDefault(streamId, speaker);
-                    next.accept(new Frame.Transcript(json.path("text").asText(), attributedSpeaker, start, end, true,
+                    next.accept(new Frame.Transcript(text, attributedSpeaker, start, end, true,
                             -1, segmentId, 0, roles.getOrDefault(streamId, attributedSpeaker)));
                 }
             }

@@ -114,6 +114,13 @@ final class CompatibleClient {
         }
         boolean timedOut() { return expired.getAsBoolean(); }
 
+        // Recheck after parsing or snapshotting. A successful read only covers
+        // the bytes and cannot authorize delivery of a result that is now late.
+        void checkActive() throws IOException {
+            PublisherInputStream.checkInterrupted();
+            if (timedOut()) throw new IOException("provider response deadline exceeded");
+        }
+
         byte[] bytes() throws IOException {
             // A length hint limits reallocations, never the required reads. Avoid reserving
             // a multi-megabyte response on headers alone, and always verify actual EOF.
@@ -121,7 +128,7 @@ final class CompatibleClient {
             byte[] body = new byte[Math.min(initial, maxBytes)];
             int size = 0;
             while (true) {
-                if (Thread.currentThread().isInterrupted()) throw new IOException("provider response interrupted");
+                PublisherInputStream.checkInterrupted();
                 if (size == body.length) {
                     int extra = stream.read();
                     if (extra < 0) break;
@@ -135,8 +142,7 @@ final class CompatibleClient {
                     size += count;
                 }
             }
-            if (timedOut()) throw new IOException("provider response deadline exceeded");
-            if (Thread.currentThread().isInterrupted()) throw new IOException("provider response interrupted");
+            checkActive();
             return size == body.length ? body : Arrays.copyOf(body, size);
         }
         @Override public void close() throws IOException { deadline.cancel(false); stream.close(); }

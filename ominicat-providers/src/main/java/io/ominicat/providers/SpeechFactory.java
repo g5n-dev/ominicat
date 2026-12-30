@@ -4,6 +4,7 @@ import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ConcurrentProcessorFactory;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Map;
 
@@ -28,9 +29,7 @@ public final class SpeechFactory implements ConcurrentProcessorFactory {
                         String input = text.toString(); text.setLength(0);
                         if (!input.isBlank()) {
                             try (CompatibleClient.Response response = client.post("/audio/speech", Map.of("model", client.model, "input", input, "voice", voice, "response_format", "pcm"))) {
-                                byte[] pcm = response.bytes();
-                                if (pcm.length == 0 || pcm.length % 2 != 0) throw new ProviderException("provider returned invalid PCM", 502);
-                                next.accept(new Frame.Audio(ByteBuffer.wrap(pcm), 24000, 1));
+                                next.accept(readAudio(response));
                             }
                         }
                     }
@@ -39,5 +38,13 @@ public final class SpeechFactory implements ConcurrentProcessorFactory {
             }
             @Override public void onInterrupt() { text.setLength(0); }
         };
+    }
+
+    static Frame.Audio readAudio(CompatibleClient.Response response) throws IOException {
+        byte[] pcm = response.bytes();
+        if (pcm.length == 0 || pcm.length % 2 != 0) throw new ProviderException("provider returned invalid PCM", 502);
+        var frame = new Frame.Audio(ByteBuffer.wrap(pcm), 24000, 1);
+        response.checkActive();
+        return frame;
     }
 }

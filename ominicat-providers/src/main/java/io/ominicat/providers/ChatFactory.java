@@ -48,24 +48,19 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
             if (length < 0) throw new IOException("provider stream ended before DONE");
             consumed += length + 1;
             if (consumed > response.maxBytes() / 4) throw new IOException("provider stream exceeded character budget");
-            checkActive(response);
+            response.checkActive();
             if (length == 0) {
                 if (event.length() == 0) continue;
                 if (event.matches("[DONE]")) return;
                 String content = ChatDelta.read(event.data(), event.length());
                 event.clear();
                 if (content != null && !content.isEmpty()) {
-                    checkActive(response);
+                    response.checkActive();
                     next.accept(new Frame.Text(content));
                 }
             } else {
                 lines.appendData(event);
             }
         }
-    }
-
-    private static void checkActive(CompatibleClient.Response response) throws IOException, InterruptedException {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("provider stream interrupted");
-        if (response.timedOut()) throw new IOException("provider response deadline exceeded");
     }
 }
