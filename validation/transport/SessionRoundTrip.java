@@ -27,6 +27,13 @@ public final class SessionRoundTrip {
         };
         var stage = new RuntimeConfig.Stage("test-echo", Map.of());
         var config = new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 15, null, Collections.nCopies(stages, stage));
+        if (args.length > 1) {
+            check(args.length == 2 && args[1].equals("deadline"));
+            config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
+                    config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
+                    config.maxConnections(), config.drainTimeoutSeconds(), 10);
+            check(config.initializationTimeoutSeconds() == 10);
+        }
         var factory = new CountingFactory(scenario.equals("delay"));
         var plugins = new PluginRegistry();
         plugins.register(factory);

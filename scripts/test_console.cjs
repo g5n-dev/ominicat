@@ -307,19 +307,22 @@ async function paint(h, frames = 1) {
   }
 }
 
-test('local YAML draft preserves the configured drain deadline and tolerates older servers', async t => {
-  for (const seconds of [0, 17, undefined]) {
+test('local YAML draft preserves initialization and drain deadlines and tolerates older servers', async t => {
+  for (const [startup, drain] of [[0, 0], [10, 90], [undefined, 17], [undefined, undefined]]) {
     const h = await harness({runtime() {
       const value = runtime();
-      if (seconds !== undefined) value.config.drainTimeoutSeconds = seconds;
+      if (startup !== undefined) value.config.initializationTimeoutSeconds = startup;
+      if (drain !== undefined) value.config.drainTimeoutSeconds = drain;
       return value;
     }});
     t.after(() => h.dispose());
     await h.element('reset-config').click(); await settle();
     const yaml = h.element('config-draft').value;
     assert.match(yaml, /^idleTimeoutSeconds: 60$/m);
-    if (seconds === undefined) assert.doesNotMatch(yaml, /drainTimeoutSeconds/);
-    else assert.ok(yaml.includes('drainTimeoutSeconds: ' + seconds + '\n'));
+    for (const [name, seconds] of Object.entries({initializationTimeoutSeconds: startup, drainTimeoutSeconds: drain})) {
+      if (seconds === undefined) assert.ok(!yaml.includes(name));
+      else assert.ok(yaml.includes(name + ': ' + seconds + '\n'));
+    }
   }
 });
 

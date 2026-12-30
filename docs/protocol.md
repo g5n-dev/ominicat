@@ -86,6 +86,8 @@ The transport does not synthesize a `turn_end`. Send needed application boundari
 
 An `end` signal is not a barrier for independent asynchronous provider callbacks: it may reach a downstream stage before a delayed callback result. Graceful session completion waits for accepted asynchronous operations and their queued continuations. A stage requiring a complete-turn aggregate must coordinate its own operation completion before emitting a boundary; the transport cannot infer that relationship.
 
+After upgrade an optional `initializationTimeoutSeconds` budget covers processor creation. The default is `0` (disabled). Heartbeats, queued frames and `interrupt` do not restart it. Expiry requests a `1011` close. A client must reconnect and decide explicitly whether to send new work.
+
 The optional `drainTimeoutSeconds` applies only to an accepted `end`. Expiry requests cancellation and a WebSocket `1011` close, even when pings keep the connection active. With the default `0`, the server sets no drain timer. Idle and output limits remain independent.
 
 After the WebSocket upgrade, pings and transport deadlines remain active while processors are being created. Early input uses the same bounded FIFO. A full FIFO can reject `end`, so retry after it drains. An accepted `end` starts the configured drain clock immediately, including remaining construction time. A turn `interrupt` invalidates old input while construction continues. Closing the session also interrupts the factory.

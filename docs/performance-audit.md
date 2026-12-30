@@ -852,6 +852,38 @@ The candidate sometimes sped up during the measured part of large joins. A [seco
 | `2-4096` | 54917.51 [54748.51–55055.99] | 47501.19 [46585.09–51157.22] | 1.16× [1.12–1.18] | 133924.08 → 66485.48 |
 | `2-3001-wide` | 45913.64 [43578.98–48340.68] | 39597.12 [38225.33–40404.53] | 1.16× [1.14–1.17] | 125170.06 → 90533.52 |
 
+## Session initialization deadline
+
+The [48 process summaries and artifact fingerprints](../reports/performance-audit/session-initialization-2026-12-30/paired.json) compare `2c81011` (A) with the new code running with `initializationTimeoutSeconds: 10` (B). Each `SessionRoundTrip` operation opens one TCP connection, upgrades to WebSocket, verifies a ping and pong, text echo, `end`, close code `1000`, resource counters returning to zero and exactly one close per processor. The fixture waits 25 µs between resource polls. The numbered cases count pass-through stages. In `delay`, one factory sleeps for 5 ms. The first table covers complete calls, the second stops at the first verified pong. Both clocks include connection setup.
+
+This comparison includes the cost of arming and disarming the timer. The timer never needs to fire in these measurements. Separate tests hold a factory open, send repeated pings and interrupts, accept `end` on either side of the two configured deadline lengths, delay the timer thread and reconnect using the only admission slot. Assembly before server binding and external services are outside the workload.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server startup.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 761.44 [738.54–792.14] | 791.69 [729.05–897.19] | 0.96 [0.94–1.00] | 730.65 → 756.10 | 1553.08 → 1809.31 | 1978.63 → 2064.40 | 45.86 → 45.97 | 52.98 → 54.19 |
+| `four` | 763.97 [742.67–786.30] | 783.84 [751.01–820.68] | 0.98 [0.93–1.01] | 727.33 → 752.11 | 1437.44 → 1509.88 | 2022.63 → 2050.89 | 47.01 → 47.10 | 53.15 → 53.49 |
+| `sixteen` | 769.84 [748.98–804.51] | 782.74 [731.31–824.12] | 0.98 [0.94–1.02] | 739.65 → 745.35 | 1551.53 → 1826.95 | 2126.17 → 2142.39 | 51.75 → 51.85 | 53.33 → 53.21 |
+| `delay` | 8819.74 [8689.24–8893.94] | 8851.36 [8764.51–8926.29] | 1.00 [0.99–1.01] | 8716.17 → 8761.34 | 12545.58 → 11460.81 | 4717.90 → 4625.62 | 45.82 → 45.94 | 56.13 → 56.63 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 481.79 [453.55–516.88] | 505.58 [453.41–568.33] | 0.95 [0.92–0.99] | 1123.86 → 1238.91 |
+| `four` | 482.74 [462.07–514.64] | 507.53 [463.68–536.16] | 0.95 [0.89–1.01] | 970.08 → 986.83 |
+| `sixteen` | 485.02 [465.84–529.21] | 502.45 [456.98–548.24] | 0.97 [0.87–1.05] | 1071.58 → 1174.44 |
+| `delay` | 1192.56 [1146.08–1296.72] | 1213.35 [1168.76–1275.53] | 0.98 [0.94–1.04] | 4019.29 → 3275.59 |
+
+For one stage the mean allocation difference was +110 B/session. For sixteen stages the average of per-process P99 values was 1551.53 → 1826.95 µs. With a delayed factory the full-session ratio was 1.00×. The scope includes both local peers. The numbers do not isolate clock reads or production capacity.
+
+```sh
+git worktree add --detach reports/local/startup-base 2c8101165d27651b2c8dd97aac63d8f5e459e138
+(cd reports/local/startup-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/startup.json --base reports/local/startup-base --collect startup
+python3 scripts/paired_transport.py reports/performance-audit/session-initialization-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

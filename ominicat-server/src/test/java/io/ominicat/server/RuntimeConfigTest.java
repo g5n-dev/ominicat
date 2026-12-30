@@ -20,6 +20,15 @@ class RuntimeConfigTest {
         assertEquals("echo", config.stages().get(0).type());
     }
 
+    @Test void initializationBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
+        assertEquals(0, RuntimeConfig.defaults().initializationTimeoutSeconds());
+        assertEquals(0, load("port: 0\n").initializationTimeoutSeconds());
+        assertEquals(0, load("initializationTimeoutSeconds: 0\n").initializationTimeoutSeconds());
+        assertEquals(86400, load("initializationTimeoutSeconds: 86400\n").initializationTimeoutSeconds());
+        assertThrows(IllegalArgumentException.class, () -> load("initializationTimeoutSeconds: -1\n"));
+        assertThrows(IllegalArgumentException.class, () -> load("initializationTimeoutSeconds: 86401\n"));
+    }
+
     @Test void drainBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
         assertEquals(0, RuntimeConfig.defaults().drainTimeoutSeconds());
         assertEquals(0, load("port: 0\n").drainTimeoutSeconds());
