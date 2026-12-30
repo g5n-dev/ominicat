@@ -307,6 +307,12 @@ The [Java 21 recheck](performance-audit.md#virtual-thread-queue-and-routing-cost
 
 Java 17 coverage and SBOM passed 638 tests and 512 stress seeds. Java 21 passed 88 focused tests. The queue and parked-worker tests also passed under the Java 17 interpreter.
 
+## Recovery after a failed join
+
+[Recovery after a failed join](performance-audit.md#recovery-after-a-failed-join) covers adapter timeouts, other branch failures, overflow and failed explicit resets. All siblings must finish recovery under the next shared deadline before any branch reads new input. Downstream delivery failures leave a successful join intact. Across 60 JVMs the four-branch success control measured 0.99× [0.94–1.03]. A four-branch failure and retry pair took 22.21 → 31.90 µs including the new recovery pass in B.
+
+Three core regressions reproduced against the parent. A fourth [loopback HTTP test](../ominicat-providers/src/test/java/io/ominicat/providers/ResponseIdleTimeoutTest.java) stalls chat while its sibling buffers speech text. The baseline sent the earlier chunks with the replacement. The next speech request now contains only the replacement. Java 17 coverage and SBOM passed 644 tests and 512 stress seeds. Java 21 passed 111 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
