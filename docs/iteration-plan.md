@@ -299,6 +299,14 @@ In [36 more JVMs](performance-audit.md#direct-calls-after-construction) the stea
 
 Java 17 coverage and SBOM passed 636 tests and 512 stress seeds. Java 21 passed 82 focused tests. Tests cover identity without equality or hashing, builder reuse across asynchronous boundaries, worker cleanup and stale sinks.
 
+## One generation per session queue
+
+[Queue generation and selection](performance-audit.md#one-generation-per-session-queue) move the generation stamp to worker selection and remove the pending record for ordinary submissions. In 72 fixed-work forks, one and sixteen timed producers with capacity 64 measured 0.96× [0.92–0.98] and 0.99× [0.90–1.04]. With 384 writers and capacity one the ratio was 0.99× [0.99–1.00]. The 84-JVM low-load control measured 1.00× [0.99–1.02] for a four-stage session at 312 → 296 B/op.
+
+The [Java 21 recheck](performance-audit.md#virtual-thread-queue-and-routing-costs) used another 144 JVMs. With 16 writers and one slot the queue alone measured 1.01× [0.99–1.02]. Compared directly with `186a586`, both changes measured 0.95× [0.93–0.96], with P99 344.47 → 375.95 µs.
+
+Java 17 coverage and SBOM passed 638 tests and 512 stress seeds. Java 21 passed 88 focused tests. The queue and parked-worker tests also passed under the Java 17 interpreter.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

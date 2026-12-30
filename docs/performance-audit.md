@@ -1404,6 +1404,86 @@ python3 scripts/paired_workload.py reports/local/builder-steady.json --base repo
 python3 scripts/paired_workload.py reports/performance-audit/pipeline-steady-2026-12-30/paired.json
 ```
 
+## One generation per session queue
+
+All pending work becomes invalid together on an interrupt, cancellation or failure. `SessionQueue.advance` updates the fence and discards the queue while the session holds the lock. The worker stamps the selected frame, releases its reference before accounting, and never exposes its private cursor. A regular submission stores the original frame. Only an async continuation needs an extra object with its next stage. The queue still uses `ArrayDeque`. A separate ring buffer added growth and wrap logic without a consistent throughput advantage in exploratory runs.
+
+Baseline `2488916` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/session-input-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-direct-4` | 30.66 [30.47–31.08] | 30.73 [30.25–31.22] | 1.00× [1.00–1.00] | 256.00 → 256.00 |
+| `raw-session-1` | 6741.09 [6576.55–6947.39] | 6783.69 [6609.54–6945.37] | 0.99× [0.99–1.01] | 216.11 → 184.12 |
+| `raw-session-4` | 6735.97 [6496.12–6870.74] | 6715.20 [6654.57–6848.80] | 1.00× [0.99–1.02] | 312.11 → 296.12 |
+| `raw-session-16` | 6464.35 [6374.75–6589.23] | 6491.44 [6456.32–6537.52] | 1.00× [0.99–1.00] | 888.10 → 856.11 |
+| `envelope-session-4` | 6025.28 [5952.59–6205.71] | 6072.31 [5898.72–6229.44] | 0.99× [0.98–1.02] | 1200.10 → 1168.10 |
+| `raw-async-4` | 6495.88 [6418.13–6569.11] | 6444.31 [6277.19–6545.35] | 1.01× [1.00–1.02] | 392.11 → 352.11 |
+| `envelope-async-4` | 6299.86 [6200.96–6432.16] | 6246.32 [6177.71–6316.01] | 1.01× [0.99–1.02] | 1236.10 → 1192.10 |
+
+[Queue tests](../ominicat-core/src/test/java/io/ominicat/core/SessionQueueTest.java) compare 160000 mixed selections, submissions and discards with an independently stamped FIFO. The first table uses `SessionRoutingProbe` with one outstanding request. The external callback cases also traverse a resumption. A sixth measurement that can overlap teardown is recorded separately. Four ordinary session stages measured 1.00× [0.99–1.02]. The corresponding callback case measured 1.01× [1.00–1.02]. Allocation was 312 → 296 B/op and 392 → 352 B/op respectively.
+
+Allocation varied between forks. In `raw-session-4` the baseline measured about 312 B/op in all six JVMs. Four candidate JVMs measured about 280 B/op and two about 328 B/op. A separate JFR recording per side included startup and two seconds of warmup followed by three measured seconds. CPU samples were too sparse to attribute a speed change. Input values had the highest sampled allocation weight on both sides. Both recordings included two collections, with 3.13 → 3.77 ms of total GC pauses.
+
+```sh
+git worktree add --detach reports/local/inbox-base 2488916b6d51065f3945e0fcea91b790dd73bf9d
+(cd reports/local/inbox-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/inbox.json --base reports/local/inbox-base --collect inbox
+python3 scripts/paired_workload.py reports/performance-audit/session-input-2026-12-30/paired.json
+```
+
+### Allocation with pending input
+
+The [fixed-work matrix](../reports/performance-audit/session-input-2026-12-30/admission.json) uses the same host and JVM with the two core JARs and the shared probe. It repeats the [admission experiment](#session-admission-under-contention) in 72 fresh JVMs with identical warmup and sample counts per producer. Each case uses three ABBA blocks with case order reversed in the second. Elapsed time per frame is the reciprocal of total throughput. The ratio is the mean and range of A/B per block. CPU and allocated bytes are process totals per frame. P50 and P99 measure submit to output latency for each frame.
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.00× [0.99–1.03] | 5.71 → 5.71 | 6.71 → 6.63 | 255.83 → 223.86 | 8.29 → 8.12 | 15.68 → 16.27 |
+| 1 / 64 | 0.96× [0.92–0.98] | 0.27 → 0.28 | 0.60 → 0.66 | 184.52 → 152.33 | 12.88 → 13.14 | 26.73 → 29.35 |
+| 16 / 64 | 0.99× [0.90–1.04] | 1.26 → 1.28 | 1.59 → 1.59 | 187.37 → 155.16 | 67.99 → 69.59 | 188.33 → 202.03 |
+| 16 / 1 | 1.00× [0.97–1.02] | 6.13 → 6.16 | 7.53 → 7.57 | 256.00 → 223.98 | 102.57 → 102.50 | 187.74 → 194.40 |
+| 128 / 1 | 1.00× [0.99–1.02] | 8.99 → 8.97 | 11.51 → 11.60 | 256.47 → 224.47 | 1129.66 → 1132.59 | 1480.31 → 1460.58 |
+| 384 / 1 | 0.99× [0.99–1.00] | 14.22 → 14.32 | 18.88 → 18.79 | 256.54 → 224.57 | 5390.60 → 5431.42 | 6033.26 → 6292.29 |
+
+```sh
+python3 scripts/session_admission.py reports/local/inbox-admission.json --collect reports/local/inbox-base
+python3 scripts/session_admission.py reports/performance-audit/session-input-2026-12-30/admission.json
+```
+
+### Virtual thread queue and routing costs
+
+The [earlier Java 21 comparison](#worker-waits-across-runtimes) measured 0.94× with 16 writers and a single slot. Here the same host and Java 21 settings run the same six cases and validate the actual virtual threads in 72 fresh JVMs per comparison. The [incremental pair](../reports/performance-audit/session-input-2026-12-30/inbox21.json) isolates the queue against `2488916`. That 16-writer, one-slot case measured 1.01× [0.99–1.02].
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 0.98× [0.94–1.03] | 5.63 → 5.71 | 15.92 → 16.60 | 376.97 → 346.88 | 7.85 → 7.98 | 22.13 → 22.19 |
+| 1 / 64 | 1.06× [1.06–1.08] | 0.32 → 0.30 | 1.12 → 1.02 | 187.03 → 140.23 | 14.18 → 13.48 | 44.21 → 39.77 |
+| 16 / 64 | 1.03× [0.99–1.06] | 2.27 → 2.21 | 9.08 → 8.87 | 279.91 → 237.57 | 146.85 → 142.83 | 814.65 → 797.39 |
+| 16 / 1 | 1.01× [0.99–1.02] | 6.34 → 6.29 | 22.65 → 23.17 | 549.06 → 509.62 | 99.56 → 99.15 | 387.92 → 378.33 |
+| 128 / 1 | 0.98× [0.94–1.03] | 6.66 → 6.78 | 31.17 → 31.41 | 441.70 → 411.30 | 762.22 → 773.44 | 3011.85 → 3089.80 |
+| 384 / 1 | 1.00× [0.98–1.02] | 6.03 → 6.05 | 22.78 → 23.03 | 490.19 → 469.59 | 2121.54 → 2123.90 | 7556.95 → 7801.97 |
+
+The [cumulative pair](../reports/performance-audit/session-input-2026-12-30/dispatch21.json) holds the same candidate and uses `186a586`, before routing changed. With 16 writers it measured 0.95× [0.93–0.96] for one slot (P99 344.47 → 375.95 µs) and 1.14× [1.13–1.17] for 64 slots. With 384 writers sharing one slot it measured 1.02× [0.94–1.09] (P99 7576.03 → 7608.62 µs).
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.07× [1.05–1.09] | 6.02 → 5.62 | 17.19 → 16.02 | 557.26 → 345.13 | 8.47 → 7.85 | 22.82 → 22.20 |
+| 1 / 64 | 1.24× [1.19–1.29] | 0.39 → 0.32 | 1.26 → 1.07 | 325.54 → 155.63 | 17.24 → 13.80 | 71.77 → 42.08 |
+| 16 / 64 | 1.14× [1.13–1.17] | 2.55 → 2.24 | 9.84 → 9.27 | 451.65 → 247.99 | 172.03 → 145.33 | 826.88 → 788.03 |
+| 16 / 1 | 0.95× [0.93–0.96] | 5.85 → 6.18 | 19.65 → 21.79 | 667.14 → 507.88 | 93.92 → 97.88 | 344.47 → 375.95 |
+| 128 / 1 | 0.95× [0.91–0.99] | 6.43 → 6.79 | 28.83 → 30.87 | 601.87 → 410.76 | 746.08 → 767.90 | 2678.19 → 2934.41 |
+| 384 / 1 | 1.02× [0.94–1.09] | 6.05 → 5.98 | 22.76 → 22.01 | 639.20 → 458.56 | 2114.58 → 2140.77 | 7576.03 → 7608.62 |
+
+```sh
+git worktree add --detach reports/local/before-routing 186a586a6f7422d81a8e9356ea8ce4742a098ecf
+(cd reports/local/before-routing && ./mvnw -B -ntp -pl ominicat-core -am -DskipTests clean package)
+export PATH="$JAVA_21_HOME/bin:$PATH"
+python3 scripts/session_admission.py reports/local/queue-21.json --collect reports/local/inbox-base --java 21
+python3 scripts/session_admission.py reports/local/combined-21.json --collect reports/local/before-routing --java 21
+python3 scripts/session_admission.py reports/performance-audit/session-input-2026-12-30/inbox21.json --java 21
+python3 scripts/session_admission.py reports/performance-audit/session-input-2026-12-30/dispatch21.json --java 21
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

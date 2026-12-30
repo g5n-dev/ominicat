@@ -25,7 +25,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | 入口 | 执行与所有权 | 成本边界 |
 | --- | --- | --- |
 | `Pipeline.process(frame, sink)` | 在调用方线程同步调用处理器。调用方串行访问有状态处理器，并负责清理。已被会话接管或包含 `AsyncProcessor` 的管线拒绝直接使用。 | 预绑定的 `DirectStage` 计划提供后继节点；每次处理器调用创建新的作用域内 `DirectInvocation`。不引入会话 FIFO 或阶段间编解码。 |
-| `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。已接纳回调将 `(frame, generation, nextStage)` 放入同一 FIFO，由该工作线程续接下游阶段。 | 同步调用使用 `SessionInvocation` 保存续接并检查所属线程。执行仍有队列锁、待处理记录、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
+| `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。`SessionQueue` 直接保存外部输入帧，已接纳的回调将含有帧和下一阶段的私有 `Resume` 放入同一 FIFO。 | 同步调用使用 `SessionInvocation` 保存续接并检查所属线程。执行仍有队列锁、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
 
 [![预绑定的直接阶段拓扑与逐次调用状态](../assets/previews/reports--performance-audit--direct-state-2026-11-02--structure-zh-CN.png)](../assets/zh-CN/reports/performance-audit/direct-state-2026-11-02/structure.svg)
 
@@ -84,7 +84,7 @@ Netty NIO 事件循环负责连接建立、帧解码和传输计时。升级后�
 
 直接路径每次新建的 `DirectInvocation` 仅持有 `owner`、`nextStage` 和 `output` 引用，只允许在所属调用线程上输出。处理器返回或抛出时，`finally` 调用 `retire()` 并清除全部三个引用。`owner == null` 表示调用已退休；所属线程仍有效时，`nextStage == null` 是合法的末端调用，会转发给输出。句柄不会池化或重新激活。无状态的直接调用可以重叠执行，不共享调用所属线程、输出或可变游标；有状态处理器仍由调用方串行访问。
 
-会话用一个 `SessionDispatch` 绑定处理器数组、终点输出接收器、代际检查及可选异步回调。工作线程派发时从当前待处理记录取得代际。该绑定持有所属工作线程。每次同步调用新建 `SessionInvocation`，只保存下一个索引和一个指向绑定的引用，并在 `finally` 中清除该引用。阶段退出时，即使插件仍持有失效句柄，这些引用也会释放，复用时会报生命周期错误。使用 `SynchronousSink` 的组合包装器会在 `finally` 中清除所属线程与下游委托。核心异步句柄则以弱引用指向所属会话。会话强引用活跃句柄，并在各操作结束时移除；已完成句柄会清除取消动作引用。信封包装器在结束时还会断开 emitter、元数据、ID 供应器与时钟引用。插件或 SDK 如果自行捕获了媒体或应用对象，仍需自行管理那些引用。
+会话用一个 `SessionDispatch` 绑定处理器数组、终点输出接收器、代际检查及可选异步回调。队列中所有待处理任务属于同一个代际。每次轮次中断、取消或失败都在持有会话锁时推进代际并清空队列。工作线程选取一帧时将当前代际复制到私有 `Dispatch`，后续中断不会改写该值。记账或等待前，工作线程在 `finally` 中清空帧引用。该绑定持有所属工作线程。每次同步调用新建 `SessionInvocation`，只保存下一个索引和一个指向绑定的引用，并在 `finally` 中清除该引用。阶段退出时，即使插件仍持有失效句柄，这些引用也会释放，复用时会报生命周期错误。使用 `SynchronousSink` 的组合包装器会在 `finally` 中清除所属线程与下游委托。核心异步句柄则以弱引用指向所属会话。会话强引用活跃句柄，并在各操作结束时移除；已完成句柄会清除取消动作引用。信封包装器在结束时还会断开 emitter、元数据、ID 供应器与时钟引用。插件或 SDK 如果自行捕获了媒体或应用对象，仍需自行管理那些引用。
 
 ## 生命周期、取消与释放
 
