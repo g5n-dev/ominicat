@@ -712,6 +712,53 @@ python3 scripts/paired_workload.py reports/performance-audit/async-retirement-20
 python3 scripts/paired_workload.py reports/performance-audit/async-releases-2026-12-30/paired.json
 ```
 
+## 流式读取聊天增量
+
+`SseStreamProbe` 核对字节预算、UTF-8 解码、行及事件上限、JSON 解析和完成标记处理后的文本顺序。合成流不含网络和定时器。单事件为 1 个增量，大注释和大负载分别为 8 个，其余为 128 个。B 复用有界字符缓冲区，只将 `choices[0].delta.content` 读成文本，交付前仍检查每个 JSON 事件的其余内容。
+
+[解析夹具](../../reports/performance-audit/chat-events-2026-12-30/paired.json)基线为 `f2a647c`，[HTTP 夹具](../../reports/performance-audit/chat-loopback-2026-12-30/paired.json)基线为 `bc073c0`（A）。两组使用同一个候选 JAR（B）。两份归档均含各次测量、源码和制品的 SHA-256 指纹。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、固定 512 MiB 堆，单调用线程，开启 GC 分析。每个 JVM 预热 3 × 500 ms，再测量 5 × 500 ms。有工作线程的夹具单独归档包含收尾的第 6 轮。耗时为每侧 6 个 JVM 均值的平均值和范围，A/B 为 3 个区组比值的平均值与范围（ABBA、BAAB、ABBA）。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 1159.66 [1139.33–1206.62] | 966.82 [953.02–992.80] | 1.20× [1.18–1.23] | 26881.35 → 26016.01 |
+| `ascii` | 47931.06 [45310.47–50679.23] | 28037.94 [27736.41–28209.06] | 1.71× [1.66–1.76] | 246416.56 → 123552.33 |
+| `unicode-cr` | 52675.05 [51838.66–53301.00] | 38458.71 [38257.18–38682.46] | 1.37× [1.36–1.38] | 264984.62 → 127648.45 |
+| `fragmented` | 69215.39 [68832.71–69845.79] | 53601.30 [52253.55–54808.20] | 1.29× [1.27–1.31] | 264984.82 → 127648.63 |
+| `multiline` | 48351.46 [43964.77–49844.45] | 28337.65 [27918.37–28925.49] | 1.71× [1.64–1.76] | 246440.57 → 123552.33 |
+| `comment-32k` | 111180.62 [110705.80–111980.48] | 109731.36 [108918.45–110689.35] | 1.01× [1.01–1.02] | 40889.31 → 33137.29 |
+| `payload-16k` | 194682.97 [184839.88–201075.56] | 156913.45 [156519.13–157379.71] | 1.24× [1.21–1.26] | 433034.30 → 310961.85 |
+
+单个事件测得 1.20× [1.18–1.23]。ASCII 和 Unicode 分别为 1.71× [1.66–1.76]、1.37× [1.36–1.38]，分配量为 246417 → 123552 B/op、264985 → 127648 B/op。7 字节分片为 1.29× [1.27–1.31]，多行为 1.71× [1.64–1.76]，大注释为 1.01× [1.01–1.02]，大负载为 1.24× [1.21–1.26]。第二张表使用[原始 HTTP 对照](#定时取消延迟时的响应时限)的基线服务端 JAR 重新测量，同时涵盖独立的响应体时限和新解析器。每次调用执行一次回环 POST，语音对照使用同一客户端且不经过 SSE。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 142852.29 [130127.76–156457.51] | 138022.20 [128152.19–153254.27] | 1.04× [1.01–1.07] | 82280.46 → 80913.23 |
+| `chat-128` | 210343.92 [187140.12–242111.78] | 183561.30 [173447.97–190252.72] | 1.15× [1.11–1.22] | 328134.31 → 191642.19 |
+| `chat-128-idle` | 198621.03 [192784.10–204680.55] | 182151.84 [174159.93–194725.14] | 1.09× [1.08–1.10] | 328210.15 → 191511.86 |
+| `speech-640` | 134413.89 [126140.48–142637.88] | 137853.22 [124151.51–147916.18] | 0.98× [0.91–1.08] | 50986.24 → 51321.49 |
+| `speech-48000` | 148159.98 [138488.91–158434.31] | 151021.60 [141282.78–159453.65] | 0.98× [0.94–1.02] | 194502.20 → 194405.42 |
+| `speech-48000-idle` | 154167.64 [139708.65–162700.08] | 145645.13 [135107.93–162945.78] | 1.06× [1.03–1.11] | 194375.93 → 194120.22 |
+
+1 个和 128 个增量的 HTTP 交互测得 1.04× [1.01–1.07] 和 1.15× [1.11–1.22]。128 个增量分配量为 328134 → 191642 B/op。长响应同时启用读取空闲限制为 1.09× [1.08–1.10]。夹具使用本地 HTTP 对端和合成响应。
+
+独立 JFR 运行采用 2 × 1 秒预热和 3 × 1 秒测量。Unicode 场景的 CPU 采样首位从 UTF-8 解码变为 JSON 字段名解析，分配采样首位从 `LinkedHashMap` 节点变为 `JsonReadContext`。完整录制中 GC 次数为 79 → 51，暂停合计 70.59 → 53.43 毫秒。128 个事件的 HTTP 场景两侧均以字节数组为分配采样首位，GC 次数为 25 → 17，暂停合计 46.31 → 37.82 毫秒。固定时长录制包括启动过程，两侧完成的工作量不同。
+
+短语音对照为 0.98× [0.91–1.08]，该场景没有聊天解析。另用[12 个独立进程复测](../../reports/performance-audit/speech-control-2026-12-30/paired.json)这一场景，沿用相同的制品、设置和顺序，测得 1.00× [0.97–1.05]，分配量为 51121 → 51109 B/op。48,000 字节语音为 0.98× [0.94–1.02]。整个 HTTP 对照同时计入时限处理和进程波动，无法单独归因语音路径的变化。
+
+```sh
+git worktree add --detach reports/local/events-base f2a647c75dda3670db83c6444fb6950487e4bf6d
+git worktree add --detach reports/local/events-http-base bc073c0c39ef9acb0e0b813a782772422b28bf4c
+./mvnw -B -ntp -DskipTests clean package
+for key in events events-http; do
+  (cd "reports/local/$key-base" && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base "reports/local/$key-base" --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/chat-events-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/chat-loopback-2026-12-30/paired.json
+python3 scripts/paired_workload.py reports/local/speech.json --base reports/local/events-http-base --collect speech-control
+python3 scripts/paired_workload.py reports/performance-audit/speech-control-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

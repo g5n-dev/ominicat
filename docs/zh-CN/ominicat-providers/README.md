@@ -94,6 +94,8 @@ stages:
 
 `openai-chat` 将每个输入作为独立请求：一条 system 消息加一条 user 消息。它消费 `Text`、最终 `Transcript` 和 `Image` 输入；中间转写和其他帧类型直接透传。用 `prompt-template` 显式保留会话上下文，用 `transcript-gate` 抑制重复的输入最终结果。模板只保留进入该阶段的转写，不会自动保留下游模型回复；因此默认语音管线不维护完整的用户／助手消息历史。
 
+只有 `choices[0].delta.content` 为非空文本时才会输出文本帧。额外字段和后续候选也必须是有效 JSON。若有 `error` 字段或后缀格式错误，该事件会在交付文本前失败。
+
 附加选项包括 `systemPrompt`（默认 `Be concise and helpful.`）、`imagePrompt`（默认 `Describe this image.`）、`maxOutputTokens`（默认 1024，范围 1–16384）和 `maxInputChars`（默认 65536，范围 1–1000000）。请求使用 `max_completion_tokens`。图像以内联 data URL 发送，大小必须符合该适配器采用的响应字节预算。支持 SSE 注释与多行事件。缺少 `[DONE]` 标记即视为响应失败，因此截断输出不会产生表示成功的轮次边界。
 
 `openai-speech` 将文本累积到 `TURN_END` 或 `END`，随后一次性请求 PCM，输出 24 kHz 单声道有符号 16 位小端音频。原始文本块立即透传，音频则按整轮缓冲。选项为 `voice`（默认 `alloy`）和 `maxTextChars`（默认 4096，范围 1–4096）。拒绝空 PCM 响应或奇数字节长度。空白轮次不发起请求。中断会清空等待合成的文本。

@@ -213,6 +213,12 @@ Java 17 coverage and SBOM passed 581 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 584 tests with 512 stress seeds. Java 21 passed 76 focused tests.
 
+## Reading chat deltas without a JSON tree
+
+[Reading chat deltas without a JSON tree](performance-audit.md#reading-chat-deltas-without-a-json-tree) uses a reusable event buffer and validates full JSON before publishing a delta. Checks cover 5000 generated comparisons with the tree reader, malformed ignored fields, duplicate names, truncation, buffer reuse and a late timer. Across 156 JMH forks, Unicode parsing measured 1.37× with 264985 → 127648 B/op. Including both deadline and parser changes, 128-delta HTTP measured 1.15× with 328134 → 191642 B/op against the original baseline. The short speech control measured 0.98× [0.91–1.08], then 1.00× [0.97–1.05] when repeated alone in another 12 forks.
+
+Java 17 coverage and SBOM passed 587 tests and 512 stress seeds. Java 21 passed 71 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
