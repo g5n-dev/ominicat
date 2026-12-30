@@ -59,6 +59,8 @@ WebSocket 服务端在构造会话时调用 `PluginRegistry.createInterruptibly`
 
 服务端可通过 [`initializationTimeoutSeconds`](configuration.md) 限制升级后的整个构造过程。工厂被中断时仍须释放自身未完成分配的资源。服务端关闭已返回的处理器。
 
+可选的 `resetTimeoutSeconds` 限制等待上次调用、取消动作以及 `onInterrupt()` 钩子结束的时间。终止关闭可能中断其中任何一步。插件仍需尽快停止并释放资源。计时器无法强迫阻塞的插件返回。
+
 ## 可选能力声明
 
 I1a 新增可选接口 `DescribedProcessorFactory`；现有 `ProcessorFactory` 实现和 ServiceLoader 注册保持有效。实现 `describe(options)`，为所给配置返回不可变的 `ProcessorDescription`。`PluginRegistry.describe(type, options)` 不调用 `create`；`requireDeclaredCapabilities(type, options, required)` 会拒绝已知不支持及未知的要求。这些是显式的绑定期操作，不是逐帧检查。

@@ -29,6 +29,15 @@ class RuntimeConfigTest {
         assertThrows(IllegalArgumentException.class, () -> load("initializationTimeoutSeconds: 86401\n"));
     }
 
+    @Test void resetBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
+        assertEquals(0, RuntimeConfig.defaults().resetTimeoutSeconds());
+        assertEquals(0, load("port: 0\n").resetTimeoutSeconds());
+        assertEquals(0, load("resetTimeoutSeconds: 0\n").resetTimeoutSeconds());
+        assertEquals(86400, load("resetTimeoutSeconds: 86400\n").resetTimeoutSeconds());
+        assertThrows(IllegalArgumentException.class, () -> load("resetTimeoutSeconds: -1\n"));
+        assertThrows(IllegalArgumentException.class, () -> load("resetTimeoutSeconds: 86401\n"));
+    }
+
     @Test void drainBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
         assertEquals(0, RuntimeConfig.defaults().drainTimeoutSeconds());
         assertEquals(0, load("port: 0\n").drainTimeoutSeconds());

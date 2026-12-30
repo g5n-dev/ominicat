@@ -15,6 +15,16 @@ TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'reset-limit': dict(fixture='ResetRoundTrip', warmup=1024, samples=4096,
+                        cases={'disabled': 2, 'one': 2, 'sixteen': 2, 'cancel': 2, 'repeated': 5},
+                        candidate_args=['deadline'],
+                        shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'OutboundFrames.java',
+                                TRANSPORT + 'SessionDeadline.java', CORE + 'WorkerThreads.java',
+                                CORE + 'Pipeline.java', CORE + 'SessionQueue.java', CORE + 'EnvelopeProcessor.java'],
+                        changed=[CORE + 'PipelineSession.java', TRANSPORT + 'RuntimeSnapshot.java'], added=[],
+                        helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+                        classes=['ResetRoundTrip$1.class', 'ResetRoundTrip$2.class',
+                                 'RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
     'drain-late': dict(fixture='SessionRoundTrip', warmup=64, samples=192,
                        cases={'one': 4, 'four': 4, 'sixteen': 4, 'delay': 4}, flags=['drain'],
                        shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'PipelineAssembly.java',

@@ -10,6 +10,8 @@ idleTimeoutSeconds: 120
 # Example budgets. Pings renew socket idle time only. An accepted end starts
 # one drain deadline across queued work, provider calls and cleanup.
 initializationTimeoutSeconds: 10
+# Acknowledging an interrupt starts no new budget while an earlier reset is pending.
+resetTimeoutSeconds: 10
 drainTimeoutSeconds: 90
 stages:
   - type: openai-transcribe

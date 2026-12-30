@@ -329,6 +329,12 @@ The [contention test](../ominicat-core/src/test/java/io/ominicat/core/TimedHando
 
 [UTF-8 at surrogate boundaries](performance-audit.md#utf-8-at-surrogate-boundaries) covers a confirmed JSON failure on a real WebSocket. The tests compare 65536 adjacent code units with the JDK, check full wire limits, audio metadata, transcripts, envelope fields and the following turn. Java 17 coverage and SBOM passed 650 tests with 512 seeds. Java 21 passed 74 targeted tests. Across 96 JMH forks, mixed Unicode measured 1.10× [1.06–1.14]. Long ASCII text measured 1.00× [1.00–1.01], allocating 321 → 321 KiB/op. The largest mean increase was 14.7% for `cjk-64k`.
 
+## Turn reset deadline
+
+The [turn reset deadline](performance-audit.md#turn-reset-deadline) covers old work, cancellation and reset hooks. The default stays disabled. The voice example sets 10 seconds. The kernel provides a single optional `interruptWithResetObserver` notification, preserving method references to `interrupt`. Tests reproduce three failures, verify expiry before new work on a delayed event loop, hold admission through cleanup, and check that disconnect removes a long timer. All previous configuration constructors remain, with one additional record component.
+
+Java 17 coverage and SBOM passed 663 tests with 512 stress seeds. Java 21 passed 161 targeted tests and interpreted Java 17 passed 25. Across 60 transport and 48 JMH processes the timed one-stage cycle measured 1.00×, asynchronous cancellation 1.00×, and one action without a timer 1.00× [1.00–1.01].
+
 ## Ready queue
 
 ### Temporal and annotation semantics
