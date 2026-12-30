@@ -627,6 +627,29 @@ python3 scripts/paired_workload.py reports/local/registry.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/plugin-creation-2026-12-30/paired.json
 ```
 
+## Cancellation during repeated turn interrupts
+
+`ResetCycleProbe` measures one completed interrupt of a persistent session with 0, 1, 4 or 64 live asynchronous handles. Registration, worker handoff, the cancellation callbacks and the processor reset are included. The caller waits for registration before interrupting and for reset before starting the next cycle. The probe checks release counts, stale rejection, exact resets and final input accounting. The sixth measurement, including teardown, is kept separately.
+
+Baseline `6f1ddca` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/cancellation-reset-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6605.80 [6492.61–6678.19] | 6673.11 [6337.57–6784.72] | 0.99× [0.98–1.01] | 85.68 → 85.69 |
+| `1` | 12614.86 [12367.58–12779.29] | 12673.78 [12455.38–13184.51] | 1.00× [0.98–1.02] | 356.42 → 368.36 |
+| `4` | 12536.48 [12273.70–12706.82] | 12429.06 [12274.55–12665.11] | 1.01× [1.00–1.02] | 976.35 → 960.34 |
+| `64` | 35227.88 [34349.32–36085.03] | 35114.40 [34740.74–35880.32] | 1.00× [1.00–1.01] | 12993.92 → 13505.80 |
+
+The paired workload runs non-overlapping cycles so the same correctness checks hold on both sides. Separate latch-controlled failures cover repeated interrupts during release, stale interrupt flags and terminal close. In increasing order of live handles, the observed ratios were 0.99× [0.98–1.01], 1.00× [0.98–1.02], 1.01× [1.00–1.02], 1.00× [1.00–1.01]. The allocation comparison with 64 handles was 12994 → 13506 B/op. The results include scheduling and synchronization on both sides.
+
+```sh
+git worktree add --detach reports/local/cancel-cycle-base 6f1ddca551cfac85b2c5a3d3ae5f93a8843867ad
+(cd reports/local/cancel-cycle-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/cancel-cycle.json --base reports/local/cancel-cycle-base --collect cancel-cycle
+python3 scripts/paired_workload.py reports/performance-audit/cancellation-reset-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |

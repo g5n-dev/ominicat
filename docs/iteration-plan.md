@@ -183,6 +183,12 @@ Four reproduced failures now pass. Java 17 coverage and SBOM passed 556 tests an
 
 Java 17 coverage and SBOM passed 565 tests and 512 stress seeds. Java 21 passed 60 focused tests. Tests cover legacy binary discovery, concurrent creation, reentry, duplicate names, independent options, metadata and exception cleanup.
 
+## Cancellation during repeated turn interrupts
+
+[Cancellation during repeated turn interrupts](performance-audit.md#cancellation-during-repeated-turn-interrupts) protects a running cancellation action from later turn interrupts while still invalidating queued input. A release failure cannot be retried in a newer turn. It stops the session or remains attached to the winning terminal close. Reset hooks run only for a current generation. Four regression cases now pass, including an interrupted release followed by replacement work. Across 48 JMH forks the 1-handle and 64-handle controls measured 1.00× and 1.00×.
+
+Java 17 coverage and SBOM passed 569 tests and 512 stress seeds. Java 21 passed 80 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

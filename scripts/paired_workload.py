@@ -25,6 +25,10 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'cancel-cycle': dict(fixture='ResetCycleProbe', method='cycle', parameter='handles', worker_teardown=True,
+                  scenarios=['0', '1', '4', '64'], variants={'A': None, 'B': None},
+                  source=CORE + 'PipelineSession.java',
+                  shared=[CORE + file for file in ('Pipeline.java', 'WorkerThreads.java', 'AsyncEmitter.java')]),
     'registry': dict(fixture='RegistryCreateProbe', method='create', parameter='scenario', worker_teardown=True,
                      scenarios=['legacy', 'echo', 'policies', 'legacy-8', 'echo-8', 'policies-8'],
                      variants={'A': None, 'B': None}, source=CORE + 'spi/PluginRegistry.java',
