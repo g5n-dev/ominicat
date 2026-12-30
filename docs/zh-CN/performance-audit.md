@@ -1646,6 +1646,33 @@ PATH="$JAVA_21_HOME/bin:$PATH" python3 scripts/session_admission.py reports/loca
 python3 scripts/session_admission.py reports/performance-audit/worker-handoff-2026-12-30/combined21.json --java 21
 ```
 
+## 代理项边界的 UTF-8 输出
+
+`WireEncodeProbe` 两侧都调用服务端适配器。接纳组使用实际线协议长度作为上限。每次操作编码一条 WebSocket 文本消息，逐字节比对原 Netty 字符串构造器的结果并释放帧。Unicode 组混合补充平面字符、中文、控制字符和引号。两组长文本分别含 65536 个 ASCII 字符和 10922 对汉字。拒绝组为 512 个汉字，上限 1024 字节。音频作为独立对照。计时排除套接字与外部供应商。
+
+基线 `ef096af`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/unicode-wire-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 197.00 [190.33–218.90] | 191.09 [188.90–194.81] | 1.03× [1.01–1.06] | 944.00 → 944.00 |
+| `unicode` | 3577.59 [3380.91–3750.17] | 3262.06 [3245.00–3269.31] | 1.10× [1.06–1.14] | 5288.04 → 5288.04 |
+| `transcript` | 547.54 [519.37–558.77] | 536.29 [526.53–562.81] | 1.02× [0.99–1.04] | 1720.01 → 1720.01 |
+| `text-envelope` | 593.87 [588.55–597.48] | 597.87 [592.31–601.96] | 0.99× [0.99–1.00] | 2024.01 → 2024.01 |
+| `ascii-64k` | 100690.01 [98834.21–101660.52] | 100441.27 [99848.87–101373.90] | 1.00× [1.00–1.01] | 328769.18 → 328777.18 |
+| `cjk-64k` | 43025.86 [42316.84–43361.50] | 49360.90 [48866.64–49732.54] | 0.87× [0.87–0.87] | 132056.51 → 132056.58 |
+| `reject-utf8` | 510.22 [504.46–520.77] | 481.00 [477.92–483.65] | 1.06× [1.06–1.07] | 2416.01 → 2416.01 |
+| `audio-640` | 1213.86 [1208.60–1225.97] | 1210.26 [1186.56–1228.71] | 1.00× [0.99–1.01] | 2104.01 → 2104.01 |
+
+基线版本中，孤立高代理项后紧跟 `且` 时，WebSocket 回复出现未转义的控制字节，客户端无法解析 JSON。新测试使用严格的 UTF-8 解码器读取回复，核对以 `?` 替换孤立代理项后的两个字符，再检查下一轮与正常关闭。适配器在统计 UTF-8 字节数时校验代理项对。出现未配对代理项则使用 JDK 编码与实际字节数。有效输入保持精确大小的 Netty 分配。短文本、混合 Unicode 与转写分别测得 1.03× [1.01–1.06]、1.10× [1.06–1.14]、1.02× [0.99–1.04]。混合 Unicode 分配量为 5288 → 5288 B/op。长 ASCII 与长中文分别为 1.00× [1.00–1.01]、0.87× [0.87–0.87]。音频对照为 1.00× [0.99–1.01]。均值增幅最大的是 `cjk-64k`，增加 14.7%。
+
+```sh
+git worktree add --detach reports/local/unicode-wire-base ef096af61c5a0073648b48cadf82a53e3787f5e8
+(cd reports/local/unicode-wire-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/unicode-wire.json --base reports/local/unicode-wire-base --collect unicode-wire
+python3 scripts/paired_workload.py reports/performance-audit/unicode-wire-2026-12-30/paired.json
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |

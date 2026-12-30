@@ -1646,6 +1646,33 @@ PATH="$JAVA_21_HOME/bin:$PATH" python3 scripts/session_admission.py reports/loca
 python3 scripts/session_admission.py reports/performance-audit/worker-handoff-2026-12-30/combined21.json --java 21
 ```
 
+## UTF-8 at surrogate boundaries
+
+`WireEncodeProbe` uses the server adapter on both sides. The accepted cases run at the exact wire limit. Each operation encodes a WebSocket text message, compares all Netty bytes to the original string constructor and releases the frame. The Unicode case mixes supplementary characters, Chinese, control characters and quotes. The two long text inputs contain 65536 ASCII characters and 10922 Chinese pairs. The rejection has 512 Chinese characters and a limit of 1024 bytes. Audio is an independent control. No socket or external provider is timed.
+
+Baseline `ef096af` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/unicode-wire-2026-12-30/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 197.00 [190.33–218.90] | 191.09 [188.90–194.81] | 1.03× [1.01–1.06] | 944.00 → 944.00 |
+| `unicode` | 3577.59 [3380.91–3750.17] | 3262.06 [3245.00–3269.31] | 1.10× [1.06–1.14] | 5288.04 → 5288.04 |
+| `transcript` | 547.54 [519.37–558.77] | 536.29 [526.53–562.81] | 1.02× [0.99–1.04] | 1720.01 → 1720.01 |
+| `text-envelope` | 593.87 [588.55–597.48] | 597.87 [592.31–601.96] | 0.99× [0.99–1.00] | 2024.01 → 2024.01 |
+| `ascii-64k` | 100690.01 [98834.21–101660.52] | 100441.27 [99848.87–101373.90] | 1.00× [1.00–1.01] | 328769.18 → 328777.18 |
+| `cjk-64k` | 43025.86 [42316.84–43361.50] | 49360.90 [48866.64–49732.54] | 0.87× [0.87–0.87] | 132056.51 → 132056.58 |
+| `reject-utf8` | 510.22 [504.46–520.77] | 481.00 [477.92–483.65] | 1.06× [1.06–1.07] | 2416.01 → 2416.01 |
+| `audio-640` | 1213.86 [1208.60–1225.97] | 1210.26 [1186.56–1228.71] | 1.00× [0.99–1.01] | 2104.01 → 2104.01 |
+
+On the baseline a lone high surrogate before `且` produced a raw control byte in the next WebSocket reply. A client could no longer parse the JSON. The new test reads this reply with a strict UTF-8 decoder, checks both characters after replacing the lone half with `?`, then checks another turn and a normal close. The adapter validates surrogate pairs while counting UTF-8 bytes. A malformed pair uses the JDK encoder and the actual byte count. Valid input keeps the exact Netty allocation. Short text, mixed Unicode and transcripts measured 1.03× [1.01–1.06], 1.10× [1.06–1.14] and 1.02× [0.99–1.04]. Mixed Unicode allocated 5288 → 5288 B/op. Long ASCII and Chinese text measured 1.00× [1.00–1.01] and 0.87× [0.87–0.87]. The audio control measured 1.00× [0.99–1.01]. The largest mean increase was 14.7% for `cjk-64k`.
+
+```sh
+git worktree add --detach reports/local/unicode-wire-base ef096af61c5a0073648b48cadf82a53e3787f5e8
+(cd reports/local/unicode-wire-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/unicode-wire.json --base reports/local/unicode-wire-base --collect unicode-wire
+python3 scripts/paired_workload.py reports/performance-audit/unicode-wire-2026-12-30/paired.json
+```
+
 ## Remaining optimization candidates
 
 | Candidate | Confirmed work | Evidence needed before changing behavior |
