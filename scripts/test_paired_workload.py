@@ -311,6 +311,8 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'routing': ('session-routing-2026-12-30', 9),
+            'routing-steady': ('session-warmup-2026-12-30', 3),
             'result-codec': ('result-encoding-2026-12-30', 6),
             'wire-text': ('text-buffer-2026-12-30', 8),
             'parallel': ('parallel-deadline-trial-2026-12-30', 6),

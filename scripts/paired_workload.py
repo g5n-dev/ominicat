@@ -25,6 +25,12 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'routing': dict(fixture='SessionRoutingProbe', method='invoke', parameter='scenario', worker_teardown=True,
+                    scenarios=['raw-direct-4', 'raw-session-1', 'raw-session-4', 'raw-session-16',
+                               'envelope-session-4', 'raw-async-4', 'envelope-async-4', 'audio-direct-4', 'image-direct-4'],
+                    variants={'A': None, 'B': None}, source=CORE + 'Pipeline.java',
+                    shared=[CORE + name + '.java' for name in ('PipelineSession', 'EnvelopeProcessor', 'Frame', 'WorkerThreads', 'SynchronousSink')],
+                    helpers=['DirectStateProbe.java', 'AsyncContinuationProbe.java', 'SessionSetupProbe.java']),
     'result-codec': dict(fixture='ResultEncodingProbe', method='encode', parameter='scenario',
                          scenarios=['step', 'small', 'wide', 'wrapped', 'dense', 'foreign'],
                          variants={'A': 'tree', 'B': 'direct'}, source=TRANSPORT + 'FrameCodec.java',
@@ -133,6 +139,9 @@ WORKLOADS = {
 }
 
 
+# Separate the warmup sensitivity of all three synchronous session depths.
+WORKLOADS['routing-steady'] = dict(WORKLOADS['routing'], warmup_iterations=16,
+                                   scenarios=['raw-session-1', 'raw-session-4', 'raw-session-16'])
 # Keep the original trial and recheck late warmup effects on large joins.
 WORKLOADS['fork-steady'] = dict(WORKLOADS['fork-reset'], warmup_iterations=16,
                                 scenarios=['4-256', '2-4096', '2-3001-wide'])

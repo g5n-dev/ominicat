@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
@@ -28,7 +29,8 @@ public final class PipelineSession implements AutoCloseable {
     // Set only for deferred construction. Protected by lock after worker startup.
     private Supplier<Pipeline> initializer;
     private final ReentrantLock lock = new ReentrantLock();
-    private final Condition workAvailable = lock.newCondition();
+    private boolean waitingForWork;
+    private Condition workerHandoff;
     private final Condition capacityAvailable = lock.newCondition();
     private final ArrayDeque<Pending> queue = new ArrayDeque<>();
     // Created on the first async registration. Accessed under the session lock.
@@ -153,6 +155,10 @@ public final class PipelineSession implements AutoCloseable {
                 return false;
             }
             if (queue.size() < capacity) return true;
+            // The queue is full, so its first enqueue already signalled any
+            // direct wait. From now on, let the worker rejoin the lock queue
+            // instead of waking it while a producer still holds the lock.
+            if (workerHandoff == null) workerHandoff = lock.newCondition();
             capacityAvailable.awaitNanos(remaining);
         }
     }
@@ -165,11 +171,39 @@ public final class PipelineSession implements AutoCloseable {
     private void enqueue(Frame frame, int nextStage) {
         queue.addLast(new Pending(frame, generation, nextStage));
         accepted++;
-        if (queue.size() == 1) workAvailable.signal();
+        if (queue.size() == 1) wakeWorker();
+    }
+
+    // Exactly one worker. The lock protects both its wait marker and the
+    // predicates in takeLocked(). In direct mode, a signal before park leaves a permit.
+    private void wakeWorker() {
+        if (waitingForWork) {
+            waitingForWork = false;
+            if (workerHandoff == null) LockSupport.unpark(worker);
+            else workerHandoff.signal();
+        }
+    }
+
+    private void awaitWork() {
+        // Nothing that might consume the permit may run between unlock and park.
+        // The caller checks all predicates again, including after spurious returns.
+        waitingForWork = true;
+        try {
+            if (workerHandoff == null) {
+                lock.unlock();
+                try { LockSupport.park(this); }
+                finally { lock.lock(); }
+            } else {
+                workerHandoff.awaitUninterruptibly();
+            }
+        } finally {
+            waitingForWork = false;
+            Thread.interrupted();
+        }
     }
 
     private void wakeAll() {
-        workAvailable.signal();
+        wakeWorker();
         capacityAvailable.signalAll();
     }
 
@@ -188,7 +222,7 @@ public final class PipelineSession implements AutoCloseable {
             queue.clear();
             // Session setup and once-only cancellation actions must survive a
             // later turn interrupt. A terminal close can still interrupt either.
-            if (initializer == null && !runningCancellation) worker.interrupt();
+            if (initializer == null && !runningCancellation && !waitingForWork) worker.interrupt();
             wakeAll();
         } finally { lock.unlock(); }
     }
@@ -242,20 +276,19 @@ public final class PipelineSession implements AutoCloseable {
      * serialize the check and write submission with that command.
      */
     public boolean isCurrentOutput() {
-        if (Thread.currentThread() != worker) return false;
-        Pending dispatch = activeDispatch;
-        return dispatch != null && valid(dispatch.generation());
+        return Thread.currentThread() == worker && currentDispatch();
     }
 
-    // Called only during a worker dispatch. Interrupt, cancellation and failure
-    // each publish a new generation under the lock. Draining keeps the current
-    // generation valid, and termination follows the worker's last dispatch.
-    private boolean valid(long frameGeneration) {
-        return generation == frameGeneration;
+    // Only read the non-volatile dispatch after the worker check or a synchronous sink owner check.
+    private boolean currentDispatch() {
+        // Draining preserves the generation. Interrupt, cancellation and failure advance it.
+        Pending current = activeDispatch;
+        return current != null && generation == current.generation();
     }
 
-    private void startAsync(AsyncProcessor processor, Frame frame, int nextStage,
-                            long frameGeneration) throws Exception {
+    // SessionDispatch calls this only on the worker. Recheck under the lock before registration.
+    private void startAsync(AsyncProcessor processor, Frame frame, int nextStage) throws Exception {
+        long frameGeneration = activeDispatch.generation();
         Handle handle;
         lock.lock();
         try {
@@ -418,7 +451,7 @@ public final class PipelineSession implements AutoCloseable {
             try {
                 if (outcome != Outcome.ACTIVE) return;
                 session.operations.retire(this, Outcome.COMPLETED);
-                if (session.state == State.DRAINING && session.operations.isEmpty()) session.workAvailable.signal();
+                if (session.state == State.DRAINING && session.operations.isEmpty()) session.wakeWorker();
             } finally { session.lock.unlock(); }
         }
         @Override public void fail(Throwable failure) {
@@ -461,21 +494,21 @@ public final class PipelineSession implements AutoCloseable {
         }
     }
 
-    private Pending take() throws InterruptedException {
-        lock.lockInterruptibly();
-        try {
-            while (queue.isEmpty() && !interruptPending
-                    && (state == State.OPEN || (state == State.DRAINING && hasOperationsLocked()))) workAvailable.await();
-            if (state == State.CANCELLED || state == State.FAILED) return null;
-            if (interruptPending) {
-                interruptPending = false;
-                return new Pending(null, generation, 0);
-            }
-            if (queue.isEmpty()) return null;
-            Pending next = queue.removeFirst();
-            capacityAvailable.signal();
-            return next;
-        } finally { lock.unlock(); }
+    private Pending takeLocked() {
+        while (queue.isEmpty() && !interruptPending
+                && (state == State.OPEN || (state == State.DRAINING && hasOperationsLocked()))) {
+            awaitWork();
+        }
+        Thread.interrupted();
+        if (state == State.CANCELLED || state == State.FAILED) return null;
+        if (interruptPending) {
+            interruptPending = false;
+            return new Pending(null, generation, 0);
+        }
+        if (queue.isEmpty()) return null;
+        Pending next = queue.removeFirst();
+        capacityAvailable.signal();
+        return next;
     }
 
     private void run(Pipeline pipeline, FrameSink output) {
@@ -484,11 +517,12 @@ public final class PipelineSession implements AutoCloseable {
                 pipeline = initialize();
                 if (pipeline == null) return;
             }
-            while (true) {
-                Pending pending;
-                try { pending = take(); }
-                catch (InterruptedException interrupted) { continue; }
-                if (pending == null) break;
+            var dispatch = pipeline.bindSession(output, this::currentDispatch, this::startAsync);
+            Pending pending;
+            lock.lock();
+            try { pending = takeLocked(); }
+            finally { lock.unlock(); }
+            while (pending != null) {
                 Throwable error = null;
                 long started = System.nanoTime();
                 // A one-shot release cannot be retried in a newer generation.
@@ -499,11 +533,7 @@ public final class PipelineSession implements AutoCloseable {
                         if (generation == pending.generation()) pipeline.interruptProcessors();
                     } else {
                         activeDispatch = pending;
-                        if (pipeline.hasAsync()) {
-                            pipeline.dispatchAsyncSession(pending.nextStage(), pending.frame(), output,
-                                    () -> valid(pending.generation()),
-                                    (processor, frame, nextStage) -> startAsync(processor, frame, nextStage, pending.generation()));
-                        } else pipeline.dispatchSession(0, pending.frame(), output, () -> valid(pending.generation()));
+                        dispatch.invoke(pending.nextStage(), pending.frame());
                     }
                 } catch (Throwable failure) { error = failure; }
                 finally {
@@ -520,6 +550,11 @@ public final class PipelineSession implements AutoCloseable {
                         failLocked(error);
                         break;
                     } else if (pending.frame() != null) processed++;
+                    // Take the next item under the accounting lock, but never
+                    // retain the prior input or its failure across an idle wait.
+                    pending = null;
+                    error = null;
+                    pending = takeLocked();
                 } finally { lock.unlock(); }
             }
         } catch (Throwable failure) {

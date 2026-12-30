@@ -1,0 +1,48 @@
+--- a/ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java
++++ b/ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java
+@@ -31,5 +31,4 @@
+     private final ReentrantLock lock = new ReentrantLock();
+     private boolean waitingForWork;
+-    private Condition workerHandoff;
+     private final Condition capacityAvailable = lock.newCondition();
+     private final ArrayDeque<Pending> queue = new ArrayDeque<>();
+@@ -156,8 +155,4 @@
+             }
+             if (queue.size() < capacity) return true;
+-            // The queue is full, so its first enqueue already signalled any
+-            // direct wait. From now on, let the worker rejoin the lock queue
+-            // instead of waking it while a producer still holds the lock.
+-            if (workerHandoff == null) workerHandoff = lock.newCondition();
+             capacityAvailable.awaitNanos(remaining);
+         }
+@@ -176,10 +171,9 @@
+
+     // Exactly one worker. The lock protects both its wait marker and the
+-    // predicates in takeLocked(). In direct mode, a signal before park leaves a permit.
++    // predicates in takeLocked(). A signal before park leaves a permit.
+     private void wakeWorker() {
+         if (waitingForWork) {
+             waitingForWork = false;
+-            if (workerHandoff == null) LockSupport.unpark(worker);
+-            else workerHandoff.signal();
++            LockSupport.unpark(worker);
+         }
+     }
+@@ -189,13 +183,8 @@
+         // The caller checks all predicates again, including after spurious returns.
+         waitingForWork = true;
+-        try {
+-            if (workerHandoff == null) {
+-                lock.unlock();
+-                try { LockSupport.park(this); }
+-                finally { lock.lock(); }
+-            } else {
+-                workerHandoff.awaitUninterruptibly();
+-            }
+-        } finally {
++        lock.unlock();
++        try { LockSupport.park(this); }
++        finally {
++            lock.lock();
+             waitingForWork = false;
+             Thread.interrupted();

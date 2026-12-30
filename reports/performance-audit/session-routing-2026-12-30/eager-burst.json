@@ -1,0 +1,1537 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "hashes": {
+    "probe": "7cd78a156063f28217ffcc377b4420135a5bc64b9f03c4ba0bac763a3e7fa992",
+    "fixture": {
+      "SessionRoutingProbe.java": "e16328072d569b60357278bb8a0e1a297c48de75932d5873ed4b010aa2876696",
+      "DeploymentProbe.java": "b465f5e44b0a4aaf16e15bec02628166ecff1d629b99604328dcfda2a157f660",
+      "DirectStateProbe.java": "657f73a61671b65150e05b9ca7197dd2fda27c74408b70c07b2e19828399b8d9",
+      "AsyncContinuationProbe.java": "485ffb7e05ce4e97705b77a746f6a25a862bbaec43c61886a5e57f7b74742424",
+      "SessionSetupProbe.java": "029640fa29169806fe403ac6e133b4fa6235d90ba4557fcb971fe507cfc3b686"
+    },
+    "variants": {
+      "A": {
+        "jar": "42b17cd7f24d8e4e02cd53b5767734577403db1a852b2303dc52a03cfd685a26",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "3231d43f39ef9ee52de477973312aaf783265821459b3edd1a79b5605a03f145",
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "795502360afc6d4cdce3a863f604a4d99af1da643899dc6ae472f56c555c5c7d",
+          "ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java": "cdb01f8141bff2762d1f8c75488160efac00ccf68d8a72af5267aa3a8dbbf69b",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+          "ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java": "9d22b891c7efc690c348ce1fe5127b5074567d6750fdca10bd50f259d1f5a594"
+        }
+      },
+      "B": {
+        "jar": "97976b0734db236944f05b8f82933cee4fcdc942e3a19ddf1df0b13be729f1f1",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "0fc23baf96735f37c3f419035b18510eaaf86d126e22d57e3c28bd3602c0f6d0",
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "d2eff5c28f9403460cd5af1f762a4ec462a7ea06dffa3621c9232c90ec6643bc",
+          "ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java": "cdb01f8141bff2762d1f8c75488160efac00ccf68d8a72af5267aa3a8dbbf69b",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+          "ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java": "1ae3032b37896ce1b9879c11159fb4db272e2e65bb545e4c04ace4135e0d5bbe"
+        }
+      }
+    }
+  },
+  "runner": "49f0007bdbbc1254f957d383d11df6a5919673bb83dede03e8c03a164cf85962",
+  "probe": "SessionBurst",
+  "fixture": "09397701583502d353ae6d514a7c8e16a0501b4984c656162431343966267457",
+  "heap": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "warmup": 6,
+  "rows": [
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7792958,
+          "cpu": 7782000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7732709,
+          "cpu": 7686000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7781291,
+          "cpu": 7752000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7684167,
+          "cpu": 7681000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7531833,
+          "cpu": 7528000,
+          "bytes": 20971520
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3508250,
+          "cpu": 3510000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3563333,
+          "cpu": 3563000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3545833,
+          "cpu": 3548000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3654625,
+          "cpu": 3617000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3511625,
+          "cpu": 3512000,
+          "bytes": 0
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3547708,
+          "cpu": 3545000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3577542,
+          "cpu": 3579000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3625625,
+          "cpu": 3619000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3536708,
+          "cpu": 3534000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3556583,
+          "cpu": 3546000,
+          "bytes": 0
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7832125,
+          "cpu": 7823000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7463083,
+          "cpu": 7465000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7773625,
+          "cpu": 7761000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7663916,
+          "cpu": 7662000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7710084,
+          "cpu": 7714000,
+          "bytes": 20971520
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3615459,
+          "cpu": 3607000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3795125,
+          "cpu": 3769000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3832834,
+          "cpu": 3828000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3598375,
+          "cpu": 3600000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3581708,
+          "cpu": 3577000,
+          "bytes": 0
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7523167,
+          "cpu": 7520000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7605291,
+          "cpu": 7604000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7569208,
+          "cpu": 7567000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7512125,
+          "cpu": 7507000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7508834,
+          "cpu": 7507000,
+          "bytes": 20971520
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 6185500,
+          "cpu": 6185000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 6060833,
+          "cpu": 6057000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 6026625,
+          "cpu": 6025000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 6001750,
+          "cpu": 6005000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 6076291,
+          "cpu": 6075000,
+          "bytes": 20971520
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3507084,
+          "cpu": 3508000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3536583,
+          "cpu": 3534000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3511500,
+          "cpu": 3512000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3586375,
+          "cpu": 3580000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3692542,
+          "cpu": 3672000,
+          "bytes": 0
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7548292,
+          "cpu": 7536000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7834292,
+          "cpu": 7831000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7652125,
+          "cpu": 7645000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7635542,
+          "cpu": 7637000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7762000,
+          "cpu": 7759000,
+          "bytes": 20971520
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3594583,
+          "cpu": 3589000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3572333,
+          "cpu": 3573000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3579959,
+          "cpu": 3579000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3539875,
+          "cpu": 3541000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3546625,
+          "cpu": 3548000,
+          "bytes": 0
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3509667,
+          "cpu": 3507000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3578000,
+          "cpu": 3563000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3516917,
+          "cpu": 3517000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3528333,
+          "cpu": 3525000,
+          "bytes": 0
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 3485709,
+          "cpu": 3487000,
+          "bytes": 0
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7517292,
+          "cpu": 7511000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7722917,
+          "cpu": 7720000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7499167,
+          "cpu": 7495000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7408959,
+          "cpu": 7410000,
+          "bytes": 20971520
+        },
+        {
+          "depth": 1,
+          "count": 524288,
+          "elapsed": 7509958,
+          "cpu": 7511000,
+          "bytes": 20971520
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 19182084,
+          "cpu": 19166000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 20975833,
+          "cpu": 20961000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 20991708,
+          "cpu": 20349000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16196000,
+          "cpu": 16195000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16080208,
+          "cpu": 16071000,
+          "bytes": 83886080
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11363750,
+          "cpu": 11364000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11123500,
+          "cpu": 11125000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11054041,
+          "cpu": 11056000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11334208,
+          "cpu": 11262000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11192917,
+          "cpu": 11195000,
+          "bytes": 25165824
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11126583,
+          "cpu": 11128000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11231000,
+          "cpu": 11230000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11050375,
+          "cpu": 11051000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11022250,
+          "cpu": 11024000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11024500,
+          "cpu": 11016000,
+          "bytes": 25165824
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 20176000,
+          "cpu": 20174000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 20224667,
+          "cpu": 20213000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 21897833,
+          "cpu": 21234000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16221958,
+          "cpu": 16227000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16380791,
+          "cpu": 16374000,
+          "bytes": 83886080
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11357166,
+          "cpu": 11358000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11285333,
+          "cpu": 11289000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11205500,
+          "cpu": 11210000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11139958,
+          "cpu": 11139000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11200625,
+          "cpu": 11197000,
+          "bytes": 25165824
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 20366958,
+          "cpu": 20346000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 21007416,
+          "cpu": 21005000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 19651667,
+          "cpu": 18968000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16002291,
+          "cpu": 16005000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16100625,
+          "cpu": 16094000,
+          "bytes": 83886080
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 18726458,
+          "cpu": 18733000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 21380917,
+          "cpu": 21385000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 19352791,
+          "cpu": 18714000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16231958,
+          "cpu": 16235000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16099333,
+          "cpu": 16104000,
+          "bytes": 83886080
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11227708,
+          "cpu": 11232000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11316291,
+          "cpu": 11318000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11195375,
+          "cpu": 11199000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11097458,
+          "cpu": 11096000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11027458,
+          "cpu": 11032000,
+          "bytes": 25165824
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 19705833,
+          "cpu": 19706000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 20116333,
+          "cpu": 20119000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 18288750,
+          "cpu": 17680000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16258375,
+          "cpu": 16255000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16366750,
+          "cpu": 16371000,
+          "bytes": 83886080
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11423375,
+          "cpu": 11424000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11715250,
+          "cpu": 11705000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11536042,
+          "cpu": 11535000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11179750,
+          "cpu": 11178000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11172709,
+          "cpu": 11179000,
+          "bytes": 25165824
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11523875,
+          "cpu": 11525000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11424209,
+          "cpu": 11423000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11133500,
+          "cpu": 11138000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11181083,
+          "cpu": 11186000,
+          "bytes": 25165824
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 11214917,
+          "cpu": 11220000,
+          "bytes": 25165824
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 22975417,
+          "cpu": 22964000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 19273042,
+          "cpu": 19261000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 17572667,
+          "cpu": 16959000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16289417,
+          "cpu": 16294000,
+          "bytes": 83886080
+        },
+        {
+          "depth": 4,
+          "count": 524288,
+          "elapsed": 16258209,
+          "cpu": 16260000,
+          "bytes": 83886080
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 42530125,
+          "cpu": 41838000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 43011750,
+          "cpu": 42264000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 40874167,
+          "cpu": 40192000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 40727667,
+          "cpu": 40042000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 40996292,
+          "cpu": 40289000,
+          "bytes": 335544320
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 29582750,
+          "cpu": 29561000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28555166,
+          "cpu": 27751000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27458042,
+          "cpu": 27435000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27756750,
+          "cpu": 27728000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28998250,
+          "cpu": 28329000,
+          "bytes": 100663296
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 29885000,
+          "cpu": 29870000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28529084,
+          "cpu": 27824000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27369291,
+          "cpu": 27328000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27674709,
+          "cpu": 27653000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28760750,
+          "cpu": 28055000,
+          "bytes": 100663296
+        }
+      ]
+    },
+    {
+      "block": 1,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59182208,
+          "cpu": 58493000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59213584,
+          "cpu": 58507000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59369125,
+          "cpu": 58622000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 60040125,
+          "cpu": 59243000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59643583,
+          "cpu": 58872000,
+          "bytes": 335544320
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 29652250,
+          "cpu": 29654000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28443625,
+          "cpu": 27745000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27629167,
+          "cpu": 27635000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27383583,
+          "cpu": 27386000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 30155333,
+          "cpu": 29540000,
+          "bytes": 100663296
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59823375,
+          "cpu": 58648000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 58933959,
+          "cpu": 58281000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59573125,
+          "cpu": 58930000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59339000,
+          "cpu": 58763000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 58941458,
+          "cpu": 58335000,
+          "bytes": 335544320
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 60385500,
+          "cpu": 59518000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59890917,
+          "cpu": 58673000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59611333,
+          "cpu": 58964000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 58824250,
+          "cpu": 58164000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59029167,
+          "cpu": 58338000,
+          "bytes": 335544320
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 29933292,
+          "cpu": 29919000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 29294375,
+          "cpu": 28573000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28389458,
+          "cpu": 28298000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 30396583,
+          "cpu": 30353000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 30116917,
+          "cpu": 29445000,
+          "bytes": 100663296
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 58876542,
+          "cpu": 58252000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 60173208,
+          "cpu": 59338000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 60038833,
+          "cpu": 59280000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59763625,
+          "cpu": 59043000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 60371334,
+          "cpu": 59657000,
+          "bytes": 335544320
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 30804833,
+          "cpu": 30743000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 29448791,
+          "cpu": 28803000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27570125,
+          "cpu": 27543000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28687250,
+          "cpu": 28642000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28882834,
+          "cpu": 28114000,
+          "bytes": 100663296
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "B",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 33493041,
+          "cpu": 33403000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28671750,
+          "cpu": 28070000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27799666,
+          "cpu": 27775000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 27979167,
+          "cpu": 27924000,
+          "bytes": 100663296
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 28095292,
+          "cpu": 27487000,
+          "bytes": 100663296
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "side": "A",
+      "samples": [
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 62494375,
+          "cpu": 61731000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59209792,
+          "cpu": 58539000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59336000,
+          "cpu": 58659000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59375333,
+          "cpu": 58736000,
+          "bytes": 335544320
+        },
+        {
+          "depth": 16,
+          "count": 524288,
+          "elapsed": 59373583,
+          "cpu": 58722000,
+          "bytes": 335544320
+        }
+      ]
+    }
+  ],
+  "compiled": {
+    "SessionBurst$Stage.class": "0a3a7d2460175302c447ed988dc66e34b7dc0ac891b19d822ace9d01b8ee5d02",
+    "SessionBurst.class": "93e4bf35f67cac194cf0df181fbe68ea5804e5f0fe57be5a2d09108330d2cd0c"
+  }
+}

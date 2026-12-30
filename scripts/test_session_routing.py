@@ -1,0 +1,165 @@
+"""Matched builds and coverage of the session routing controls."""
+from contextlib import redirect_stdout
+import copy
+from io import StringIO
+import unittest
+
+import paired_workload as workload
+import session_admission as probe
+
+
+class SessionRoutingEvidenceTest(unittest.TestCase):
+    def test_queued_and_single_request_trials_use_the_same_builds(self):
+        folder = probe.ROOT / 'reports/performance-audit/session-routing-2026-12-30'
+
+        def read(name):
+            return probe.parse_json(name, probe.privacy_check(name, (folder / name).read_bytes()))
+
+        for label, matrix in [('paired', 'admission'), ('eager', 'eager-admission')]:
+            control = read(label + '.json')
+            timed = read(matrix + '.json')
+            with redirect_stdout(StringIO()):
+                probe.summarize(timed)
+            self.assertEqual('routing', control['workload'])
+            self.assertEqual(timed['probeSha256'], control['hashes']['probe'])
+            for side in 'AB':
+                self.assertEqual(timed['variants'][side]['PipelineSession.java'],
+                                 control['hashes']['variants'][side]['sources'][probe.SESSION])
+        for key in ['baseCommit', 'fixtureSourceSha256', 'host', 'settings', 'scenarios', 'forkOrder']:
+            self.assertEqual(read('admission.json')[key], read('eager-admission.json')[key])
+
+    def test_resets_compare_the_pre_retirement_runtime_to_session_routing(self):
+        folder = workload.ROOT / 'reports/performance-audit'
+
+        def read(label):
+            path = folder / (label + '-2026-12-30') / 'paired.json'
+            data = workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            return data
+
+        control = read('async-releases')
+        repeated = read('session-releases')
+        routing = read('session-routing')
+        longer = read('session-warmup')
+        self.assertEqual('routing-steady', longer['workload'])
+        self.assertEqual(routing['hashes'], longer['hashes'])
+        self.assertEqual(routing['host'], longer['host'])
+        self.assertEqual(routing['heap'], longer['heap'])
+        self.assertEqual('cancel-cycle', repeated['workload'])
+        self.assertEqual(control['hashes']['fixture'], repeated['hashes']['fixture'])
+        self.assertEqual(control['hashes']['variants']['A'], repeated['hashes']['variants']['A'])
+        self.assertEqual(routing['hashes']['probe'], repeated['hashes']['probe'])
+        self.assertEqual(routing['hashes']['variants']['B']['jar'], repeated['hashes']['variants']['B']['jar'])
+
+    def test_routing_trials_share_baseline_and_isolate_ownership_and_waiting(self):
+        audit = workload.ROOT / 'reports/performance-audit'
+
+        def read(group, name):
+            path = audit / ('session-' + group + '-2026-12-30') / (name + '.json')
+            data = workload.parse_json(name, workload.privacy_check(name, path.read_bytes()))
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            return data
+
+        builds = {name: read('routing', name)['hashes'] for name in ('first', 'owner', 'eager', 'paired')}
+        for group in ('routing', 'warmup', 'releases'):
+            runs = [read(group, name) for name in builds]
+            for data, hashes in zip(runs, builds.values(), strict=True):
+                for key in ['workload', 'host', 'heap', 'args']:
+                    self.assertEqual(runs[0][key], data[key])
+                self.assertEqual(runs[0]['hashes']['variants']['A']['sources'], data['hashes']['variants']['A']['sources'])
+                self.assertEqual(runs[0]['hashes']['fixture'], data['hashes']['fixture'])
+                self.assertEqual(hashes['probe'], data['hashes']['probe'])
+                self.assertEqual(hashes['variants']['B']['jar'], data['hashes']['variants']['B']['jar'])
+            self.assertEqual(runs[0]['hashes']['variants']['A'], runs[1]['hashes']['variants']['A'])
+            self.assertEqual(runs[2]['hashes']['variants']['A'], runs[3]['hashes']['variants']['A'])
+            if group == 'releases':
+                self.assertEqual(runs[0]['hashes']['variants']['A'], runs[2]['hashes']['variants']['A'])
+            for left, right, changed in zip(runs[:-1], runs[1:],
+                                            ['Pipeline', 'PipelineSession', 'PipelineSession'], strict=True):
+                earlier = left['hashes']['variants']['B']['sources']
+                later = right['hashes']['variants']['B']['sources']
+                self.assertEqual({workload.CORE + changed + '.java'},
+                                 {path for path in earlier if earlier[path] != later[path]})
+
+    def test_longer_one_slot_replays_hold_both_runtime_and_probe_constant(self):
+        folder = probe.ROOT / 'reports/performance-audit/session-routing-2026-12-30'
+
+        def read(name):
+            return probe.parse_json(name, probe.privacy_check(name, (folder / name).read_bytes()))
+
+        for prefix in ('', 'eager-'):
+            initial = read(prefix + 'admission.json')
+            extended = read(prefix + 'sustained.json')
+            with self.assertRaises(ValueError):
+                probe.summarize(extended)
+            with self.assertRaises(ValueError):
+                probe.summarize(initial, cases=probe.SUSTAINED)
+            with redirect_stdout(StringIO()):
+                probe.summarize(extended, cases=probe.SUSTAINED)
+            for key in initial.keys() - {'rows', 'scenarios'}:
+                self.assertEqual(initial[key], extended[key])
+
+    def test_intermediate_controls_use_the_matching_build(self):
+        import paired_session_setup as setup
+        import paired_session_worker as owner
+        folder = workload.ROOT / 'reports/performance-audit/session-routing-2026-12-30'
+        for label in ('owner', 'eager'):
+            paired = owner.read(folder / (label + '.json'))
+            with redirect_stdout(StringIO()):
+                setup.summarize(setup.read(folder / (label + '-setup.json')), paired)
+                owner.summarize(owner.read(folder / (label + '-worker.json')), paired)
+                owner.summarize(owner.read(folder / (label + '-burst.json')), paired, owner.BURST)
+
+    def test_bursts_validate_every_depth_and_worker_counter(self):
+        import paired_session_worker as owner
+        folder = workload.ROOT / 'reports/performance-audit/session-routing-2026-12-30'
+        paired = owner.read(folder / 'paired.json')
+        observed = owner.read(folder / 'burst.json')
+        with redirect_stdout(StringIO()):
+            owner.summarize(observed, paired, owner.BURST)
+        for change in [lambda d: d['rows'].pop(),
+                       lambda d: d['rows'][0]['samples'][0].update(depth=16),
+                       lambda d: d['rows'][10]['samples'][1].update(cpu=0),
+                       lambda d: d['rows'][17]['samples'][2].update(count=524287),
+                       lambda d: d['rows'][26]['samples'][3].update(elapsed=1.5),
+                       lambda d: d.update(probe=owner.WORKER)]:
+            modified = copy.deepcopy(observed)
+            change(modified)
+            with self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                owner.summarize(modified, paired, owner.BURST)
+
+    def test_worker_cost_includes_all_frame_counts_on_the_same_runtime(self):
+        import paired_session_worker as owner
+        folder = workload.ROOT / 'reports/performance-audit/session-routing-2026-12-30'
+        paired = owner.read(folder / 'paired.json')
+        observed = owner.read(folder / 'worker.json')
+        with redirect_stdout(StringIO()):
+            owner.summarize(observed, paired)
+        for change in [lambda d: d['rows'][0]['samples'].pop(),
+                       lambda d: d['rows'][0]['samples'][0].update(frames=1),
+                       lambda d: d['rows'][2]['samples'][6].update(bytes=0),
+                       lambda d: d['rows'][6]['samples'][8].update(sessions=99),
+                       lambda d: d['hashes']['variants']['A'].update(jar='0' * 64),
+                       lambda d: d['compiled'].clear()]:
+            modified = copy.deepcopy(observed)
+            change(modified)
+            with self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                owner.summarize(modified, paired)
+
+    def test_session_setup_matches_the_routing_builds(self):
+        import paired_session_setup as startup
+        folder = workload.ROOT / 'reports/performance-audit/session-routing-2026-12-30'
+        paired = startup.read(folder / 'paired.json')
+        opening = startup.read(folder / 'setup.json')
+        with redirect_stdout(StringIO()):
+            startup.summarize(opening, paired)
+        for change in [lambda d: d['rows'][0]['samples'].pop(),
+                       lambda d: d['rows'][1]['samples'][0].update(callerBytes=0),
+                       lambda d: d['rows'][4]['samples'][1].update(joinedNs=1),
+                       lambda d: d['hashes']['variants']['B'].update(jar='0' * 64)]:
+            data = copy.deepcopy(opening)
+            change(data)
+            with self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                startup.summarize(data, paired)

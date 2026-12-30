@@ -93,13 +93,7 @@ public final class Pipeline {
         }
 
         @Override public void accept(Frame frame) throws Exception {
-            Thread invocationOwner = owner;
-            if (invocationOwner == null) {
-                throw new IllegalStateException("synchronous sink is no longer valid after process returns");
-            }
-            if (Thread.currentThread() != invocationOwner) {
-                throw new IllegalStateException("synchronous sink may only emit on its invocation thread; use AsyncProcessor for callbacks");
-            }
+            SynchronousSink.requireOwner(owner);
             dispatchNext(frame);
         }
 
@@ -118,99 +112,65 @@ public final class Pipeline {
         }
     }
 
-    void dispatchSession(int index, Frame frame, FrameSink output, BooleanSupplier valid) throws Exception {
-        if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
-        if (index == processors.length) output.accept(frame);
-        else invokeSession(processors, index, frame, output, valid);
-    }
-
-    boolean hasAsync() { return hasAsync; }
-
     @FunctionalInterface interface AsyncDispatch {
         void start(AsyncProcessor processor, Frame frame, int nextStage) throws Exception;
     }
 
-    void dispatchAsyncSession(int index, Frame frame, FrameSink output, BooleanSupplier valid,
-                              AsyncDispatch async) throws Exception {
-        if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
-        if (index == processors.length) output.accept(frame);
-        else if (processors[index] instanceof AsyncProcessor processor) async.start(processor, frame, index + 1);
-        else {
-            SessionInvocation invocation = new SessionInvocation(processors, index, output, valid, async);
-            invocation.run(processors[index], frame);
-        }
+    SessionDispatch bindSession(FrameSink output, BooleanSupplier valid, AsyncDispatch async) {
+        return new SessionDispatch(processors, output, valid, hasAsync ? async : null);
     }
 
-    /**
-     * One combined invocation owns the synchronous boundary, the continuation cursor and the
-     * thread guard for exactly one stage call. Each session dispatch allocates a single object
-     * instead of a separate sink plus captured lambda; the guard still detaches the downstream
-     * graph when the stage returns, and a plugin may retain the retired handle harmlessly.
-     * The optional async hook routes a following AsyncProcessor stage back to the session
-     * scheduler instead of recursing synchronously.
-     */
-    private static final class SessionInvocation implements FrameSink {
-        private Processor[] processors;
-        private BooleanSupplier valid;
-        private FrameSink output;
-        private AsyncDispatch async;
-        private final int nextIndex;
-        private Thread owner = Thread.currentThread();
+    /** Session-long routing state. Only its worker invokes it, with a dispatch generation in scope. */
+    static final class SessionDispatch {
+        private final Thread owner = Thread.currentThread();
+        private final Processor[] processors;
+        private final FrameSink output;
+        private final BooleanSupplier valid;
+        private final AsyncDispatch async;
 
-        SessionInvocation(Processor[] processors, int index, FrameSink output, BooleanSupplier valid, AsyncDispatch async) {
+        private SessionDispatch(Processor[] processors, FrameSink output, BooleanSupplier valid, AsyncDispatch async) {
             this.processors = processors;
-            this.nextIndex = index + 1;
             this.output = output;
             this.valid = valid;
             this.async = async;
         }
 
-        void run(Processor processor, Frame frame) throws Exception {
-            try {
-                if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
-                processor.process(frame, this);
+        void invoke(int index, Frame frame) throws Exception {
+            if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
+            if (index == processors.length) {
+                output.accept(frame);
+                return;
             }
-            finally { retire(); }
-        }
-
-        @Override public void accept(Frame frame) throws Exception {
-            Thread invocationOwner = owner;
-            if (invocationOwner == null) {
-                throw new IllegalStateException("synchronous sink is no longer valid after process returns");
+            Processor next = processors[index];
+            if (async != null && next instanceof AsyncProcessor processor) {
+                async.start(processor, frame, index + 1);
+                return;
             }
-            if (Thread.currentThread() != invocationOwner) {
-                throw new IllegalStateException("synchronous sink may only emit on its invocation thread; use AsyncProcessor for callbacks");
-            }
-            Frame emitted = Objects.requireNonNull(frame, "emitted frame");
-            if (nextIndex == processors.length) {
-                if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
-                output.accept(emitted);
-            } else {
-                Processor next = processors[nextIndex];
-                if (async != null && next instanceof AsyncProcessor processor) {
-                    if (!valid.getAsBoolean()) throw StaleFrameException.INSTANCE;
-                    async.start(processor, emitted, nextIndex + 1);
-                } else {
-                    SessionInvocation continuation = new SessionInvocation(processors, nextIndex, output, valid, async);
-                    continuation.run(next, emitted);
-                }
-            }
-        }
-
-        void retire() {
-            // A retained sink must release the chain and callbacks that capture the session.
-            owner = null;
-            processors = null;
-            valid = null;
-            output = null;
-            async = null;
+            var invocation = new SessionInvocation(this, index + 1);
+            try { next.process(frame, invocation); }
+            finally { invocation.retire(); }
         }
     }
 
-    private static void invokeSession(Processor[] processors, int index, Frame frame,
-                                      FrameSink output, BooleanSupplier valid) throws Exception {
-        SessionInvocation invocation = new SessionInvocation(processors, index, output, valid, null);
-        invocation.run(processors[index], frame);
+    /** One fresh synchronous boundary per call. A retained sink cannot keep the session alive. */
+    private static final class SessionInvocation implements FrameSink {
+        private SessionDispatch dispatch;
+        private final int nextIndex;
+
+        SessionInvocation(SessionDispatch dispatch, int nextIndex) {
+            this.dispatch = dispatch;
+            this.nextIndex = nextIndex;
+        }
+
+        @Override public void accept(Frame frame) throws Exception {
+            SessionDispatch current = dispatch;
+            SynchronousSink.requireOwner(current == null ? null : current.owner);
+            current.invoke(nextIndex, Objects.requireNonNull(frame, "emitted frame"));
+        }
+
+        void retire() {
+            dispatch = null;
+        }
     }
 
     private static final class StaleFrameException extends RuntimeException {

@@ -1,0 +1,167 @@
+--- a/ominicat-core/src/main/java/io/ominicat/core/Pipeline.java
++++ b/ominicat-core/src/main/java/io/ominicat/core/Pipeline.java
+@@ -123,5 +123,4 @@
+     /** Session-long routing state. Only its worker invokes it, with a dispatch generation in scope. */
+     static final class SessionDispatch {
+-        private final Thread owner = Thread.currentThread();
+         private final Processor[] processors;
+         private final FrameSink output;
+@@ -157,4 +156,5 @@
+         private SessionDispatch dispatch;
+         private final int nextIndex;
++        private Thread owner = Thread.currentThread();
+
+         SessionInvocation(SessionDispatch dispatch, int nextIndex) {
+@@ -164,10 +164,10 @@
+
+         @Override public void accept(Frame frame) throws Exception {
+-            SessionDispatch current = dispatch;
+-            SynchronousSink.requireOwner(current == null ? null : current.owner);
+-            current.invoke(nextIndex, Objects.requireNonNull(frame, "emitted frame"));
++            SynchronousSink.requireOwner(owner);
++            dispatch.invoke(nextIndex, Objects.requireNonNull(frame, "emitted frame"));
+         }
+
+         void retire() {
++            owner = null;
+             dispatch = null;
+         }
+--- a/ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java
++++ b/ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java
+@@ -11,5 +11,4 @@
+ import java.util.concurrent.atomic.AtomicLong;
+ import java.util.concurrent.locks.Condition;
+-import java.util.concurrent.locks.LockSupport;
+ import java.util.concurrent.locks.ReentrantLock;
+ import java.util.function.Supplier;
+@@ -30,6 +29,5 @@
+     private Supplier<Pipeline> initializer;
+     private final ReentrantLock lock = new ReentrantLock();
+-    private boolean waitingForWork;
+-    private Condition workerHandoff;
++    private final Condition workAvailable = lock.newCondition();
+     private final Condition capacityAvailable = lock.newCondition();
+     private final ArrayDeque<Pending> queue = new ArrayDeque<>();
+@@ -156,8 +154,4 @@
+             }
+             if (queue.size() < capacity) return true;
+-            // The queue is full, so its first enqueue already signalled any
+-            // direct wait. From now on, let the worker rejoin the lock queue
+-            // instead of waking it while a producer still holds the lock.
+-            if (workerHandoff == null) workerHandoff = lock.newCondition();
+             capacityAvailable.awaitNanos(remaining);
+         }
+@@ -172,37 +166,9 @@
+         queue.addLast(new Pending(frame, generation, nextStage));
+         accepted++;
+-        if (queue.size() == 1) wakeWorker();
+-    }
+-
+-    // Exactly one worker. The lock protects both its wait marker and the
+-    // predicates in takeLocked(). In direct mode, a signal before park leaves a permit.
+-    private void wakeWorker() {
+-        if (waitingForWork) {
+-            waitingForWork = false;
+-            if (workerHandoff == null) LockSupport.unpark(worker);
+-            else workerHandoff.signal();
+-        }
+-    }
+-
+-    private void awaitWork() {
+-        // Nothing that might consume the permit may run between unlock and park.
+-        // The caller checks all predicates again, including after spurious returns.
+-        waitingForWork = true;
+-        try {
+-            if (workerHandoff == null) {
+-                lock.unlock();
+-                try { LockSupport.park(this); }
+-                finally { lock.lock(); }
+-            } else {
+-                workerHandoff.awaitUninterruptibly();
+-            }
+-        } finally {
+-            waitingForWork = false;
+-            Thread.interrupted();
+-        }
++        if (queue.size() == 1) workAvailable.signal();
+     }
+
+     private void wakeAll() {
+-        wakeWorker();
++        workAvailable.signal();
+         capacityAvailable.signalAll();
+     }
+@@ -223,5 +189,5 @@
+             // Session setup and once-only cancellation actions must survive a
+             // later turn interrupt. A terminal close can still interrupt either.
+-            if (initializer == null && !runningCancellation && !waitingForWork) worker.interrupt();
++            if (initializer == null && !runningCancellation) worker.interrupt();
+             wakeAll();
+         } finally { lock.unlock(); }
+@@ -452,5 +418,5 @@
+                 if (outcome != Outcome.ACTIVE) return;
+                 session.operations.retire(this, Outcome.COMPLETED);
+-                if (session.state == State.DRAINING && session.operations.isEmpty()) session.wakeWorker();
++                if (session.state == State.DRAINING && session.operations.isEmpty()) session.workAvailable.signal();
+             } finally { session.lock.unlock(); }
+         }
+@@ -495,19 +461,19 @@
+     }
+
+-    private Pending takeLocked() {
+-        while (queue.isEmpty() && !interruptPending
+-                && (state == State.OPEN || (state == State.DRAINING && hasOperationsLocked()))) {
+-            awaitWork();
+-        }
+-        Thread.interrupted();
+-        if (state == State.CANCELLED || state == State.FAILED) return null;
+-        if (interruptPending) {
+-            interruptPending = false;
+-            return new Pending(null, generation, 0);
+-        }
+-        if (queue.isEmpty()) return null;
+-        Pending next = queue.removeFirst();
+-        capacityAvailable.signal();
+-        return next;
++    private Pending take() throws InterruptedException {
++        lock.lockInterruptibly();
++        try {
++            while (queue.isEmpty() && !interruptPending
++                    && (state == State.OPEN || (state == State.DRAINING && hasOperationsLocked()))) workAvailable.await();
++            if (state == State.CANCELLED || state == State.FAILED) return null;
++            if (interruptPending) {
++                interruptPending = false;
++                return new Pending(null, generation, 0);
++            }
++            if (queue.isEmpty()) return null;
++            Pending next = queue.removeFirst();
++            capacityAvailable.signal();
++            return next;
++        } finally { lock.unlock(); }
+     }
+
+@@ -519,9 +485,9 @@
+             }
+             var dispatch = pipeline.bindSession(output, this::currentDispatch, this::startAsync);
+-            Pending pending;
+-            lock.lock();
+-            try { pending = takeLocked(); }
+-            finally { lock.unlock(); }
+-            while (pending != null) {
++            while (true) {
++                Pending pending;
++                try { pending = take(); }
++                catch (InterruptedException interrupted) { continue; }
++                if (pending == null) break;
+                 Throwable error = null;
+                 long started = System.nanoTime();
+@@ -551,9 +517,4 @@
+                         break;
+                     } else if (pending.frame() != null) processed++;
+-                    // Take the next item under the accounting lock, but never
+-                    // retain the prior input or its failure across an idle wait.
+-                    pending = null;
+-                    error = null;
+-                    pending = takeLocked();
+                 } finally { lock.unlock(); }
+             }

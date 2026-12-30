@@ -1084,11 +1084,208 @@ python3 scripts/paired_transport.py reports/local/idle-tail-repeat.json --base r
 python3 scripts/paired_transport.py reports/performance-audit/inbound-idle-tail-repeat-2026-12-30/paired.json
 ```
 
+## 会话路由与调用作用域
+
+`SessionRoutingProbe` 复用 `DirectStateProbe` 和 `AsyncContinuationProbe`，同一时间仅有一个请求。会话场景包含接纳、分发、终点确认及已处理计数结算。异步场景包含一次外部工作线程回调、代际校验和再次入队。信封场景核对标识及时钟。直接调用对照在计时分发前完成音频与图片构造。每个进程另存可能包含线程收尾的第六轮。提供方仅为本地模拟，不含模型或网络。
+
+基线 `186a586`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/session-routing-2026-12-30/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-direct-4` | 30.49 [30.31–30.64] | 30.60 [30.40–30.82] | 1.00× [0.99–1.00] | 256.00 → 256.00 |
+| `raw-session-1` | 6826.64 [6702.53–6932.65] | 6729.03 [6410.04–6973.04] | 1.01× [1.00–1.04] | 312.11 → 216.12 |
+| `raw-session-4` | 6772.41 [6627.81–6877.46] | 6653.69 [6441.68–6792.17] | 1.02× [1.00–1.04] | 528.11 → 352.11 |
+| `raw-session-16` | 6332.68 [6270.11–6395.43] | 6495.12 [6399.00–6530.12] | 0.98× [0.96–0.99] | 1392.09 → 888.10 |
+| `envelope-session-4` | 6251.34 [6161.66–6387.07] | 6087.81 [5904.18–6232.11] | 1.03× [1.02–1.04] | 1320.09 → 1200.10 |
+| `raw-async-4` | 6544.27 [6444.04–6652.71] | 6502.89 [6275.79–6644.01] | 1.01× [0.99–1.02] | 640.10 → 392.11 |
+| `envelope-async-4` | 6432.64 [6393.18–6525.09] | 6257.31 [6167.77–6368.36] | 1.03× [1.02–1.05] | 1424.09 → 1236.10 |
+| `audio-direct-4` | 25.68 [25.41–25.96] | 25.54 [25.40–25.98] | 1.01× [1.00–1.01] | 96.00 → 96.00 |
+| `image-direct-4` | 25.54 [25.41–26.02] | 25.53 [25.34–25.74] | 1.00× [1.00–1.00] | 96.00 → 96.00 |
+
+`SessionDispatch` 每个会话只绑定一次路由。工作线程按当前派发记录检查代际。每次同步调用仍创建新的输出接收器，校验线程归属，并在 `finally` 中清空引用。直接调用、会话和分支共用一处线程归属检查。生产者尚未等待过空位时，唯一的工作线程使用唤醒许可，省去空闲时的条件队列节点。首次出现队满等待后，工作线程改用接纳锁上的专用条件变量。切换时队列已满，首个入队操作已经通知先前直接挂起的工作线程。它在锁内登记等待，解锁后挂起，醒来后重新检查条件，优先重置。记账与选取队列下一项共用一次加锁。等待容量的生产者仍使用条件变量，锁等待和队列等待共用一份超时预算。四阶段原始请求为主要场景，测得 1.02× [1.00–1.04]，分配量为 528 → 352 B/op，减少 33.33%。单阶段和十六阶段原始请求分别为 1.01× [1.00–1.04] 和 0.98× [0.96–0.99]。信封会话测得 1.03× [1.02–1.04]。外部回调下原始与信封场景分别为 1.01× [0.99–1.02] 和 1.03× [1.02–1.05]，分配量为 640 → 392 B/op 和 1424 → 1236 B/op。直接调用对照不创建会话。本次增量的目标按每组候选版除以基线计算。`raw-session-4` 的分配上限为 0.90，实测均值与范围为 0.667 [0.636–0.682]。九个场景中，耗时比最高为 `raw-session-16` 的 1.0364，目标上限为 1.05。分配比最高为 `raw-direct-4` 的 1.0000，目标上限为 1.01。 所有区组均达标。此前 Linux 实验基于不同版本，保留其原结论。
+
+两份构建分别对 `raw-session-4` 独立采集 JFR，包含启动、进程内预热 2 × 1 秒与测量 3 × 1 秒。按采样数排前 15 的叶方法中 CPU 样本较少（14 → 8）。`SessionInvocation` 的采样分配权重为 109.6 → 28.5 MiB。GC 次数为 3 → 2，暂停合计 4.72 → 3.85 毫秒。这些诊断包含启动开销，未按已完成请求数归一化。上方 JMH 表给出每次操作的分配量。
+
+```sh
+git worktree add --detach reports/local/routing-base 186a586a6f7422d81a8e9356ea8ce4742a098ecf
+(cd reports/local/routing-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/routing.json --base reports/local/routing-base --collect routing
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### 新会话建立与释放
+
+[启动对照](../../reports/performance-audit/session-routing-2026-12-30/setup.json)使用同两份 JAR，按相同顺序启动 12 个独立 JVM，每个预热 300 次后测量 5 组，每组 100 个会话。每次开始计时前创建一条四阶段流水线。`callerBytes` 只统计建立会话期间调用线程的分配，排除 B 在工作线程上分配的路由状态。`openNs` 记录建立会话的耗时，`joinedNs` 还包括一次请求、排空、精确输出核对、关闭顺序与计数校验，以及等待工作线程退出。耗时从纳秒换算为微秒。各列仍采用上方六进程和三区组统计口径。
+
+| 指标 | A | B | A/B |
+| --- | ---: | ---: | ---: |
+| `callerBytes` | 928.00 [928.00–928.00] | 904.00 [904.00–904.00] | 1.03 [1.03–1.03] |
+| `openNs` | 28.33 [27.05–29.36] | 29.30 [28.03–29.78] | 0.97 [0.95–1.00] |
+| `joinedNs` | 58.89 [57.25–60.29] | 60.53 [58.00–64.26] | 0.97 [0.94–1.00] |
+
+```sh
+python3 scripts/paired_session_setup.py reports/local/routing-setup.json --paired reports/local/routing.json --base reports/local/routing-base
+python3 scripts/paired_session_setup.py reports/performance-audit/session-routing-2026-12-30/setup.json --paired reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### 会话工作线程分配
+
+[工作线程对照](../../reports/performance-audit/session-routing-2026-12-30/worker.json)补测调用线程统计缺失的部分。在同一主机、同两份构建上另启 12 个 JVM，四阶段会话的工厂等到所有帧入队且收到排空信号才返回。工作线程在工厂返回流水线前和最后一个阶段关闭末尾读取 `ThreadMXBean`。每个进程按每种帧数预热 300 个会话，再测 5 组，每组 100 个会话。核验对象身份、顺序、清理、工作线程退出与终态计数。表中列出两侧各六个进程的每会话平均字节数与范围，排除创建线程、接纳和等待输入。空会话的绑定成本为 64 B，本对照中处理一帧即可抵消这笔开销。调用线程和工作线程实验的输入时序不同，两组结果不能相加。
+
+| 帧数 | A (B) | B (B) | B 减 A (B) |
+| ---: | ---: | ---: | ---: |
+| 0 | 0.00 [0.00–0.00] | 64.00 [64.00–64.00] | +64.00 |
+| 1 | 184.00 [184.00–184.00] | 160.00 [160.00–160.00] | -24.00 |
+| 16 | 2944.32 [2944.32–2944.32] | 206.10 [64.00–378.88] | -2738.22 |
+
+```sh
+python3 scripts/paired_session_worker.py reports/local/routing-worker.json --paired reports/local/routing.json --base reports/local/routing-base
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/worker.json --paired reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### 延长预热后的不同会话深度
+
+[第二轮试验](../../reports/performance-audit/session-warmup-2026-12-30/paired.json)使用 36 个独立 JVM，每个预热 16 × 500 毫秒，覆盖全部三种原始会话深度。沿用首轮的构建、主机、堆和测量时长。`raw-session-16` 的总体平均耗时之比（B/A）从首轮的 1.0257 变为延长预热后的 1.0188。第二轮单个区组最高 B/A 为 1.0214。这些比值与表中的方向相反。两轮结果均保留。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-session-1` | 6897.59 [6848.31–6991.56] | 6623.67 [6471.92–6778.10] | 1.04× [1.03–1.06] | 312.10 → 216.12 |
+| `raw-session-4` | 6779.11 [6707.94–6858.43] | 6800.52 [6646.29–6897.12] | 1.00× [0.99–1.00] | 528.10 → 320.11 |
+| `raw-session-16` | 6249.59 [6182.63–6293.68] | 6367.27 [6286.34–6446.24] | 0.98× [0.98–0.98] | 1392.09 → 888.10 |
+
+```sh
+python3 scripts/paired_workload.py reports/local/routing-steady.json --base reports/local/routing-base --collect routing-steady
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/paired.json
+```
+
+### 工作线程连续发帧
+
+[连续发帧对照](../../reports/performance-audit/session-routing-2026-12-30/burst.json)单独测量多次同步交付，排除每帧入队与等待确认的开销。实际会话中，一条触发消息让工作线程在每轮循环使用 256 个预先构造的输入，发出 524288 帧，送过 1、4、16 个下游阶段。逐帧校验阶段顺序、输出身份和所属线程，在计时外核对关闭顺序、计数和线程退出。各深度使用 12 个独立 JVM，交叉顺序、堆、JAR、主机与单请求对照一致。每个工作线程预热六轮、测量五轮，读取自身的 CPU 时间和分配计数。前两列耗时给出六个进程均值的平均值和范围，比值统计三个配对区组。耗时、CPU 与分配均按每次发帧计量。连续发帧之间没有队列唤醒，结果无法预测单请求延迟。
+
+| 阶段数 | A ns | B ns | A/B | CPU ns（A → B） | 字节数（A → B） |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 13.93 [11.61–14.47] | 6.71 [6.66–6.75] | 2.07× [1.95–2.14] | 13.92 → 6.71 | 40.00 → 0.00 |
+| 4 | 34.36 [33.44–34.96] | 21.62 [21.43–21.95] | 1.59× [1.57–1.60] | 34.09 → 21.60 | 160.00 → 48.00 |
+| 16 | 96.39 [78.37–114.49] | 54.51 [53.74–55.89] | 1.77× [1.75–1.79] | 95.00 → 53.85 | 640.00 → 192.00 |
+
+```sh
+python3 scripts/paired_session_worker.py reports/local/routing-burst.json --burst --paired reports/local/routing.json --base reports/local/routing-base
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/burst.json --burst --paired reports/performance-audit/session-routing-2026-12-30/paired.json
+```
+
+### 复测单操作重置
+
+[先前的句柄退出改动](#异步句柄所有权)使单操作重置均值增加 4.6%。本次[使用 48 个独立 JVM 的复测](../../reports/performance-audit/session-releases-2026-12-30/paired.json)沿用 `ResetCycleProbe` 源码和句柄改动前的基线 `d930174`，候选 JAR 及设置与会话路由表相同。比值同时覆盖句柄所有权与会话路由改动，无法单独归因。单个操作重置均值仍然更慢。单操作分配量为 360 → 192 B/op，64 个操作为 13506 → 6241 B/op。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6662.44 [6461.11–6835.48] | 6293.25 [6056.42–6565.57] | 1.06× [1.05–1.07] | 85.61 → 64.08 |
+| `1` | 12195.43 [12076.35–12467.12] | 13350.50 [13196.26–13496.00] | 0.91× [0.90–0.93] | 360.41 → 192.17 |
+| `4` | 12420.77 [12267.99–12580.63] | 11910.20 [11637.36–12145.60] | 1.04× [1.02–1.06] | 976.35 → 480.19 |
+| `64` | 35441.75 [35226.09–35868.33] | 22478.15 [22268.78–22806.03] | 1.58× [1.56–1.59] | 13505.89 → 6241.01 |
+
+```sh
+git worktree add --detach reports/local/release-base d930174158aeca9ff70e9af419e0c0dc0f70d2ff
+(cd reports/local/release-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_workload.py reports/local/session-releases.json --base reports/local/release-base --collect cancel-cycle
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/paired.json
+```
+
+### 第一版会话路由试验
+
+[第一版绑定](../../reports/performance-audit/session-routing-2026-12-30/first.json)在每次调用上单独保存所属线程引用。四阶段请求为 1.01× [0.98–1.03]，分配 528 → 440 B/op。十六阶段为 0.96× [0.95–0.98]，其中一个区组 B/A 为 1.0511，略超 1.05 上限，均值仍在目标内，因此结论不确定。[延长预热](../../reports/performance-audit/session-warmup-2026-12-30/first.json)后同一深度为 0.98× [0.97–0.99]。[单操作重置对照](../../reports/performance-audit/session-releases-2026-12-30/first.json)为 0.96× [0.94–0.97]。前两版试验的普通会话基线为 `6823c48`，重置基线沿用上方的 `d930174`。最终对照之前的 WebSocket 空闲关闭修复改变了服务端制品，基线侧路由源码和各版夹具源码一致。每一组对照共用一份探针 JAR。探针包内同时包含运行时类，因此不同方案的探针 JAR 指纹也会变化。最终实现仅在会话绑定上保存所属线程，利用了同步调用之间工作线程固定的约束。
+
+复测第一版时，在单独检出的本报告对应版本上应用这份[源码补丁](../../reports/performance-audit/session-routing-2026-12-30/first.patch)，在该副本中用 `6823c48` 的 `OminiCatServer.java` 复原服务端，再构建，用新的输出文件名重复三次采集。对照第一版文件检查指纹。
+
+```sh
+git apply reports/performance-audit/session-routing-2026-12-30/first.patch
+git restore --source=6823c48 -- ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/first.json
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/first.json
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/first.json
+```
+
+### 只调整线程归属的中间版本
+
+[中间版本](../../reports/performance-audit/session-routing-2026-12-30/owner.json)在绑定上保存所属工作线程，等待机制保持不变。使用相同的对照、主机、夹具和交叉设置。四阶段原始请求为 0.99× [0.98–1.00]，分配量为 528 → 376 B/op。[十六阶段连续发帧](../../reports/performance-audit/session-routing-2026-12-30/owner-burst.json)每帧工作线程 CPU 时间为 100.39 → 54.08 纳秒。同一深度只保留一个在途请求时，总体平均耗时比 B/A 为 1.0503，最慢区组 1.0634，未达到 1.05 的目标上限。[延长预热](../../reports/performance-audit/session-warmup-2026-12-30/owner.json)按反向 A/B 测得 0.99× [0.95–1.04]。[单操作重置](../../reports/performance-audit/session-releases-2026-12-30/owner.json)测得 0.97× [0.96–0.99]。同时保留[会话建立](../../reports/performance-audit/session-routing-2026-12-30/owner-setup.json)与[工作线程分配](../../reports/performance-audit/session-routing-2026-12-30/owner-worker.json)对照。复测时在单独检出的报告版本上应用该版的[补丁](../../reports/performance-audit/session-routing-2026-12-30/owner.patch)，按第一版的方法复原服务端源码，再构建并采集。
+
+```sh
+git apply reports/performance-audit/session-routing-2026-12-30/owner.patch
+git restore --source=6823c48 -- ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/owner.json
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/owner.json
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/owner.json
+python3 scripts/paired_session_setup.py reports/performance-audit/session-routing-2026-12-30/owner-setup.json --paired reports/performance-audit/session-routing-2026-12-30/owner.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/owner-worker.json --paired reports/performance-audit/session-routing-2026-12-30/owner.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/owner-burst.json --burst --paired reports/performance-audit/session-routing-2026-12-30/owner.json
+```
+
+### 排队任务与等待提交的生产者
+
+[固定工作量矩阵](../../reports/performance-audit/session-routing-2026-12-30/admission.json)在相同主机和 JVM 版本上使用两份内核 JAR 和同一探针，在 72 个独立 JVM 中复跑[接纳竞争实验](#会话接纳竞争)。每名生产者预热和计量的样本数与该实验一致。每场景三个 ABBA 区组，第二组反转场景次序。每帧耗时为总吞吐量的倒数。加速比为各区组 A/B 的均值和范围。CPU 和分配按进程总量折算至每帧，P50、P99 是逐帧提交到输出的延迟。
+
+| 生产者 / 容量 | 平均加速比 [范围] | 每帧耗时 µs | 每帧 CPU µs | 每帧分配 B | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.01× [1.00–1.03] | 5.84 → 5.76 | 7.19 → 6.69 | 408.84 → 255.83 | 8.61 → 8.46 | 18.20 → 16.38 |
+| 1 / 64 | 1.22× [1.16–1.28] | 0.33 → 0.27 | 0.69 → 0.59 | 316.56 → 169.73 | 15.73 → 12.42 | 48.67 → 26.74 |
+| 16 / 64 | 1.22× [1.19–1.24] | 1.49 → 1.23 | 1.89 → 1.55 | 338.52 → 173.68 | 94.33 → 64.24 | 302.90 → 186.96 |
+| 16 / 1 | 1.02× [1.00–1.03] | 6.33 → 6.23 | 7.75 → 7.66 | 429.81 → 255.97 | 109.15 → 106.67 | 167.22 → 171.40 |
+| 128 / 1 | 0.98× [0.94–1.01] | 8.75 → 8.91 | 11.09 → 11.50 | 430.91 → 256.46 | 1133.74 → 1123.49 | 1527.38 → 1535.08 |
+| 384 / 1 | 1.04× [1.02–1.06] | 14.54 → 14.03 | 18.53 → 18.55 | 440.49 → 256.56 | 5531.98 → 5319.62 | 6383.02 → 5902.47 |
+
+```sh
+python3 scripts/session_admission.py reports/local/routing-admission.json --collect reports/local/routing-base
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/admission.json
+```
+
+队列容量为 64 帧时，单生产者与十六名生产者吞吐量分别为 1.22× 和 1.22×。384 名生产者竞争一个空位时吞吐量为 1.04×，P99 均值为 6.38 → 5.90 毫秒。各组 P99 均值最大增幅为 2.5%，对应 16 名生产者和容量 1。各场景使用独立的闭环负载，路由分配目标适用于单个在途请求。
+
+### 唤醒改变带来的尾延迟
+
+[下一版试验](../../reports/performance-audit/session-routing-2026-12-30/eager.json)保持相同的工作线程归属，将记账和选取下一项放到一次加锁中。提交者持有会话锁时直接调用 `LockSupport.unpark`。四阶段请求为 1.01× [1.00–1.02]，分配量 528 → 336 B/op。十六阶段为 0.98× [0.96–1.00]，[延长预热](../../reports/performance-audit/session-warmup-2026-12-30/eager.json)后为 0.98× [0.97–0.98]。[单操作重置](../../reports/performance-audit/session-releases-2026-12-30/eager.json)为 0.94× [0.93–0.95]。各项对照都沿用最终版本的实验设计，包括[会话建立](../../reports/performance-audit/session-routing-2026-12-30/eager-setup.json)、[工作线程分配](../../reports/performance-audit/session-routing-2026-12-30/eager-worker.json)和[连续发帧](../../reports/performance-audit/session-routing-2026-12-30/eager-burst.json)。
+
+384 名限时提交者竞争一个槽位，按总用时计算的[固定工作量吞吐量](../../reports/performance-audit/session-routing-2026-12-30/eager-admission.json)为 1.04×。P99 均值却从 6.40 升至 10.41 毫秒。最终实现与同机新采集的基线相比为 6.38 → 5.90 毫秒。单看分配量无法发现这个跨线程延迟变化。复测时，在单独检出的本报告对应版本上应用[先前实现](../../reports/performance-audit/session-routing-2026-12-30/eager.patch)，重新构建后用同样的对照方案采集。
+
+```sh
+git apply reports/performance-audit/session-routing-2026-12-30/eager.patch
+python3 scripts/paired_workload.py reports/performance-audit/session-routing-2026-12-30/eager.json
+python3 scripts/paired_workload.py reports/performance-audit/session-warmup-2026-12-30/eager.json
+python3 scripts/paired_workload.py reports/performance-audit/session-releases-2026-12-30/eager.json
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/eager-admission.json
+python3 scripts/paired_session_setup.py reports/performance-audit/session-routing-2026-12-30/eager-setup.json --paired reports/performance-audit/session-routing-2026-12-30/eager.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/eager-worker.json --paired reports/performance-audit/session-routing-2026-12-30/eager.json
+python3 scripts/paired_session_worker.py reports/performance-audit/session-routing-2026-12-30/eager-burst.json --burst --paired reports/performance-audit/session-routing-2026-12-30/eager.json
+```
+
+### 延长单槽竞争测试
+
+第二轮保留生产者数量最高的两组，每名生产者预热 256 次、计量 512 次提交。两次对照都沿用固定工作量方案，每个场景每侧六个进程，槽位数为一，每次对照均沿用该次原实验的制品。384 名生产者时，[直接唤醒](../../reports/performance-audit/session-routing-2026-12-30/eager-sustained.json)的 P99 均值为 6.11 → 10.25 毫秒，[条件变量交接](../../reports/performance-audit/session-routing-2026-12-30/sustained.json)为 6.03 → 6.89 毫秒。限时提交者首次遇到队满等待后，之后的工作线程等待都通过条件变量交接。首次等待空位时，之前直接挂起的工作线程已在首项入队时由持有同一把锁的提交者唤醒。
+
+#### 负载下直接唤醒
+
+| 生产者 / 容量 | 平均加速比 [范围] | 每帧耗时 µs | 每帧 CPU µs | 每帧分配 B | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 1 | 1.05× [1.04–1.06] | 8.87 → 8.46 | 10.20 → 10.32 | 429.70 → 224.26 | 1128.19 → 1078.81 | 1357.08 → 1462.58 |
+| 384 / 1 | 1.01× [0.99–1.02] | 13.63 → 13.52 | 16.72 → 17.10 | 429.58 → 224.21 | 5211.00 → 5166.98 | 6112.86 → 10251.41 |
+
+#### 负载下的条件变量交接
+
+| 生产者 / 容量 | 平均加速比 [范围] | 每帧耗时 µs | 每帧 CPU µs | 每帧分配 B | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / 1 | 1.05× [1.05–1.06] | 8.79 → 8.34 | 10.14 → 9.69 | 429.68 → 256.02 | 1117.31 → 1065.26 | 1382.80 → 1300.60 |
+| 384 / 1 | 0.97× [0.97–0.98] | 13.40 → 13.75 | 16.38 → 16.85 | 440.01 → 256.02 | 5118.67 → 5212.28 | 6034.01 → 6893.45 |
+
+```sh
+python3 scripts/session_admission.py reports/local/routing-long.json --collect reports/local/routing-base --sustained
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/eager-sustained.json --sustained
+python3 scripts/session_admission.py reports/performance-audit/session-routing-2026-12-30/sustained.json --sustained
+```
+
 ## 其余优化候选
 
 | 候选 | 已确认的工作 | 改变行为前需要的证据 |
 | --- | --- | --- |
-| 会话／异步调用分配 | [会话派发](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)仍使用捕获的续接对象和作用域接收器。上方仅针对直接调用的表示变更没有改变该路径；单凭采样不能得到每操作分配量。 | 匹配的普通帧／信封外部回调探针，保留有界工作、取消、代次栅栏和引用释放，并采集配对耗时／分配证据。不能将直接调用结果扩展到这些路径；媒体构造也需要独立探针。 |
 | 传输刷出合并 | [传输写入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)仍逐条刷出输出。 | 分别测量单条及突发流量。保持输出顺序和字节预留，检查单帧尾延迟。 |
 
 ## 验收与后续

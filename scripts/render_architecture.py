@@ -288,7 +288,7 @@ def locking():
         p.path(f'M406 {y+48}H462', color)
         p.port(406, y+48, color)
     p.box(462, 224, 922, 344, '#112b32', '#3e8f85', 18)
-    p.text(488, 263, 'PipelineSession · ReentrantLock + 2 Conditions', 27, TEXT, 700)
+    p.text(488, 263, 'PipelineSession · ReentrantLock + wait signals', 27, TEXT, 700)
     p.pill(1302, 239, 58, 'Ls')
     p.node(488, 294, 414, 113, 'Admission + FIFO', ('State / generation / queue', 'Atomic check-and-enqueue decisions'), TEAL, 22, 17)
     p.node(926, 294, 432, 113, 'Async bookkeeping', ('Active handles / cancellation queue', 'Metrics and lifecycle signals'), BLUE, 22, 17)
@@ -301,7 +301,7 @@ def locking():
     p.box(56, 628, 1328, 226, PANEL, LINE, 18)
     p.text(80, 668, 'ONE OWNER WORKER', 14, TEAL, 700, spacing=1.5)
     p.text(428, 668, 'Stage entry and sink entry check the originating generation.', 19, MUTED)
-    nodes = ((80, 260, 'valid(g)', ('Read volatile generation', 'No need to reacquire Ls')),
+    nodes = ((80, 260, 'currentDispatch()', ('Read volatile generation', 'No need to reacquire Ls')),
              (380, 300, 'Processor call', ('Run user code outside Ls', 'Scoped synchronous emissions')),
              (720, 260, 'Next stage', ('Repeat generation check', 'Same owner worker')),
              (1020, 340, 'FrameSink / transport', ('Encode outside session lock', 'Then check at write submission')))
