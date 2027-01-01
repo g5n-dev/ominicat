@@ -184,6 +184,22 @@ _STAGE_ENTRY = dict(
 WORKLOADS['entry-assembly'] = dict(WORKLOADS['assembly-drain'], **_STAGE_ENTRY)
 WORKLOADS['entry-reset'] = dict(WORKLOADS['reset-drain'], **_STAGE_ENTRY)
 WORKLOADS['entry-plain'] = dict(WORKLOADS['group-text'], cases={'one': 1, 'sixty-four': 64}, **_STAGE_ENTRY)
+# After flush, all unfinished writes in that group share the same start time.
+_WRITE_ALARM = dict(
+    shared=[path for path in _STAGE_ENTRY['shared'] if path != TRANSPORT + 'WriteDeadline.java']
+           + _STAGE_ENTRY['changed'] + _STAGE_ENTRY['added'],
+    changed=[TRANSPORT + 'WriteDeadline.java'], added=[])
+WORKLOADS['write-clock'] = dict(
+    fixture='WriteAlarmTrial', warmup=16_384, samples=32_768,
+    iterations={name: (524_288, 1_048_576) for name in ('single-8', 'pending-8', 'ready-8')},
+    cases={name: 2 for name in ('single-8', 'pending-8', 'ready-8', 'ready-256', 'mixed-256',
+                                 'pending-256', 'pending-512', 'single-256')},
+    helpers=[], classes=['WriteAlarmTrial$1.class'], **_WRITE_ALARM)
+WORKLOADS['clock-burst'] = dict(
+    WORKLOADS['group-text'], cases={'one': 1, 'four': 4, 'sixteen': 16, 'sixty-four': 64,
+                                    'text-256': 256, 'pcm-16': 17}, **_WRITE_ALARM)
+WORKLOADS['clock-socket'] = dict(
+    WORKLOADS['shared-loop'], cases={'same-256': 257, 'same-stalled': 1, 'other-stalled': 1}, **_WRITE_ALARM)
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

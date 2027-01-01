@@ -1,0 +1,94 @@
+--- a/ominicat-server/src/main/java/io/ominicat/server/WriteDeadline.java
++++ b/ominicat-server/src/main/java/io/ominicat/server/WriteDeadline.java
+@@ -78,30 +78,25 @@
+         if (earlier == null) earlier = group;
+     }
+
+-    private void watch(ChannelHandlerContext context, ChannelPromise pending) {
+-        if (pending.isDone()) return;
+-        try {
+-            var timer = context.executor().schedule(() -> {
+-                if (!pending.isDone()) expire.run();
+-            }, seconds, TimeUnit.SECONDS);
+-            pending.addListener(done -> {
+-                // The event loop can finish a write before dispatching an
+-                // already-due alarm. Read the same clock before cancellation.
+-                boolean due = timer.getDelay(TimeUnit.NANOSECONDS) <= 0;
+-                if (timer.cancel(false) && due) expire.run();
+-            });
+-        } catch (RejectedExecutionException stopping) {
+-            context.close();
+-        }
++    private void watch(ChannelHandlerContext context, ChannelPromise write) {
++        if (!write.isDone()) new FlushAlarm(write).start(context);
+     }
+
+-    /** One alarm for a flush with several outstanding writes. */
++    /** One alarm per flush. Completion releases only that write, even in reverse order. */
+     private final class FlushAlarm implements Runnable, ChannelFutureListener {
++        private final ChannelPromise single;
+         private final ChannelPromise[] group;
+         private ScheduledFuture<?> timer;
+         private int remaining;
+
++        FlushAlarm(ChannelPromise single) {
++            this.single = single;
++            group = null;
++            remaining = 1;
++        }
++
+         FlushAlarm(ChannelPromise[] group, int size) {
++            single = null;
+             this.group = group;
+             remaining = size;
+         }
+@@ -109,9 +104,12 @@
+         void start(ChannelHandlerContext context) {
+             try {
+                 timer = context.executor().schedule(this, seconds, TimeUnit.SECONDS);
+-                // Listeners can run immediately and decrement remaining.
+-                int size = remaining;
+-                for (int i = 0; i < size; i++) group[i].addListener(this);
++                if (single != null) single.addListener(this);
++                else {
++                    // Some listeners may be called immediately.
++                    int size = remaining;
++                    for (int i = 0; i < size; i++) group[i].addListener(this);
++                }
+             } catch (RejectedExecutionException stopping) {
+                 context.close();
+             }
+@@ -119,6 +117,10 @@
+
+         @Override public void run() {
+             // A promise may have finished before its listener was dispatched.
++            if (single != null) {
++                if (!single.isDone()) expire.run();
++                return;
++            }
+             for (var write : group) {
+                 if (write != null && !write.isDone()) {
+                     expire.run();
+@@ -128,14 +130,16 @@
+         }
+
+         @Override public void operationComplete(ChannelFuture result) {
+-            for (int i = 0; i < group.length; i++) {
+-                if (group[i] == result) {
+-                    group[i] = null;
+-                    break;
++            if (group != null) {
++                for (int i = 0; i < group.length; i++) {
++                    if (group[i] == result) {
++                        group[i] = null;
++                        break;
++                    }
+                 }
+             }
+-            // A busy loop can observe a late completion before the alarm runs.
+-            // Only the first such observer should request a close.
++            // A busy loop can observe a late completion before the due alarm.
++            // Only the first observer of expiry should request a close.
+             remaining--;
+             if (timer.getDelay(TimeUnit.NANOSECONDS) <= 0) {
+                 if (timer.cancel(false)) expire.run();

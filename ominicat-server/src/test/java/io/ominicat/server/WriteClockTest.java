@@ -6,6 +6,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
@@ -39,7 +40,7 @@ class WriteClockTest {
         assertEquals(1, expirations.get());
     }
 
-    @Test void eachPromiseCancelsOnlyItsOwnClockIncludingBatchedAndFailedWrites() {
+    @Test void completedAndFailedWritesDoNotRetireAnUnfinishedSibling() {
         channel.freezeTime();
         var first = channel.newPromise();
         var second = channel.newPromise();
@@ -120,6 +121,97 @@ class WriteClockTest {
         prompt.setSuccess();
         advance(1500);
         assertEquals(0, expirations.get());
+    }
+
+    @Test void eachFlushWithPendingWritesNeedsOnlyOneAlarm() throws Exception {
+        channel.freezeTime();
+        var pending = new ChannelPromise[512];
+        for (int i = 0; i < pending.length; i++) {
+            pending[i] = channel.newPromise();
+            channel.write("part-" + i, pending[i]);
+            if ((i + 1) % 8 == 0) channel.flush();
+        }
+        assertEquals(64, NettyQueueProbe.scheduled(channel.eventLoop()));
+        for (int i = pending.length - 1; i >= 0; i--) {
+            if ((i % 8) == 0) continue;
+            if ((i % 8) == 1) pending[i].setFailure(new IllegalStateException("failed write"));
+            else if ((i % 8) == 2) assertTrue(pending[i].cancel(false));
+            else pending[i].setSuccess();
+        }
+        assertEquals(64, NettyQueueProbe.scheduled(channel.eventLoop()));
+        advance(999);
+        for (int i = 0; i < pending.length; i += 8) pending[i].setSuccess();
+        assertEquals(0, NettyQueueProbe.scheduled(channel.eventLoop()));
+        advance(5000);
+        assertEquals(0, expirations.get());
+    }
+
+    @Test void aLateGroupCanExpireOnlyOnceEvenIfSeveralWritesWereStillPending() throws Exception {
+        channel.freezeTime();
+        var first = channel.newPromise();
+        var second = channel.newPromise();
+        var third = channel.newPromise();
+        channel.write("first", first);
+        channel.write("second", second);
+        channel.writeAndFlush("third", third);
+        channel.advanceTimeBy(1001, TimeUnit.MILLISECONDS);
+        second.setSuccess();
+        assertEquals(1, expirations.get(), "one late completion is already enough");
+        first.setSuccess();
+        third.setSuccess();
+        advance(2000);
+        assertEquals(1, expirations.get());
+        assertEquals(0, NettyQueueProbe.scheduled(channel.eventLoop()));
+    }
+
+    @Test void aLaterFlushCannotCancelTheAlarmOfAPartlyCompletedEarlierGroup() throws Exception {
+        channel.freezeTime();
+        var first = channel.newPromise();
+        var second = channel.newPromise();
+        var third = channel.newPromise();
+        channel.write("first", first);
+        channel.write("second", second);
+        channel.writeAndFlush("third", third);
+        advance(900);
+        first.setSuccess();
+        var later = channel.newPromise();
+        var last = channel.newPromise();
+        channel.write("later", later);
+        channel.writeAndFlush("last", last);
+        assertEquals(2, NettyQueueProbe.scheduled(channel.eventLoop()));
+        later.setSuccess();
+        last.setSuccess();
+        advance(99);
+        assertEquals(0, expirations.get());
+        advance(1);
+        assertEquals(1, expirations.get());
+        third.setSuccess();
+        second.setSuccess();
+        advance(1000);
+        assertEquals(1, expirations.get());
+    }
+
+    @Test void finishingOneWriteReleasesItsPromiseWhileOthersStillWait() throws Exception {
+        channel.freezeTime();
+        var held = channel.newPromise();
+        var finished = completeSibling(held);
+        for (int attempt = 0; attempt < 80 && !finished.refersTo(null); attempt++) {
+            System.gc();
+            Thread.sleep(25);
+        }
+        assertTrue(finished.refersTo(null), "shared alarm retained a completed write");
+        assertEquals(1, NettyQueueProbe.scheduled(channel.eventLoop()));
+        assertFalse(held.isDone());
+        held.setSuccess();
+        assertEquals(0, NettyQueueProbe.scheduled(channel.eventLoop()));
+    }
+
+    private WeakReference<ChannelPromise> completeSibling(ChannelPromise held) {
+        var finished = channel.newPromise();
+        channel.write("held", held);
+        channel.writeAndFlush("finished", finished);
+        finished.setSuccess();
+        return new WeakReference<>(finished);
     }
 
     private void advance(int millis) {

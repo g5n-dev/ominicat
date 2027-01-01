@@ -4319,6 +4319,77 @@ python3 scripts/paired_transport.py reports/local/entry-assembly-repeat.json --b
 python3 scripts/paired_transport.py reports/performance-audit/entry-assembly-repeat-2027-01-01/paired.json
 ```
 
+## One alarm per pending flush
+
+All unfinished writes in the same bounded flush begin waiting together. At `bc4ea82` (A), each scheduled a separate Netty task. B registers one shared alarm, removes each completed promise and cancels only after the last completion or an observed expiry. A late completion can trigger timeout even before the alarm runs. New flushes never reset an earlier clock. A completed write needs no timer. A pending single write uses no array.
+
+`WriteClockTest` freezes Netty time and checks out-of-order completion, cancellation, failure, a late loop and overlapping flushes. A weak-reference check keeps one promise pending while its completed sibling is collected. Keeping the completed reference made this test fail. With 512 stalled writes in groups of eight, the scheduled count went from 512 to 64 and returned to zero. In `WriteBacklogTest`, a real socket stops reading a 1 MiB message. The worker queues 256 more replies before the channel loop resumes. Each of eight tasks flushes 1, 8, 8, 8 and 7 messages. With one idle timer and the initial blocked write included, scheduled tasks fell from 258 to 42. After reading all messages in order, the test checks the idle timer alone remains, pending bytes are zero, and close is `1000`. With the candidate handler and write deadline enabled, the isolated socket check passed 40 consecutive repetitions each on Java 17, 21 and 25.
+
+The [Netty handler trial](../reports/performance-audit/write-clock-2027-01-01/paired.json) uses a frozen `EmbeddedChannel` clock. `pending` holds every write, `ready` completes inside the outbound handler, `mixed` completes alternate writes and `single` flushes after each write. Other cases flush at most eight at a time. Registration includes promise creation, submission and flush. Complete includes releasing the outstanding promises in reverse order and draining tasks. Any unexpected early or late timeout fails the trial. A single isolated registration sometimes took zero clock ticks, so the smallest case uses eight writes. `single-8` flushes each one separately. Eight writes use 524288 warmups and 1048576 measurements. Larger cases use 16384 and 32768.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each row uses twelve fresh JVMs ordered ABBA, BAAB, ABBA. Read A → B as means across six processes per side, including P99. Ratios show the mean and range of three paired blocks. Source, fixture, class and JAR hashes and per-process measurements are in the archives.
+
+| Writes | Registration µs | Cycle µs | Cycle A/B [range] | Cycle P99 µs | CPU µs | B per cycle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `single-8` | 0.38 → 0.38 | 0.55 → 0.55 | 1.01 [1.00–1.02] | 0.92 → 0.94 | 0.59 → 0.59 | 1280.00 → 1280.00 |
+| `pending-8` | 0.34 → 0.27 | 0.51 → 0.41 | 1.23 [1.23–1.24] | 0.95 → 1.30 | 0.54 → 0.44 | 1280.00 → 528.00 |
+| `ready-8` | 0.24 → 0.24 | 0.26 → 0.26 | 1.00 [0.99–1.01] | 1.09 → 1.12 | 0.29 → 0.29 | 384.00 → 384.00 |
+| `ready-256` | 7.31 → 7.33 | 7.69 → 7.71 | 1.00 [0.99–1.01] | 12.41 → 12.64 | 7.86 → 7.88 | 12288.01 → 12288.01 |
+| `mixed-256` | 9.25 → 8.84 | 11.78 → 11.13 | 1.06 [1.05–1.07] | 17.31 → 16.22 | 12.07 → 11.44 | 26624.01 → 16896.01 |
+| `pending-256` | 10.66 → 9.08 | 15.63 → 13.61 | 1.15 [1.11–1.19] | 23.54 → 19.26 | 16.28 → 13.90 | 40960.01 → 16896.01 |
+| `pending-512` | 20.37 → 17.09 | 30.42 → 25.64 | 1.19 [1.16–1.21] | 40.65 → 34.76 | 31.57 → 26.06 | 81920.01 → 33792.01 |
+| `single-256` | 11.28 → 11.50 | 16.32 → 16.53 | 0.99 [0.98–1.01] | 22.31 → 22.70 | 16.99 → 17.21 | 40960.01 → 40960.01 |
+
+A [second series](../reports/performance-audit/write-clock-repeat-2027-01-01/paired.json) repeats the entire handler matrix with identical source, JARs and settings.
+
+| Writes | Registration µs | Cycle µs | Cycle A/B [range] | Cycle P99 µs | CPU µs | B per cycle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `single-8` | 0.39 → 0.38 | 0.57 → 0.56 | 1.02 [1.01–1.02] | 1.01 → 0.99 | 0.60 → 0.60 | 1280.00 → 1280.00 |
+| `pending-8` | 0.34 → 0.27 | 0.51 → 0.42 | 1.22 [1.21–1.23] | 0.85 → 1.34 | 0.55 → 0.45 | 1280.00 → 528.00 |
+| `ready-8` | 0.24 → 0.24 | 0.27 → 0.27 | 1.00 [0.99–1.01] | 1.10 → 1.08 | 0.29 → 0.29 | 384.00 → 384.00 |
+| `ready-256` | 7.56 → 7.55 | 7.94 → 7.93 | 1.00 [1.00–1.01] | 13.12 → 12.50 | 8.10 → 8.10 | 12288.01 → 12288.01 |
+| `mixed-256` | 9.49 → 9.53 | 12.08 → 11.87 | 1.02 [0.98–1.05] | 17.78 → 16.95 | 12.38 → 12.17 | 26624.01 → 16896.01 |
+| `pending-256` | 10.57 → 9.07 | 15.63 → 13.70 | 1.14 [1.07–1.18] | 23.36 → 19.14 | 16.31 → 13.99 | 40960.01 → 16896.01 |
+| `pending-512` | 20.41 → 17.51 | 30.56 → 26.26 | 1.16 [1.15–1.19] | 41.58 → 35.92 | 31.68 → 26.58 | 81920.01 → 33792.01 |
+| `single-256` | 11.40 → 11.20 | 16.46 → 16.27 | 1.01 [0.99–1.03] | 21.81 → 22.24 | 17.11 → 16.90 | 40960.01 → 40960.01 |
+
+[Real bursts](../reports/performance-audit/clock-burst-2027-01-01/paired.json) and [competing sockets](../reports/performance-audit/clock-socket-2027-01-01/paired.json) reuse the [socket trial](#sharing-a-channel-thread-during-long-bursts) with a 10 s write deadline and 768 warmups and 2048 measurements. First covers the echo, the first verified PCM after the echo or the short response on a second socket. CPU and allocation include both ends.
+
+| Case | First µs | First P99 µs | Complete µs | Complete P99 µs | Complete A/B [range] | CPU µs | B per exchange |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 55.42 → 56.15 | 123.78 → 124.95 | 55.42 → 56.15 | 123.78 → 124.95 | 0.99 [0.98–1.00] | 202.63 → 201.05 | 557.66 → 559.18 |
+| `four` | 55.61 → 55.64 | 107.46 → 111.67 | 57.56 → 57.74 | 117.92 → 121.87 | 1.00 [0.99–1.01] | 237.60 → 238.71 | 1190.97 → 1199.37 |
+| `sixteen` | 54.40 → 53.88 | 105.78 → 105.53 | 68.94 → 68.15 | 139.24 → 138.24 | 1.01 [0.97–1.07] | 296.27 → 291.54 | 3735.44 → 3733.32 |
+| `sixty-four` | 49.31 → 51.76 | 113.66 → 119.56 | 101.63 → 104.21 | 177.26 → 187.73 | 0.98 [0.93–1.03] | 440.63 → 451.16 | 13891.22 → 13894.89 |
+| `text-256` | 56.52 → 54.77 | 145.75 → 101.24 | 256.47 → 257.24 | 393.98 → 346.38 | 1.00 [0.99–1.00] | 520.88 → 518.46 | 54591.27 → 54575.36 |
+| `pcm-16` | 66.58 → 67.98 | 151.35 → 142.95 | 101.87 → 103.24 | 200.56 → 197.90 | 0.99 [0.95–1.02] | 466.27 → 470.77 | 41973.35 → 41960.06 |
+| `same-256` | 186.27 → 188.02 | 261.02 → 263.94 | 193.41 → 195.21 | 273.66 → 274.06 | 0.99 [0.98–1.01] | 480.71 → 464.42 | 55740.89 → 55728.52 |
+| `same-stalled` | 51.62 → 51.44 | 114.32 → 114.24 | 51.62 → 51.44 | 114.32 → 114.24 | 1.00 [0.99–1.02] | 197.24 → 195.56 | 763.80 → 763.03 |
+| `other-stalled` | 51.47 → 51.23 | 111.56 → 111.13 | 51.47 → 51.23 | 111.56 → 111.13 | 1.00 [1.00–1.01] | 194.77 → 194.03 | 766.16 → 762.86 |
+
+At 512 pending writes, the cycle used 58.75% less allocation, completed 1.19× and 1.16× faster in the two series, and reduced P99 both times. Eight pending writes in one flush improved mean time but increased cycle P99 from 0.95 to 1.30 µs and from 0.85 to 1.34 µs. Eight independent flushes held allocation steady and measured 1.01× and 1.02×. The socket controls show little change beside a nonreading peer. A 64-message burst took 2.5% longer with higher P99. A 256-message burst had a similar mean and lower P99. The strongest evidence for this change is lower timer count and allocation under backlog. A local promise cannot establish remote receipt.
+
+Separate JFR recordings cover startup, 16384 warmups and 32768 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `pending-512` | A | `AbstractChannelHandlerContext.write` (39) | `DefaultChannelPromise` | 14 | 12.45 |
+| `pending-512` | B | `AbstractChannelHandlerContext.write` (46) | `DefaultChannelPromise` | 7 | 7.26 |
+
+A discarded version used the same object for a single promise and a group. The [first](../reports/performance-audit/write-clock-unified-2027-01-01/paired.json) and [second](../reports/performance-audit/write-clock-unified-2027-01-01/repeat.json) handler series used 192 additional JVMs with the same settings. For `single-8` the cycle took 552 → 629 ns and 561 → 628 ns, despite saving 128 B per cycle. B keeps the original single-write path. Apply the [experiment patch](../reports/performance-audit/write-clock-unified-2027-01-01/unified.patch) to this revision in a separate checkout to reproduce the discarded version.
+
+```sh
+git worktree add --detach reports/local/before-write-clocks bc4ea82d76c37dca25726774de3737a9fe7ea63f
+(cd reports/local/before-write-clocks && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+for workload in write-clock clock-burst clock-socket; do
+  python3 scripts/paired_transport.py "reports/local/$workload.json" --base reports/local/before-write-clocks --collect "$workload"
+  python3 scripts/paired_transport.py "reports/performance-audit/$workload-2027-01-01/paired.json"
+done
+python3 scripts/paired_transport.py reports/local/write-clock-repeat.json --base reports/local/before-write-clocks --collect write-clock
+python3 scripts/paired_transport.py reports/performance-audit/write-clock-repeat-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

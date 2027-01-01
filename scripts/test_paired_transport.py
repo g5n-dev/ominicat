@@ -43,6 +43,9 @@ ARCHIVES = {
     'entry-assembly': 'entry-assembly-2027-01-01',
     'entry-reset': 'entry-reset-2027-01-01',
     'entry-plain': 'entry-plain-2027-01-01',
+    'write-clock': 'write-clock-2027-01-01',
+    'clock-burst': 'clock-burst-2027-01-01',
+    'clock-socket': 'clock-socket-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -227,6 +230,39 @@ class TransportEvidenceTest(unittest.TestCase):
         self.assertEqual(['overlap'], trial.WORKLOADS['entry-assembly']['flags'])
         self.assertEqual(['overlap'], trial.WORKLOADS['entry-reset']['flags'])
         self.assertEqual(['writes', 'C'], trial.WORKLOADS['entry-plain']['flags'])
+
+    def test_write_alarm_registration_and_socket_runs_compare_only_the_write_handler(self):
+        trial_data = self.matrix_metadata('write-clock')
+        self.assertEqual(trial_data, self.matrix_metadata('write-clock', 'write-clock-repeat-2027-01-01'))
+        initial = self.matrix_metadata('entry-assembly')['hashes']['B']
+        a, b = (trial_data['hashes'][s] for s in 'AB')
+        self.assertEqual(initial, a)
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WriteDeadline.java'},
+                         {k for k in a if a[k] != b[k]})
+        for key in ('clock-burst', 'clock-socket'):
+            sockets = self.matrix_metadata(key)
+            for side in 'AB':
+                self.assertEqual(sockets['hashes'][side], trial_data['hashes'][side])
+        self.assertEqual(['writes', 'C'], trial.WORKLOADS['clock-burst']['flags'])
+        self.assertEqual({'single-8', 'pending-8', 'ready-8'},
+                         set(trial.WORKLOADS['write-clock']['iterations']))
+
+    def test_discarded_single_write_variant_used_the_same_settings(self):
+        final = self.matrix_metadata('write-clock')
+        folder = trial.ROOT / 'reports/performance-audit/write-clock-unified-2027-01-01'
+        before = self.matrix_metadata('write-clock', folder.name)
+        data = trial.parse_json('repeat', trial.privacy_check('repeat', (folder / 'repeat.json').read_bytes()))
+        with redirect_stdout(StringIO()):
+            trial.summarize(data)
+        data.pop('rows')
+        self.assertEqual(before, data)
+        old = before['hashes'].pop('B')
+        selected = final['hashes'].pop('B')
+        self.assertEqual(before, final)
+        self.assertEqual(set(old), set(selected))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WriteDeadline.java'},
+                         {k for k in old if old[k] != selected[k]})
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')
