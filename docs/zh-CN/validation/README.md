@@ -73,6 +73,10 @@ python validation/summarize.py reports/local/deep/soak reports/local/deep/analys
 
 [重叠处理检查](../performance-audit.md#合成期间处理下一句语音)使用 `--collect speech-queue-off` 进行跨版本对照，并用 `--collect speech-overlap` 核对同一构建。双轮组的 `first` 截至转写对端验证第二段 WAV，`complete` 覆盖两轮完整回复。
 
+## 后续 HTTP 请求期间交付前一段音频
+
+[交付检查](../performance-audit.md#下一轮上游请求期间的音频交付)使用 `--collect upstream-off` 进行跨版本对照，并用 `--collect upstream-wait` 比较同一构建的两组设置。`gap-` 组的 `first` 截至第一轮第二包 PCM 校验通过，`complete` 包含两轮完整回复。
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。

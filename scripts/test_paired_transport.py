@@ -23,6 +23,8 @@ ARCHIVES = {
     'voice-chunks': 'voice-chunks-2027-01-01',
     'speech-queue-off': 'speech-queue-off-2027-01-01',
     'speech-overlap': 'speech-overlap-2027-01-01',
+    'upstream-off': 'upstream-off-2027-01-01',
+    'upstream-wait': 'upstream-wait-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -473,3 +475,20 @@ class TransportEvidenceTest(unittest.TestCase):
         a, b = (default['hashes'][side] for side in 'AB')
         self.assertEqual({trial.SPEECH_QUEUE}, set(b) - set(a))
         self.assertEqual({trial.SERVER, trial.SPEECH_FACTORY}, {name for name in a if a[name] != b[name]})
+
+    def test_upstream_waits_keep_the_same_speech_queue_and_two_reply_boundaries(self):
+        before = self.matrix_metadata('upstream-off')
+        after = self.matrix_metadata('upstream-wait')
+        self.assertEqual(before['hashes']['B'], after['hashes']['runtime'])
+        self.assertEqual(before['hashes']['fixture'], after['hashes']['fixture'])
+        self.assertEqual(before['compiled'], after['compiled'])
+        a, b = (before['hashes'][side] for side in 'AB')
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({trial.SERVER, *trial.UPSTREAM}, {name for name in a if a[name] != b[name]})
+        broken = copy.deepcopy(self.saved('upstream-wait'))
+        for row in broken['rows']:
+            if row['scenario'] == 'gap-5000-chat':
+                row['responses'] = 54
+                break
+        with self.assertRaisesRegex(ValueError, 'workload'):
+            trial.summarize(broken)

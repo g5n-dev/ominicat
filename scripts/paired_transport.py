@@ -275,6 +275,18 @@ WORKLOADS['speech-overlap'] = dict(
     cases={'single-burst': 54, 'single-paced-1s': 54, 'pair-burst': 108,
            'pair-paced-1s': 108, 'pair-paced-5s': 508, 'pair-delayed-5s': 508},
     iterations={key: (2, 5) for key in ('single-paced-1s', 'pair-paced-1s', 'pair-paced-5s', 'pair-delayed-5s')})
+UPSTREAM = [BODY + name + '.java' for name in ('ChatFactory', 'TranscriptionFactory', 'Options', 'SpeechFactory')]
+UPSTREAM += [TRANSPORT + 'DeadlineStage.java', TRANSPORT + 'WebSocketEndpoint.java']
+UPSTREAM_SOURCES = [*SPEECH_DEPENDENCIES, SPEECH_QUEUE]
+GAPS = ('gap-0-asr', 'gap-500-asr', 'gap-500-chat', 'gap-5000-asr', 'gap-5000-chat')
+WORKLOADS['upstream-off'] = dict(
+    VOICE, cases={'burst': 5, 'upstream-burst': 54}, flags=['A'],
+    shared=[path for path in UPSTREAM_SOURCES if path not in UPSTREAM],
+    changed=UPSTREAM, added=[])
+WORKLOADS['upstream-wait'] = dict(
+    VOICE, modes=('A', 'B'), shared=UPSTREAM_SOURCES,
+    cases={'upstream-burst': 54, **dict.fromkeys(GAPS, 108)},
+    iterations=dict.fromkeys(GAPS, (2, 5)))
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

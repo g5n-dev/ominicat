@@ -10,7 +10,7 @@ import java.util.Map;
 public final class SpeechFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "openai-speech"; }
     @Override public Processor create(Map<String, String> options) {
-        Options.allowedHttp(options, "voice", "maxTextChars", "pcmChunkMillis", "providerQueueCapacity");
+        Options.allowedHttp(options, "voice", "maxTextChars", "pcmChunkMillis");
         CompatibleClient client = new CompatibleClient(options);
         int maxChars = Options.integer(options, "maxTextChars", 4096, 1, 4096);
         String voice = options.getOrDefault("voice", "alloy");

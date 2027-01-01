@@ -118,7 +118,7 @@ WebSocket 会话构造可选配 `initializationTimeoutSeconds` 时限。事件�
 
 WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时限。它属于连接策略，由通道事件循环管理计时器。处理完成与超时竞争一次终结关闭。到期后发起取消，接纳名额仍要等到通道失活和处理清理均完成后释放。内核保留原有的 `finish()` 行为。
 
-配置重置或排空时限后，`PipelineAssembly` 会在信封处理和活动记录的外层用 `DeadlineStage` 包装每个已配置的阶段。包装器保留 `Processor` 与 `AsyncProcessor` 的区别。每次进入阶段前，它请 `WebSocketEndpoint` 检查排空时限，进入重置钩子前则同时检查两项时限。即使通道线程繁忙，过期的调用也无法再启动下一阶段。清理始终交由底层阶段执行。内核负责执行顺序与取消，服务端选择时钟和关闭原因。
+配置重置或排空时限后，`PipelineAssembly` 会在信封处理和活动记录的外层用 `DeadlineStage` 包装每个已配置的阶段。包装器保留 `Processor` 与 `AsyncProcessor` 的区别。每次进入阶段前，它请 `WebSocketEndpoint` 检查排空时限，进入重置钩子前则同时检查两项时限。即使通道线程繁忙，过期的调用也无法再启动下一阶段。异步阶段通过 `AsyncEmitter.isCancelled()` 检查取消状态时，也会复核排空期限。提供方工作线程取出排队请求时会检查，即使会话线程和事件循环同时繁忙也可生效。查询在复核时钟前释放会话锁。到期后回调可进入 `outputLock` 发起取消，取消动作另由会话线程执行。弱引用避免被缓存的回调持有连接。已开始的请求仍需配合取消。清理始终交由底层阶段执行。内核负责执行顺序与取消，服务端选择时钟和关闭原因。
 
 工作线程在预留处理器输出与清理完成时检查同一单调排空时限，避免事件循环繁忙时接纳过期结果。工作线程无法推进时仍由计时器请求取消。
 
@@ -136,7 +136,7 @@ WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时�
 
 默认情况下，内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。
 
-显式启用 `providerQueueCapacity` 时，[有序适配器](ominicat-providers/README.md#有序后台语音合成)封装同一合成实现。一个额外工作线程负责合成状态及 HTTP 请求，`AsyncEmitter` 经现有 FIFO 从下一阶段恢复。适配器在提交任务前注册取消动作，重置或关闭状态前等待原工作线程退出。会话准入计数不统计提供方线程。
+启用 `providerQueueCapacity` 后，[有序适配器](ominicat-providers/README.md#有序的提供方队列)把对应 HTTP 处理器和可变状态交由一个专属工作线程管理。入队前登记取消操作，`AsyncEmitter` 通过会话 FIFO 从下一阶段继续执行。重置或关闭前等待各自的工作线程退出。转写和聊天各用独立队列后，会话工作线程仍可交付上一轮语音回调。工作线程数和活跃句柄数会变化，会话接纳和内核调度方式保持不变。
 
 `ChatFactory` 决定何时重置 `contentIdleTimeoutMillis`，只有成功交付非空正文增量才会启动下一次等待。`BodyDeadline` 在可续期的时限与固定响应时限间取较早者。传输等待和缓冲事件检查共用该时钟，HTTP 读取器无需了解 SSE 语法。
 

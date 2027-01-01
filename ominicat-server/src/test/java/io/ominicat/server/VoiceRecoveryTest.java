@@ -96,6 +96,48 @@ class VoiceRecoveryTest {
         }
     }
 
+    static Stream<Arguments> upstream() {
+        return examples().flatMap(path -> Stream.of(Stage.ASR, Stage.CHAT).map(stage -> Arguments.of(path, stage)));
+    }
+
+    @ParameterizedTest @MethodSource("upstream")
+    void previousSpeechCanFinishDuringTheNextProviderCall(Path path, Stage stage) throws Exception {
+        try (var peer = new Peer(Stage.SPEECH, true)) {
+            peer.holdNext = stage;
+            try (var server = new OminiCatServer(peer.config(path, false, true), new PluginRegistry()).start();
+                 var socket = new RawWebSocketClient(server.port())) {
+                peer.startHeldTurn(socket);
+                sendTurn(socket, NEW, OLD.length / 2);
+                assertTrue(peer.blocked.await(3, SECONDS));
+                // Return the last byte of the previous sample. The next HTTP
+                // request must still be held when the entire first turn drains.
+                peer.finishSample = true;
+                peer.release.countDown();
+                socket.socket.setSoTimeout(2500);
+                try {
+                    expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(new byte[2]),
+                            24000, 1, "speech", HEAD.length / 2)));
+                    expect(socket, BOUNDARY);
+                    expect(socket, BOUNDARY);
+                    assertEquals(1, peer.proceed.getCount());
+                } finally { peer.proceed.countDown(); }
+                verifyReplacement(socket, true, HEAD.length / 2 + 1);
+                awaitEmpty(server);
+                peer.verifyRequests();
+            }
+        }
+    }
+
+    @ParameterizedTest @MethodSource("upstream")
+    void queuedProviderCancellationAllowsTheNextTurnBeforeHttpEof(Path path, Stage stage) throws Exception {
+        interrupt(path, stage, false, true);
+    }
+
+    @ParameterizedTest @MethodSource("upstream")
+    void queuedProviderIdleExpiryStillReleasesTheOnlySlot(Path path, Stage stage) throws Exception {
+        expire(path, stage, false, true);
+    }
+
     private static void interrupt(Path path, Stage stalled, boolean chunks, boolean queued) throws Exception {
         try (var peer = new Peer(stalled, chunks);
              var server = new OminiCatServer(peer.config(path, false, queued), new PluginRegistry()).start();
@@ -191,6 +233,9 @@ class VoiceRecoveryTest {
         private final HttpServer http;
         private final WorkerThreads.TaskExecutor executor = WorkerThreads.executor("voice-recovery-", 4);
         private final CountDownLatch held = new CountDownLatch(1);
+        private volatile Stage holdNext;
+        private final CountDownLatch blocked = new CountDownLatch(1);
+        private final CountDownLatch proceed = new CountDownLatch(1);
         private final CountDownLatch nextChat = new CountDownLatch(1);
         private volatile boolean finishSample;
         private final CountDownLatch release = new CountDownLatch(1);
@@ -223,6 +268,9 @@ class VoiceRecoveryTest {
                 assertEquals("30", options.get("timeoutSeconds"));
                 options.put("baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1");
                 options.put("model", "local-fixture");
+                if (queued && (type.equals("openai-transcribe") || type.equals("openai-chat"))) {
+                    options.put("providerQueueCapacity", "64");
+                }
                 if (type.equals("openai-speech")) {
                     if (chunks) options.put("pcmChunkMillis", "10");
                     if (queued) options.put("providerQueueCapacity", "16");
@@ -242,6 +290,15 @@ class VoiceRecoveryTest {
             try (exchange) {
                 int n = stage == Stage.ASR ? turn.incrementAndGet() : turn.get();
                 requests.add(new Request(stage, n, exchange.getRequestBody().readAllBytes()));
+                if (n == 2 && stage == holdNext) {
+                    blocked.countDown();
+                    try {
+                        if (!proceed.await(12, SECONDS)) throw new IOException("fixture never released");
+                    } catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("fixture interrupted", stopped);
+                    }
+                }
                 if (n == 2 && stage == Stage.CHAT) nextChat.countDown();
                 boolean hold = n == 1 && stage == stalled;
                 String tag = n == 1 ? "old" : "new";
@@ -299,6 +356,7 @@ class VoiceRecoveryTest {
         }
 
         @Override public void close() {
+            proceed.countDown();
             release.countDown();
             http.stop(0);
             executor.close();

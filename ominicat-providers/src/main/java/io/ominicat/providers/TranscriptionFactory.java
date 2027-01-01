@@ -53,7 +53,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
         String speaker = label(options.getOrDefault("speaker", "user"), "speaker");
         Map<String, String> speakers = mappings(options.getOrDefault("speakers", ""), "speakers");
         Map<String, String> roles = mappings(options.getOrDefault("roles", ""), "roles");
-        return new Processor() {
+        Processor transcription = new Processor() {
             private final Map<String, Track> tracks = new LinkedHashMap<>();
             private int bufferedBytes;
 
@@ -154,6 +154,7 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
                 bufferedBytes = 0;
             }
         };
+        return QueuedProvider.wrap(transcription, options);
     }
 
     private static final class Track {
