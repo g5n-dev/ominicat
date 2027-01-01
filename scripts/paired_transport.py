@@ -200,6 +200,17 @@ WORKLOADS['clock-burst'] = dict(
                                     'text-256': 256, 'pcm-16': 17}, **_WRITE_ALARM)
 WORKLOADS['clock-socket'] = dict(
     WORKLOADS['shared-loop'], cases={'same-256': 257, 'same-stalled': 1, 'other-stalled': 1}, **_WRITE_ALARM)
+WORKLOADS['owned-stages'] = dict(
+    WORKLOADS['entry-assembly'],
+    shared=[src for src in _WRITE_ALARM['shared'] if src != TRANSPORT + 'PipelineAssembly.java']
+           + _WRITE_ALARM['changed'] + [BODY + 'Options.java'],
+    changed=[TRANSPORT + 'PipelineAssembly.java', BODY + 'EchoFactory.java'], added=[])
+WORKLOADS['echo-preflight'] = dict(
+    WORKLOADS['owned-stages'], fixture='EchoPreflight', cases={'one': 1, 'sixteen': 1, 'sixty-four': 1},
+    warmup=4096, samples=8192, flags=[], helpers=[], classes=[])
+WORKLOADS['owned-tail'] = dict(
+    WORKLOADS['owned-stages'], warmup=512, samples=4096,
+    cases={'one': 4, 'four': 4, 'sixteen': 4}, flags=['overlap-tail'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

@@ -46,6 +46,9 @@ ARCHIVES = {
     'write-clock': 'write-clock-2027-01-01',
     'clock-burst': 'clock-burst-2027-01-01',
     'clock-socket': 'clock-socket-2027-01-01',
+    'echo-preflight': 'echo-preflight-2027-01-01',
+    'owned-tail': 'owned-tail-2027-01-01',
+    'owned-stages': 'owned-stages-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -263,6 +266,30 @@ class TransportEvidenceTest(unittest.TestCase):
         self.assertEqual(set(old), set(selected))
         self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WriteDeadline.java'},
                          {k for k in old if old[k] != selected[k]})
+
+    def test_ownership_checks_connect_factory_and_session_measurements(self):
+        setup = self.matrix_metadata('owned-stages')
+        self.assertEqual(setup, self.matrix_metadata('owned-stages', 'owned-stages-repeat-2027-01-01'))
+        longer = self.matrix_metadata('owned-tail')
+        self.assertEqual(['overlap-tail'], trial.WORKLOADS['owned-tail']['flags'])
+        self.assertEqual(4096, trial.WORKLOADS['owned-tail']['samples'])
+        for side in 'AB':
+            self.assertEqual(setup['hashes'][side], longer['hashes'][side])
+        preflight = self.matrix_metadata('echo-preflight')
+        for side in 'AB':
+            self.assertEqual(setup['hashes'][side], preflight['hashes'][side])
+        path = trial.ROOT / 'reports/performance-audit/echo-identity-2027-01-01/paired.json'
+        registry = trial.parse_json(path.name, trial.privacy_check(path.name, path.read_bytes()))
+        echo = trial.BODY + 'EchoFactory.java'
+        a, b = (setup['hashes'][side] for side in 'AB')
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({trial.SERVER, echo, trial.TRANSPORT + 'PipelineAssembly.java'},
+                         {key for key in a if a[key] != b[key]})
+        for side in 'AB':
+            variant = registry['hashes']['variants'][side]
+            self.assertEqual(variant['jar'], setup['hashes'][side][trial.SERVER])
+            self.assertEqual(variant['sources'][echo], setup['hashes'][side][echo])
+        self.assertEqual(['overlap'], trial.WORKLOADS['owned-stages']['flags'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

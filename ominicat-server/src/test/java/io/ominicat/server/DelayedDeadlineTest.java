@@ -93,7 +93,7 @@ class DelayedDeadlineTest {
         var processed = new AtomicInteger();
         try (var server = ServerAdversarialTest.server(config, () -> {
             // Preflight and a replacement connection both use a working stage.
-            if (creations.incrementAndGet() != stages + 1) return (frame, next) -> next.accept(frame);
+            if (creations.incrementAndGet() != stages + 1) return new PassThrough();
             if (startup) holdOperation();
             return new Processor() {
                 @Override public void close() { closed.incrementAndGet(); }
@@ -203,7 +203,7 @@ class DelayedDeadlineTest {
             // The first two stages are preflight. Reconnect with a normal pipeline.
             case 3 -> first;
             case 4 -> second;
-            default -> (frame, next) -> next.accept(frame);
+            default -> new PassThrough();
         }).start()) {
             try (var socket = new RawWebSocketClient(server.port())) {
                 try {

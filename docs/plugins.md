@@ -49,6 +49,8 @@ Use `ProcessorFactory.isValidType(name)` to check a type before registration. A 
 
 The registry rejects duplicate plugin names. Factories must create fresh processor state per session, reject unknown/invalid options and release resources in `close()`. The server performs create/close preflight before binding. Avoid network requests during construction; perform owned I/O during processing/startup callbacks instead.
 
+Return a distinct processor on every `ProcessorFactory.create` call, even for two identical stages within one session. A lambda that captures nothing can return the same object each time. For a stateless stage, use `new` with a named implementation as in `EchoFactory`. The server checks raw identities within one preflight and again within each session, before adding decorators. A duplicate fails construction and each previously acquired instance is closed once in reverse order. The preflight diagnostic names both stage numbers without including option values. Factories remain responsible for isolation across sessions and across preflight runs.
+
 Before binding, preflight runs synchronously. After upgrade, a fresh session worker invokes the factories. Give each blocking operation its own deadline. A turn `interrupt` clears queued input and schedules a reset before replacement input runs, allowing the session factory to finish. Session cancellation interrupts construction and checks for closure between stages. A factory that throws must release resources it has acquired. The server closes previously returned processors in reverse order. A factory that ignores cancellation retains admission until cleanup finishes.
 
 ## Factory concurrency

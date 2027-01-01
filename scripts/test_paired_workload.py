@@ -480,6 +480,7 @@ class PairedWorkloadTest(unittest.TestCase):
             'retirement': ('async-retirement-2026-12-30', 4),
             'deadline': ('body-deadline-2026-12-30', 6),
             'cancel-cycle': ('cancellation-reset-2026-12-30', 4),
+            'echo-identity': ('echo-identity-2027-01-01', 2),
             'registry': ('plugin-creation-2026-12-30', 6),
             'response': ('buffered-response-2026-12-29', 8),
             'vad': ('pcm-energy-2026-12-29', 10),
