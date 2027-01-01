@@ -651,6 +651,12 @@ Java 17 coverage and SBOM passed 838 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 839 tests with 512 stress seeds. Java 21 passed 63 focused tests. A dedicated eviction sequence interleaves gaps, ties, partial overlaps, nesting and zero-length turns across two speakers.
 
+## Comparing start times during setup
+
+[Comparing start times during setup](performance-audit.md#comparing-start-times-during-setup) uses one comparator for both validations and moving scans. For the first three-speaker report at 10000 turns, including restore, time changed from 529.40 to 498.18 µs, 1.06× [1.06–1.07] with 538 → 538 KiB/op. Two reports measured 1.06× [1.04–1.07] and eight 1.03× [1.02–1.03].
+
+Java 17 coverage and SBOM passed 840 tests with 512 stress seeds. Java 21 passed 64 focused tests. Checks include ties, third-speaker fallback, linked lists, immutable lists, preservation of caller order, zero duration and `Long.MAX_VALUE`.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

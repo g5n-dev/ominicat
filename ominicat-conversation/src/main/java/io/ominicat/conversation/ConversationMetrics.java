@@ -10,6 +10,8 @@ import java.util.function.ToLongFunction;
 /** Interval-derived metrics over the retained window; these are not acoustic measurements. */
 public record ConversationMetrics(long durationMillis, long speechMillis, long silenceMillis,
                                   Map<String, Long> speakerSpeechMillis) {
+    static final Comparator<Turn> BY_START = (a, b) -> Long.compare(a.startMillis(), b.startMillis());
+
     public ConversationMetrics {
         speakerSpeechMillis = Map.copyOf(speakerSpeechMillis);
     }
@@ -25,7 +27,7 @@ public record ConversationMetrics(long durationMillis, long speechMillis, long s
                 if (merged != null) return merged;
             }
             ordered = new ArrayList<>(turns);
-            ordered.sort(Comparator.comparingLong(Turn::startMillis));
+            ordered.sort(BY_START);
         }
         return ordered(ordered);
     }

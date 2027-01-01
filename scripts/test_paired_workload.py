@@ -412,6 +412,7 @@ class PairedWorkloadTest(unittest.TestCase):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
             'time-order': ('time-order-2027-01-01', 8),
+            'first-duration': ('first-duration-2027-01-01', 13),
             'adjacent': ('adjacent-2027-01-01', 12),
             'coverage-size': ('coverage-size-2027-01-01', 15),
             'speaker-lookup': ('speaker-lookup-2027-01-01', 8),
