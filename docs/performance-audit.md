@@ -2747,6 +2747,47 @@ python3 scripts/paired_workload.py reports/local/checkpoints.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/step-checkpoints-2027-01-01/paired.json
 ```
 
+## ASCII phrases in mixed text
+
+Factory profiles showed pattern compilation even for literal ASCII phrases. B shares a stateless scanner for each such phrase. It checks both cases of the initial character in order and compares only the suffix of each candidate. It scans directly for short inputs and for the three initials whose Unicode equivalents can also start a match. Non-ASCII comparisons use the JDK simple fold. Unified ideographs still use exact search, and the remaining phrases retain separate Unicode matchers per evaluation.
+
+The [creation data](../reports/performance-audit/phrase-setup-2027-01-01/paired.json) and [matching data](../reports/performance-audit/mixed-search-2027-01-01/paired.json) compare the same two deployed JARs, baseline `d33f43d` (A) and candidate (B). Each file includes source, artifact and fixture hashes. On Apple M2 Pro, macOS 26.3 arm64 and Homebrew Java 17.0.21.1, each case uses 12 JMH 1.37 forks, one caller, fixed 512 MiB heap, GC profiling, 3 × 500 ms warmup and 5 × 500 ms measurement. A and B show mean and range of six fork means. A/B shows the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+`RegistryCreateProbe` checks the creation and closure of one evaluator with 32 phrases, then batches of eight workers each creating eight evaluators. Each fork archives a sixth iteration with worker teardown separately. Single creation measured 2.51× and 48024 → 12580 B/op, and a batch measured 1.92×.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `policies` | 8817.85 [8686.66–8971.26] | 3517.36 [3392.58–3774.43] | 2.51× [2.46–2.55] | 48024.10 → 12580.04 |
+| `policies-8` | 190185.03 [185934.30–192649.59] | 98987.04 [97615.20–100114.50] | 1.92× [1.90–1.94] | 3075615.16 → 807690.37 |
+
+`LiteralEvaluationProbe` verifies complete rule results and reports. Standalone cases search a 10000-turn snapshot with alternating speakers. The last four cases restore the specified window, check the first report, append one turn and check the second report. An ASCII miss measured 2.40× and a miss after Chinese text and an emoji measured 11.07×. The early-hit control measured 1.11×. The mixed 10000-turn report pair measured 4.68×.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `ascii` | 165074.07 [162753.61–167595.35] | 68749.82 [67259.83–69744.07] | 2.40× [2.37–2.45] | 225.92 → 200.80 |
+| `han` | 95160.38 [94810.62–95314.76] | 90886.71 [90722.72–91217.76] | 1.05× [1.05–1.05] | 265.11 → 249.06 |
+| `mixed` | 1198297.76 [1196174.69–1201488.55] | 108270.22 [108042.38–108945.10] | 11.07× [11.03–11.09] | 437.90 → 201.26 |
+| `early` | 416.37 [411.99–418.79] | 375.46 [372.88–377.81] | 1.11× [1.11–1.11] | 1568.00 → 1544.00 |
+| `late` | 83486.09 [82381.68–84474.76] | 70889.78 [68672.71–72408.65] | 1.18× [1.16–1.20] | 464.98 → 440.83 |
+| `restore-256` | 105953.93 [105421.96–106674.40] | 78500.82 [76896.16–79906.05] | 1.35× [1.34–1.36] | 73086.58 → 72571.59 |
+| `restore-10000` | 4728473.50 [4651980.75–4890641.06] | 3581963.54 [3513724.74–3696783.33] | 1.32× [1.30–1.36] | 2437949.84 → 2437475.04 |
+| `han-10000` | 3110439.11 [3083219.82–3162605.78] | 3091221.77 [3066331.47–3131366.10] | 1.01× [0.99–1.01] | 2438645.91 → 2438358.90 |
+| `mixed-10000` | 23162689.02 [21868110.34–24826852.78] | 4949558.13 [4839644.85–5032785.77] | 4.68× [4.45–4.95] | 2442986.58 → 2438676.88 |
+
+The single English miss in mixed text fell from 1.198 ms to 108 µs. Restoring 10000 mixed turns, evaluating, appending and evaluating again fell from 23.16 to 4.95 ms. The corresponding Han control was near parity. The ASCII miss measured 2.40×, early success 1.11× and late success 1.18×. These times are local to the evaluator. The two reports still allocate about 2.44 MB per operation including restore.
+
+In full-process JFR for eight callers, CPU samples shifted from regex compilation to case conversion and evaluator creation. The largest sampled allocation shifted from integer arrays to byte arrays. Collections fell from 238 to 128 and pauses from 151.8 to 85.83 ms. For the two mixed reports the CPU leader changed from Latin case conversion to candidate scanning. Hash entries, transcripts and turns remained the largest sampled allocations. Collections increased from 3 to 9 with 6.01 → 17.26 ms of pauses. Each recording includes startup, two one-second warmups and three one-second measurements. The faster build performed more evaluations in that time.
+
+```sh
+git worktree add --detach reports/local/mixed-base d33f43d0163c566123967b60adb0b8a1719370a2
+(cd reports/local/mixed-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in phrase-setup mixed-search; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/mixed-base --collect "$key"
+  python3 scripts/paired_workload.py "reports/performance-audit/$key-2027-01-01/paired.json"
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

@@ -308,6 +308,24 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workload.summarize(long)
 
+    def test_phrase_creation_and_matching_share_builds(self):
+        folder = workload.ROOT / 'reports/performance-audit'
+        def read(profile):
+            path = folder / f'{profile}-2027-01-01/paired.json'
+            data = workload.parse_json(profile, workload.privacy_check(profile, path.read_bytes()))
+            self.assertEqual(profile, data['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            return data['hashes']
+
+        creation = read('phrase-setup')
+        evaluation = read('mixed-search')
+        self.assertEqual(creation['probe'], evaluation['probe'])
+        for side in 'AB':
+            self.assertEqual(creation['variants'][side]['jar'], evaluation['variants'][side]['jar'])
+            key = workload.CONVERSATION + 'LiteralSearch.java'
+            self.assertEqual(creation['variants'][side]['sources'][key], evaluation['variants'][side]['sources'][key])
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),

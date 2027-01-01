@@ -531,6 +531,12 @@ Java 17 coverage and SBOM passed 773 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 776 tests with 512 stress seeds. Java 21 passed 12 focused tests. Checks cover reentrant reads from output callbacks, replay, eviction, restore validation, throwing predicates and revision overflow.
 
+## ASCII phrases in mixed text
+
+The [ASCII phrase scanner](performance-audit.md#ascii-phrases-in-mixed-text) avoids unconditional regex compilation and the full matcher fallback for ASCII phrases. Across 132 JMH forks, single evaluator creation measured 2.51×, a mixed miss 11.07×, and two mixed 10000-turn reports 4.68×. The early-hit control measured 1.11×.
+
+Java 17 coverage and SBOM passed 779 tests and 512 stress seeds. Java 21 passed 43 focused tests. The Unicode sweep checks all code points and tests first-match offsets for each simple fold into ASCII. The seeded matcher oracle remains active.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
