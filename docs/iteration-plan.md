@@ -555,6 +555,12 @@ Java 17 coverage and SBOM passed 787 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 788 tests and 512 stress seeds. Java 21 passed 41 focused tests. The oracles cover immutable historical reports, colliding labels, speaker removal, re-entry and nested intervals.
 
+## Repeated evaluation reports
+
+[Repeated evaluation reports](performance-audit.md#repeated-evaluation-reports) share immutable output only for eligible built-in rules. New commits, successful restore and close release cached output. In 96 JMH forks, 66 rules at 10000 turns measured 1.57× with a new transcript and 7.01× on the same input. The moving case allocated 14641 → 2889 B/op.
+
+Java 17 coverage and SBOM passed 791 tests with 512 stress seeds. Java 21 passed 32 focused tests. Checks include repeated boundaries, changed counts, duplicate and contradictory transcripts, rejected restore, close, custom callbacks and rule sets above the index limit.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

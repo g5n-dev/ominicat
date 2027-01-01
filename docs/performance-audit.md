@@ -2912,6 +2912,33 @@ for d in speaker-totals combined-intervals; do
 done
 ```
 
+## Repeated evaluation reports
+
+`EvaluationProbe` preloads alternating speakers, then either appends one new final transcript with eviction or repeats a boundary over the same input. The standard cases use three built-in rules. The dense case has eight matching phrases. The wide cases have one required phrase, 64 absent prohibited phrases and a question ratio. Every operation checks the boundary, scores, first eight evidence items per match, speaker durations, total speech and silence, window size and eviction count. The wide cases also check every rule ID in order. Results cover warmed computation including checks. They exclude encoding, transport and first index construction.
+
+Baseline `878b6d0` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/evaluation-reports-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `turn-256` | 1010.69 [977.15–1032.00] | 755.14 [726.82–834.95] | 1.34× [1.30–1.36] | 3834.68 → 2133.34 |
+| `turn-10000` | 1212.06 [1187.39–1252.72] | 939.86 [869.50–987.51] | 1.29× [1.24–1.32] | 3841.35 → 2150.68 |
+| `dense-10000` | 3593.73 [3446.69–3759.96] | 2849.64 [2743.66–2980.79] | 1.26× [1.22–1.28] | 12631.97 → 6488.95 |
+| `repeat-10000` | 936.92 [913.32–988.21] | 67.16 [66.95–67.54] | 13.95× [13.66–14.30] | 3634.68 → 0.00 |
+| `wide-256` | 3587.76 [3551.45–3632.24] | 2273.38 [2263.55–2284.75] | 1.58× [1.56–1.58] | 14640.95 → 2869.09 |
+| `wide-10000` | 3802.49 [3737.42–3868.10] | 2426.75 [2397.65–2458.17] | 1.57× [1.55–1.58] | 14640.53 → 2888.70 |
+| `repeat-wide-256` | 2641.66 [2526.14–3174.88] | 370.52 [367.37–375.51] | 7.13× [6.82–7.69] | 14437.36 → 0.00 |
+| `repeat-wide-10000` | 2552.43 [2493.20–2753.99] | 364.33 [363.00–365.69] | 7.01× [6.89–7.22] | 14432.03 → 0.00 |
+
+Only the bounded built-in turn evaluator shares the latest immutable report. The next new commit or successful restore invalidates it. A rule with no hits may reuse one empty-evidence result with the same selected speaker count. This holds at most one additional report plus one such result per supported rule. No history of older reports is retained. Custom rules always run. After each new transcript, three rules measured 1.34× [1.30–1.36] at 256 turns and 1.29× [1.24–1.32] at 10000. Eight dense rules measured 1.26× [1.22–1.28]. With 66 rules the moving cases measured 1.58× [1.56–1.58] and 1.57× [1.55–1.58]. Allocation for the larger one was 14641 → 2889 B/op. Without new input, three rules at 10000 turns measured 13.95× [13.66–14.30]. The 66-rule repeats measured 7.13× [6.82–7.69] and 7.01× [6.89–7.22], with 14432 → 0 B/op at 10000 turns. Repeated reports still run every correctness check in the measured loop. Their remaining normalized allocation rounds to 0.00 B/op. Separate full-process JFR runs for `wide-10000` included startup, two 1 s warmups and three 1 s measurements. The most sampled CPU leaf shifted from the ASCII scanner (123 samples) to bit set length maintenance (111). Strings and byte arrays led allocation weights in A, object arrays and immutable lists in B. GC fell from 59 to 19 collections with 84.0 → 31.9 ms of summed pauses. Profile weights include startup and depend on operations completed. Use the table for normalized allocation.
+
+```sh
+git worktree add --detach reports/local/reports-base 878b6d00a7093b6efc102490b2cd2c410409efb7
+(cd reports/local/reports-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/reports.json --base reports/local/reports-base --collect reports
+python3 scripts/paired_workload.py reports/performance-audit/evaluation-reports-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
