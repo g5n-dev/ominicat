@@ -18,7 +18,20 @@ public record ConversationMetrics(long durationMillis, long speechMillis, long s
         if (turns.isEmpty()) {
             return new ConversationMetrics(0, 0, 0, Map.of());
         }
-        List<Turn> ordered = chronological(turns);
+        List<Turn> ordered = turns;
+        if (!chronological(turns)) {
+            if (turns instanceof java.util.RandomAccess) {
+                var merged = mergeTracks(turns);
+                if (merged != null) return merged;
+            }
+            ordered = new ArrayList<>(turns);
+            ordered.sort(Comparator.comparingLong(Turn::startMillis));
+        }
+        return ordered(ordered);
+    }
+
+    /** Read a nonempty sequence in nondecreasing start order without copying it. */
+    static ConversationMetrics ordered(List<Turn> ordered) {
         var all = new IntervalUnion();
         Map<String, IntervalUnion> bySpeaker = new LinkedHashMap<>();
         for (Turn turn : ordered) {
@@ -57,17 +70,52 @@ public record ConversationMetrics(long durationMillis, long speechMillis, long s
         return Map.ofEntries(entries);
     }
 
-    private static List<Turn> chronological(List<Turn> turns) {
+    private static boolean chronological(List<Turn> turns) {
         long start = 0;
         for (Turn turn : turns) {
-            if (turn.startMillis() < start) {
-                var copy = new ArrayList<>(turns);
-                copy.sort(Comparator.comparingLong(Turn::startMillis));
-                return copy;
-            }
+            if (turn.startMillis() < start) return false;
             start = turn.startMillis();
         }
-        return turns;
+        return true;
+    }
+
+    /**
+     * Try a linear merge before sorting interleaved speaker timestamps. The two
+     * cursors partition all turns by speaker. If there is a third speaker or a
+     * timestamp goes backwards, discard the partial result and use a full sort.
+     */
+    static ConversationMetrics mergeTracks(List<Turn> turns) {
+        int n = turns.size();
+        String left = turns.get(0).speaker();
+        int a = 0;
+        int b = 1;
+        while (b < n && turns.get(b).speaker().equals(left)) b++;
+        if (b == n) return null;
+        String right = turns.get(b).speaker();
+        var all = new IntervalUnion();
+        var first = new IntervalUnion();
+        var second = new IntervalUnion();
+        long origin = Math.min(turns.get(0).startMillis(), turns.get(b).startMillis());
+        long previous = origin;
+        while (a < n || b < n) {
+            Turn next;
+            if (b == n || a < n && turns.get(a).startMillis() <= turns.get(b).startMillis()) {
+                next = turns.get(a++);
+                first.include(next);
+                while (a < n && !turns.get(a).speaker().equals(left)) a++;
+            } else {
+                next = turns.get(b++);
+                if (!next.speaker().equals(right)) return null;
+                second.include(next);
+                while (b < n && turns.get(b).speaker().equals(left)) b++;
+            }
+            if (next.startMillis() < previous) return null;
+            all.include(next);
+            previous = next.startMillis();
+        }
+        long duration = all.end - origin;
+        return new ConversationMetrics(duration, all.duration, duration - all.duration,
+                Map.of(left, first.duration, right, second.duration));
     }
 
     /** Start times are nondecreasing, including within any speaker's subsequence. */
