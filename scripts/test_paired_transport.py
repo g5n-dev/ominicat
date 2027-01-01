@@ -22,6 +22,8 @@ ARCHIVES = {
     'writes': 'write-deadline-2027-01-01',
     'endpoint': 'endpoint-2027-01-01',
     'worker-expiry': 'worker-expiry-2027-01-01',
+    'assembly-drain': 'assembly-drain-2027-01-01',
+    'reset-drain': 'reset-drain-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -66,6 +68,19 @@ class TransportEvidenceTest(unittest.TestCase):
         self.assertEqual(['deadline'], spec['flags'])
         self.assertFalse(spec['candidate_args'])
         self.assertEqual(trial.WORKLOADS['reset-limit']['cases'], spec['cases'])
+
+    def test_overlapping_deadlines_use_the_same_runtime_for_setup_and_reset(self):
+        setup = self.matrix_metadata('assembly-drain')
+        resets = self.matrix_metadata('reset-drain')
+        for side in 'AB':
+            self.assertEqual(setup['hashes'][side], resets['hashes'][side])
+        a, b = (setup['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WebSocketEndpoint.java',
+                          trial.TRANSPORT + 'PipelineAssembly.java'}, {key for key in a if a[key] != b[key]})
+        for key, original in [('assembly-drain', setup), ('reset-drain', resets)]:
+            self.assertEqual(original, self.matrix_metadata(key, key + '-repeat-2027-01-01'))
+            self.assertEqual(['overlap'], trial.WORKLOADS[key]['flags'])
+            self.assertFalse(trial.WORKLOADS[key].get('candidate_args'))
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

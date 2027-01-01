@@ -53,12 +53,14 @@ public final class ResetRoundTrip implements ProcessorFactory {
         var stage = new RuntimeConfig.Stage(factory.type(), Map.of());
         var config = new RuntimeConfig("127.0.0.1", 0, 8, 1, 4096, 15, null, Collections.nCopies(stages, stage));
         if (args.length > 1) {
-            check(args.length == 2 && args[1].equals("deadline"));
+            boolean overlap = args.length == 2 && args[1].equals("overlap");
+            check(overlap || args.length == 2 && args[1].equals("deadline"));
+            int drain = overlap ? 10 : 0;
             int seconds = scenario.equals("disabled") ? 0 : 10;
             config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
                     config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(), config.maxConnections(),
-                    0, 0, seconds);
-            check(config.resetTimeoutSeconds() == seconds);
+                    drain, 0, seconds);
+            check(config.resetTimeoutSeconds() == seconds && config.drainTimeoutSeconds() == drain);
         }
         int commands = scenario.equals("repeated") ? 4 : 1;
         try (var server = new OminiCatServer(config, plugins).start()) {

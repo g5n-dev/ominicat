@@ -621,6 +621,12 @@ Java 17 coverage and SBOM passed 817 tests and 512 stress seeds. Java 21 passed 
 
 Across 60 JVMs and 245760 measured WebSocket exchanges, the first acknowledgement took 47.12 → 47.48 µs. Including the echo, a single interrupt took 61.43 → 61.58 µs, cancellation took 62.99 → 63.19 µs and four interrupts took 93.09 → 93.73 µs with P99 of 166.99 → 165.11 µs. Total time for ordinary timed resets was nearly flat. Their P99 rose from 118.85 to 124.00 µs. A slow baseline fork inflates the disabled control. The CPU recordings are too sparse to rank methods reliably.
 
+## Deadline checks before resuming queued work
+
+[Resumption checks](performance-audit.md#deadline-checks-before-resuming-queued-work) stop construction and queued dispatch at expired worker boundaries. Four new failure cases cover the delayed event loop, partial cleanup and reuse. Java 17 coverage and SBOM passed 828 tests with 512 stress seeds. Java 21 passed 187 focused tests.
+
+In the first 108 JVMs, 9216 new connections and 245760 interrupt exchanges, a single-stage session took 751.56 → 758.77 µs, a reset with only a drain budget 59.66 → 58.84 µs and a reset with both 61.23 → 60.41 µs. A repeat of all 108 JVMs reversed the P99 change for new sixteen-stage sessions. Four-interrupt P99 increased in both series. Medians of the six per-process P99 values were 160.38 → 161.40 and 159.44 → 161.58 µs. The repeat also had a sixteen-stage interrupt fork with a 407 µs P99. Its row averaged 59.98 → 66.18 µs. Enabling only drain added about 0.02 KiB per interrupt. The evidence supports the lifecycle fix without establishing a latency improvement.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

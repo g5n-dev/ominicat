@@ -124,6 +124,13 @@ WORKLOADS['worker-expiry'] = dict(
            + [TRANSPORT + name + '.java' for name in ('ControlFrames', 'InboundFrames', 'OutboundFrames',
                                                        'PipelineAssembly')],
     changed=[TRANSPORT + 'SessionDeadline.java', TRANSPORT + 'WebSocketEndpoint.java'], added=[])
+_WORKER_BOUNDARY = dict(
+    flags=['overlap'],
+    shared=[path for path in WORKLOADS['worker-expiry']['shared'] if path != TRANSPORT + 'PipelineAssembly.java']
+           + [TRANSPORT + 'SessionDeadline.java', CORE + 'spi/PluginRegistry.java'],
+    changed=[TRANSPORT + 'PipelineAssembly.java', TRANSPORT + 'WebSocketEndpoint.java'], added=[])
+WORKLOADS['assembly-drain'] = dict(WORKLOADS['drain-late'], **_WORKER_BOUNDARY)
+WORKLOADS['reset-drain'] = dict(WORKLOADS['worker-expiry'], **_WORKER_BOUNDARY)
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

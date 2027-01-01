@@ -40,6 +40,7 @@ final class PipelineAssembly {
                 builder.add(activity == null ? decorated : activity.wrap(decorated, index, stage.type()));
             }
             var pipeline = builder.build();
+            if (stopped.getAsBoolean()) throw new CancellationException("session closed during initialization");
             if (startup != null) startup.complete();
             return pipeline;
         } catch (Throwable failure) {

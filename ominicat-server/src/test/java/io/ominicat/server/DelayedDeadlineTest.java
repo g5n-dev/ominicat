@@ -7,7 +7,7 @@ import io.netty.channel.group.ChannelGroup;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
-import java.util.List;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,6 +26,7 @@ class DelayedDeadlineTest {
     private final CountDownLatch resume = new CountDownLatch(1);
     private Thread worker;
     private boolean returnNormally;
+    private boolean interruptDuringStartup;
 
     @Test void aLateFactoryFailureStillTimesOut() throws Exception {
         check(true, 1, 0, 1200, "initialization");
@@ -48,6 +49,27 @@ class DelayedDeadlineTest {
         check(false, 2, 1, 2200, "drain");
     }
 
+    @Test void aFactoryWithinItsOwnBudgetCannotAdmitQueuedWorkAfterDrainExpiry() throws Exception {
+        returnNormally = true;
+        check(true, 10, 1, 1200, "drain");
+    }
+
+    @Test void aResetWithinItsOwnBudgetCannotAdmitQueuedWorkAfterDrainExpiry() throws Exception {
+        returnNormally = true;
+        check(false, 10, 1, 1200, "drain");
+    }
+
+    @Test void aDisabledResetTimerStillHonorsTheAcceptedDrain() throws Exception {
+        returnNormally = true;
+        check(false, 0, 1, 1200, "drain");
+    }
+
+    @Test void resetExpiryDuringAssemblyStopsBeforeCallingTheHook() throws Exception {
+        returnNormally = true;
+        interruptDuringStartup = true;
+        check(true, 10, 0, 1200, "reset");
+    }
+
     @Test void aTimelyFactoryFailureKeepsItsReason() throws Exception {
         check(true, 10, 0, 0, null);
     }
@@ -57,18 +79,25 @@ class DelayedDeadlineTest {
     }
 
     private void check(boolean startup, int budget, int drain, int delay, String expected) throws Exception {
+        int stages = interruptDuringStartup ? 2 : 1;
+        int reset = interruptDuringStartup ? 1 : (startup ? 0 : budget);
         var config = new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 10, null,
-                List.of(new RuntimeConfig.Stage("adversarial-test", Map.of())), 8, drain,
-                startup ? budget : 0, startup ? 0 : budget);
+                Collections.nCopies(stages, new RuntimeConfig.Stage("adversarial-test", Map.of())), 8, drain,
+                startup ? budget : 0, reset);
         var creations = new AtomicInteger();
+        var closed = new AtomicInteger();
         var processed = new AtomicInteger();
         try (var server = ServerAdversarialTest.server(config, () -> {
             // Preflight and a replacement connection both use a working stage.
-            if (creations.incrementAndGet() != 2) return (frame, next) -> next.accept(frame);
+            if (creations.incrementAndGet() != stages + 1) return (frame, next) -> next.accept(frame);
             if (startup) holdOperation();
             return new Processor() {
+                @Override public void close() { closed.incrementAndGet(); }
                 @Override public void process(Frame frame, FrameSink next) { processed.incrementAndGet(); }
-                @Override public void onInterrupt() { holdOperation(); }
+                @Override public void onInterrupt() {
+                    if (startup) processed.incrementAndGet();
+                    else holdOperation();
+                }
             };
         }).start()) {
             try (var socket = new RawWebSocketClient(server.port())) {
@@ -78,6 +107,10 @@ class DelayedDeadlineTest {
                         assertEquals(INTERRUPT, socket.read().text());
                     }
                     assertTrue(entered.await(3, SECONDS));
+                    if (interruptDuringStartup) {
+                        socket.text(INTERRUPT);
+                        assertEquals(INTERRUPT, socket.read().text());
+                    }
                     socket.text("{\"type\":\"text\",\"text\":\"queued\"}");
                     if (drain > 0) socket.text(END);
                     socket.frame(9, new byte[]{41});
@@ -88,6 +121,8 @@ class DelayedDeadlineTest {
                     worker.join(SECONDS.toMillis(3));
                     assertFalse(worker.isAlive());
                     assertEquals(0, processed.get());
+                    assertEquals(stages + 1, creations.get(), "another factory started after expiry");
+                    assertEquals(startup && !returnNormally ? 0 : 1, closed.get());
                 } finally {
                     release.countDown();
                     resume.countDown();
