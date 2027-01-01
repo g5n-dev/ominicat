@@ -1979,3 +1979,36 @@ test('local refusal of END cannot start a final drain', async t => {
   assert.equal(socket.readyState, 1);
   assert.deepEqual(socket.sent.map(payload).map(f => f.type), ['start']);
 });
+
+for (const native of [true, false]) {
+  test('media encoding preserves padding, byte boundaries and fallback support, native=' + native, async t => {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h); await mode(h, 'image');
+    let calls = 0;
+    class Bytes extends Uint8Array {}
+    Bytes.prototype.toBase64 = native ? function () {
+      calls++;
+      return Buffer.from(this).toString('base64');
+    } : undefined;
+    h.sandbox.Uint8Array = Bytes;
+    const lengths = [1, 2, 3, 255, 256, 8191, 8192, 8193, 599998, 599999, 600000];
+    for (const size of lengths) {
+      const bytes = Uint8Array.from({length: size}, (_, i) => i * 173 + size);
+      h.element('file').files = [{size, type: 'image/webp', arrayBuffer: async () => bytes.buffer}];
+      const before = socket.sent.length;
+      await h.element('file').emit('change');
+      assert.equal(socket.sent.length, before + 2);
+      const image = payload(socket.sent.at(-2));
+      assert.equal(image.type, 'image');
+      assert.equal(image.mimeType, 'image/webp');
+      assert.equal(image.data, Buffer.from(bytes).toString('base64'));
+      assert.equal(payload(socket.sent.at(-1)).type, 'turn_end');
+    }
+    assert.equal(calls, native ? lengths.length : 0);
+    const before = socket.sent.length;
+    h.element('file').files = [{size: 600001, type: 'image/png', arrayBuffer: async () => new ArrayBuffer(1)}];
+    await h.element('file').emit('change');
+    assert.equal(socket.sent.length, before);
+    assert.equal(calls, native ? lengths.length : 0);
+  });
+}

@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "3f7e2a7dffa22e95a6e687e4d9aa66853c93ca1ab2b1daaebe02284fcfd97dae"
+      "source_sha256": "6fb1742455b324104aa09189cba3155b1c852523856e007856b9264eaccfa7f0"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "7c51fd6b5d5f9be2d15a11359691dd8d9bb2e78d613dfda6efac6cbf206c9c80"
+      "source_sha256": "99c18c8165bfa9c64fd737c6c799c3542392c1c051fd6e7e0955750c39de694e"
     },
     {
       "source": "docs/performance.md",

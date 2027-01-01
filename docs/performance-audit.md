@@ -2203,6 +2203,29 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_playback.py /path/to/chromium
 ```
 
+## Studio media encoding
+
+Studio uses `Uint8Array.toBase64()` when available and retains its bounded `btoa` path on older runtimes. The microphone, image and token call sites share this encoder. The [browser measurements](../reports/performance-audit/studio-media-2027-01-01/browser.json) use only synthetic bytes. They compare `cbc19a9` (A) with B on Apple M2 Pro, macOS 26.3 arm64 and Google Chrome 159.0.8154.113. HTML and CSS were identical.
+
+Each of 12 fresh browser processes ran all five cases in order. Each case used three warmup batches and seven timed batches. `encode` exposes the private encoder in each temporary page copy. `file` includes the file change handler, an immediately resolved buffer, serialization, size checks, DOM updates, image submission and a turn boundary on a local socket double. After timing each batch the fixture compares every encoded byte against an independent reference and checks both frames and their shared IDs. The table shows microseconds per operation, mean and range of six processes per revision, then the mean and range of three block ratios (ABBA, BAAB, ABBA). File I/O, real sockets, microphone acquisition and inference are excluded. Browser allocation was not measured.
+
+| Operation and bytes | Operations/batch | A µs | B µs | A/B |
+| --- | ---: | ---: | ---: | ---: |
+| `encode-640` | 4096 | 11.636 [11.537–11.726] | 0.167 [0.164–0.174] | 69.755 [68.969–70.274] |
+| `encode-480000` | 32 | 8475.893 [8426.339–8562.054] | 52.827 [51.786–53.571] | 160.459 [158.138–162.308] |
+| `encode-600000` | 32 | 10577.455 [10459.821–10660.714] | 67.336 [65.179–75.446] | 157.315 [148.233–162.153] |
+| `file-65536` | 20 | 1988.571 [1925.000–2012.857] | 746.429 [730.000–781.429] | 2.666 [2.559–2.749] |
+| `file-600000` | 6 | 12969.048 [12769.048–13057.143] | 1871.032 [1819.048–1938.095] | 6.935 [6.688–7.073] |
+
+At 600000 bytes the encoder measured 157.31×. The broader image action measured 6.94× and still pays for JSON, byte counts and page updates.
+
+```sh
+git worktree add --detach reports/local/studio-media-base cbc19a992a70f638b710bf2fb89d8965a93b2359
+node --test scripts/test_console.cjs
+python3 scripts/paired_media.py reports/local/studio-media.json --base reports/local/studio-media-base --browser /path/to/chromium
+python3 scripts/paired_media.py reports/performance-audit/studio-media-2027-01-01/browser.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

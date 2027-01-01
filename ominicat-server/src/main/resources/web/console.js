@@ -163,6 +163,7 @@
     return { correlationId: unique(), turnId: unique(), envelope: $('use-envelope').checked };
   }
   function base64(data) {
+    if (typeof data.toBase64 === 'function') return data.toBase64();
     let string = '';
     for (let index = 0; index < data.length; index += 8192) string += String.fromCharCode(...data.subarray(index, index + 8192));
     return btoa(string);
