@@ -450,6 +450,10 @@ With the new option omitted, 36 JMH forks checked [buffered delivery](performanc
 
 Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 57 focused tests. The voice example still defaults to whole responses. Checks cover delayed timers, idle expiry, exact limits, odd tails, a failed sink, interruption after first audio and reconnect before the old HTTP peer closes.
 
+## Contiguous PCM playback
+
+[Studio PCM scheduling](performance-audit.md#contiguous-pcm-playback) now keeps all 150 positioned 20 ms messages of a 3-second burst in 19 scheduled sources with a running clock, preserving the 32-buffer and 15-second limits. All 73 Node checks and six Chromium cases passed. Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 51 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -2186,6 +2186,23 @@ python3 scripts/paired_transport.py reports/local/speech-pcm.json --collect spee
 python3 scripts/paired_transport.py reports/performance-audit/synthesis-frames-2027-01-01/paired.json
 ```
 
+## 连续 PCM 播放
+
+原播放逻辑在突发音频的第 33 条消息处停止并清空队列，新增的 Node 检查中有 6 项未通过。新逻辑只合并同一音轨中采样位置连续且尚未调度的 PCM。限制和提交时机见 [Studio 指南](studio.md)。
+
+测试在 macOS arm64 上为 Google Chrome 159.0.8154.113 使用独立浏览器配置。用合成套接字和时钟向实际页面提供 3 秒、24 kHz 的双声道 PCM16，分别在播放运行时和等待恢复时执行。用原生 `OfflineAudioContext` 缓冲区逐声道核验全部采样值、计划播放位置及打断时的清理。运行时核验首帧到达即调度，暂停时核验授权前不调度。这是确定性的调度检查，未测量设备延迟、网络交付或实际听感连续性。
+
+| 每帧毫秒 | 消息数 | 运行时音源数 | 恢复后音源数 | 每声道采样数 |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 300 | 19 | 3 | 72000 |
+| 20 | 150 | 19 | 3 | 72000 |
+| 200 | 15 | 15 | 3 | 72000 |
+
+```sh
+node --test scripts/test_console.cjs
+python3 scripts/verify_playback.py /path/to/chromium
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。

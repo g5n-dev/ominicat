@@ -210,7 +210,10 @@ async function harness(options = {}) {
     node(extra = {}) { const node = {connect() {}, disconnect() { this.disconnected = true; }, ...extra}; this.nodes.push(node); return node; }
     createMediaStreamSource(stream) { return this.node({mediaStream: stream}); }
     createGain() { return this.node({gain: {value: 1}}); }
-    createBuffer(channels, length, rate) { return {duration: length / rate, getChannelData: () => new Float32Array(length)}; }
+    createBuffer(channels, length, rate) {
+      const planes = Array.from({length: channels}, () => new Float32Array(length));
+      return {duration: length / rate, getChannelData: channel => planes[channel]};
+    }
     createBufferSource() { return this.node({start(when) { this.started = true; this.when = when; }, stop() { this.stopped = true; this.onended?.(); }}); }
   }
   class Worklet extends Events {
@@ -441,6 +444,133 @@ test('a rejected interrupt stops the session without waiting for a reply it cann
   assert.equal(h.contexts[0].state, 'closed');
   assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start']);
   assert.match(h.element('status').textContent, /中断未发送/);
+});
+
+function timedPcm(offset, samples, {rate = 24000, channels = 1, streamId = 'speech', value = 0} = {}) {
+  const buffer = Buffer.alloc(samples * channels * 2);
+  for (let i = 0; i < samples; i++) {
+    for (let c = 0; c < channels; c++) buffer.writeInt16LE(value + c, (i * channels + c) * 2);
+  }
+  return {type: 'audio', sampleRate: rate, channels, streamId, startSample: offset, data: buffer.toString('base64')};
+}
+
+test('timed speech starts on the first frame and preserves every stereo sample in a burst', async t => {
+  for (const samples of [240, 480]) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    const frames = 3 * 24000 / samples;
+    for (let i = 0; i < frames; i++) {
+      await socket.message(timedPcm(i * samples, samples, {channels: 2, value: i - 160}));
+      if (!i) assert.equal(h.contexts[0].nodes[0].when, 0);
+    }
+    await socket.message({type: 'turn_end'});
+    assert.equal(h.contexts.length, 1);
+    const context = h.contexts[0];
+    assert.equal(context.state, 'running');
+    assert.ok(context.nodes.length <= 32);
+    let count = 0;
+    for (const node of context.nodes) {
+      assert.ok(Math.abs(node.when - count / 24000) < 1e-9);
+      const left = node.buffer.getChannelData(0), right = node.buffer.getChannelData(1);
+      assert.ok(left.length <= 24000);
+      for (let i = 0; i < left.length; i++, count++) {
+        const sent = Math.floor(count / samples) - 160;
+        assert.equal(left[i], sent / 32768);
+        assert.equal(right[i], (sent + 1) / 32768);
+      }
+    }
+    assert.equal(count, 72000);
+  }
+});
+
+test('sample gaps, repeats, format changes, uncertain positions and turn boundaries split queued PCM', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  const frames = [
+    timedPcm(0, 240), timedPcm(240, 240),
+    timedPcm(481, 240), timedPcm(481, 240),
+    timedPcm(721, 240, {streamId: 'b'}),
+    timedPcm(961, 240, {streamId: 'b', channels: 2}),
+    timedPcm(1201, 480, {streamId: 'b', channels: 2, rate: 48000}),
+    {type: 'turn_end'},
+    timedPcm(1681, 480, {streamId: 'b', channels: 2, rate: 48000}),
+    timedPcm(-1, 240), timedPcm(239, 240), timedPcm(Number.MAX_SAFE_INTEGER, 240),
+    timedPcm(0, 240, {streamId: ' '}), timedPcm(240, 240, {streamId: ' '}),
+    timedPcm(0, 240, {streamId: 'a'.repeat(129)}), timedPcm(240, 240, {streamId: 'a'.repeat(129)})
+  ];
+  for (const frame of frames) await socket.message(frame);
+  const context = h.contexts[0];
+  assert.equal(context.nodes.length, 0);
+  context.state = 'running'; resume.resolve(); await settle();
+  assert.deepEqual(context.nodes.map(node => node.buffer.duration), [0.02, ...Array(13).fill(0.01)]);
+});
+
+test('a held tail is scheduled on source completion and retired handlers cannot release a replacement tail', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  async function burst() {
+    for (let i = 0; i < 20; i++) await socket.message(timedPcm(i * 480, 480));
+    const context = h.contexts.at(-1);
+    assert.equal(context.nodes.length, 16);
+    return context;
+  }
+  const first = await burst();
+  const ended = first.nodes[0].onended;
+  await h.element('interrupt').click();
+  assert.equal(first.state, 'closed');
+  await socket.message(socket.sent.at(-1));
+  const next = await burst();
+  ended();
+  assert.equal(next.nodes.length, 16);
+  next.nodes[0].onended();
+  assert.equal(next.nodes.length, 17);
+  assert.equal(next.nodes[16].buffer.duration, 0.08);
+  assert.ok(Math.abs(next.nodes[16].when - 0.32) < 1e-9);
+});
+
+test('a suspended burst retains the playback timeout and bounded groups of raw samples', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  for (let i = 0; i < 150; i++) await socket.message(timedPcm(i * 480, 480));
+  const context = h.contexts[0];
+  assert.equal(context.resumeCalls, 1);
+  assert.equal(context.state, 'suspended');
+  await h.time.tick(30001);
+  assert.equal(context.state, 'closed');
+  resume.resolve(); await settle();
+  assert.equal(context.nodes.length, 0);
+});
+
+test('merged PCM respects the part and byte ceilings and the total time limit', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  for (let i = 0; i < 101; i++) await socket.message(timedPcm(i, 1));
+  for (const offset of [0, 18000]) await socket.message(timedPcm(offset, 18000, {channels: 16, rate: 48000}));
+  const context = h.contexts[0];
+  context.state = 'running'; resume.resolve(); await settle();
+  assert.deepEqual(context.nodes.map(node => node.buffer.duration), [100 / 24000, 1 / 24000, 0.375, 0.375]);
+  for (let i = 0; i < 15; i++) await socket.message(timedPcm(i * 24000, 24000));
+  assert.equal(context.state, 'closed');
+  assert.ok(context.nodes.every(node => node.stopped));
+});
+
+
+
+test('an exact 15 seconds fits after grouping but one more sample overflows', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  for (let i = 0; i < 600; i++) await socket.message(timedPcm(i * 600, 600));
+  const context = h.contexts[0];
+  assert.equal(context.state, 'suspended');
+  await socket.message(timedPcm(360000, 1));
+  assert.equal(context.state, 'closed');
+  assert.equal(h.contexts.length, 1);
+  resume.resolve(); await settle();
+  assert.equal(context.nodes.length, 0);
 });
 
 test('playback shares one resume and starts waiting chunks in order only after it succeeds', async t => {

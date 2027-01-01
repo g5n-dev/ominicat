@@ -5,7 +5,8 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
-    playbackSeconds: 15, playbackSources: 32, captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
+    playbackSeconds: 15, playbackSources: 32, playbackParts: 100,
+    captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
     drainMs: 120000, drainGraceMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -238,18 +239,34 @@
     return true;
   }
 
-  // One playback context owns scheduled sources and any chunks waiting for
-  // permission. A suspended context has no useful audio clock for expiry.
+  // Keep audio in its original order. Only unscheduled, contiguous PCM on the
+  // same track can share a buffer. Missing timing never implies continuity.
+  function appendPcm(tail, chunk) {
+    if (!tail || !chunk.streamId || tail.streamId !== chunk.streamId || tail.end !== chunk.start
+      || tail.rate !== chunk.rate || tail.channels !== chunk.channels || tail.parts >= LIMIT.playbackParts
+      || tail.decoded.length + chunk.decoded.length > Math.min(LIMIT.frameBytes, 2 * tail.channels * tail.rate))
+      return false;
+    tail.decoded += chunk.decoded;
+    tail.end = chunk.end;
+    tail.duration = (tail.end - tail.start) / tail.rate;
+    tail.parts++;
+    return true;
+  }
+
+  // One playback context owns both scheduled sources and the bounded PCM
+  // queue. A suspended context has no useful audio clock for expiry.
   function createPlayback() {
-    const sources = new Set();
-    let context = null, playhead = 0, pending = null;
+    const sources = new Set(), queue = [];
+    let context = null, playhead = 0, pending = null, queuedSeconds = 0;
     function stop() {
+      queue.length = 0;
+      queuedSeconds = 0;
       if (pending) {
-        pending.queue.length = 0;
         pending.setup.finish();
         pending = null;
       }
       for (const source of sources) {
+        source.onended = null;
         try { source.stop(); } catch (_) { /* already ended */ }
         try { source.disconnect(); } catch (_) { /* already disconnected */ }
       }
@@ -271,31 +288,49 @@
         for (let i = 0; i < samples; i++) output[i] = view.getInt16((i * channels + channel) * 2, true) / 32768;
       }
       const source = context.createBufferSource(); source.buffer = buffer;
-      source.onended = () => { sources.delete(source); try { source.disconnect(); } catch (_) {} };
+      source.onended = () => {
+        if (!sources.delete(source)) return;
+        try { source.disconnect(); } catch (_) {}
+        playReady();
+      };
       sources.add(source);
       source.connect(context.destination);
       playhead = Math.max(context.currentTime, playhead); source.start(playhead); playhead += duration;
+    }
+    function playReady(keepLast = false) {
+      if (!queue.length || pending || context?.state !== 'running') return;
+      try {
+        while (queue.length > (keepLast ? 1 : 0)) start(queue.shift());
+        queuedSeconds = queue.length ? queue[0].duration : 0;
+      } catch (_) {
+        stop();
+        toast('无法播放收到的音频，已清空播放队列', true);
+      }
+    }
+    function boundary() {
+      // Finish a short tail even if no subsequent audio frame arrives.
+      if (queue.length) queue[queue.length - 1].streamId = null;
+      playReady();
     }
     async function resume(attempt) {
       try {
         await attempt.setup.wait(context.resume());
         if (pending !== attempt) return;
         if (context.state !== 'running') throw new Error('Audio context unavailable');
-        for (const chunk of attempt.queue) start(chunk);
         pending = null;
+        playReady();
       } catch (_) {
         if (pending === attempt) {
           stop();
           toast('音频播放未能及时启动，已清空队列，可重新开启播放', true);
         }
       } finally {
-        attempt.queue.length = 0;
         attempt.setup.finish();
       }
     }
     function ensureRunning() {
       if (context.state !== 'running' && !pending) {
-        pending = {setup: mediaSetup(), queue: [], seconds: 0};
+        pending = {setup: mediaSetup()};
         resume(pending);
       }
     }
@@ -311,29 +346,38 @@
         owner.onstatechange = () => {
           if (owner !== context) return;
           if (owner.state === 'closed') stop();
-          else if (sources.size) ensureRunning();
+          else if (sources.size || queue.length) ensureRunning();
         };
       }
       ensureRunning();
     }
-    function push(decoded, channels, rate) {
+    function push(decoded, frame) {
       open();
       if (!context) return;
-      const duration = decoded.length / (2 * channels * rate);
-      const backlog = Math.max(0, playhead - context.currentTime) + (pending?.seconds || 0);
-      if (backlog + duration > LIMIT.playbackSeconds
-        || sources.size + (pending?.queue.length || 0) >= LIMIT.playbackSources) {
-        stop(); throw new Error('播放队列超过 15 秒或 32 段限制，已停止本地播放');
+      const {channels, sampleRate: rate, startSample: start, streamId} = frame;
+      const samples = decoded.length / (2 * channels);
+      const duration = samples / rate;
+      const ahead = Math.max(0, playhead - context.currentTime);
+      const timed = typeof streamId === 'string' && streamId.length <= 128 && streamId.trim().length > 0
+        && Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(start + samples);
+      const chunk = {decoded, channels, rate, duration, parts: 1, streamId: timed ? streamId : null,
+        start: timed ? start : 0, end: timed ? start + samples : 0};
+      // Allow sub-sample rounding when summing up to 3200 small durations.
+      if (ahead + queuedSeconds + duration > LIMIT.playbackSeconds + 1e-9) overflow();
+      if (!appendPcm(queue[queue.length - 1], chunk)) {
+        if (sources.size + queue.length >= LIMIT.playbackSources) overflow();
+        queue.push(chunk);
       }
-      const chunk = {decoded, channels, rate, duration};
-      if (pending) {
-        pending.queue.push(chunk);
-        pending.seconds += duration;
-      } else {
-        try { start(chunk); } catch (error) { stop(); throw error; }
-      }
+      queuedSeconds += duration;
+      // The first frames start immediately. With at least half the source
+      // budget scheduled, keep only the newest run for the next ended event.
+      playReady(timed && sources.size >= LIMIT.playbackSources / 2 && ahead >= 0.1);
     }
-    return {open, push, stop, get active() { return sources.size !== 0 && context?.state === 'running'; }};
+    function overflow() {
+      stop();
+      throw new Error('播放队列超过 15 秒或 32 段限制，已停止本地播放');
+    }
+    return {open, push, stop, boundary, get active() { return sources.size !== 0 && context?.state === 'running'; }};
   }
   function playAudio(frame) {
     if (interrupts.waiting || !state.sound || document.hidden || state.view !== 'debug') return;
@@ -342,7 +386,7 @@
       || !Number.isInteger(frame.sampleRate) || frame.sampleRate < 1 || frame.sampleRate > 384000) throw new Error('收到不支持的 PCM 格式');
     const decoded = atob(frame.data);
     if (!decoded.length || decoded.length % (frame.channels * 2)) throw new Error('PCM 采样边界无效');
-    playback.push(decoded, frame.channels, frame.sampleRate);
+    playback.push(decoded, frame);
   }
   function operation() { return { socket: state.socket, sessionEpoch: state.sessionEpoch, mediaEpoch: state.mediaEpoch }; }
   function current(owner) {
@@ -625,6 +669,7 @@
         }
         log('RX ↓', frame.type, preview(frame), frame.type === 'error' || frame.type === 'failure' ? 'err' : 'out');
         if (frame.type === 'audio') playAudio(frame);
+        if (frame.type === 'turn_end' || frame.type === 'end') playback.boundary();
         pulse('received'); clientMetrics();
       } catch (error) { log('LOCAL', 'client', short(error.message, 180), 'err'); }
     };

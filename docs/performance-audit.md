@@ -2186,6 +2186,23 @@ python3 scripts/paired_transport.py reports/local/speech-pcm.json --collect spee
 python3 scripts/paired_transport.py reports/performance-audit/synthesis-frames-2027-01-01/paired.json
 ```
 
+## Contiguous PCM playback
+
+The earlier player stopped and cleared queued audio on the 33rd message of a burst. It failed 6 of the new Node checks. The revised player groups only unscheduled PCM with a continuous position on one track. The [Studio guide](studio.md) describes the bounds and flush points.
+
+The check used Google Chrome 159.0.8154.113 on macOS arm64 with an isolated browser profile. A synthetic socket and clock fed the actual page three seconds of stereo PCM16 at 24 kHz, once with playback running and once with a held resume. Native `OfflineAudioContext` buffers were checked channel by channel, including all sample values, schedule offsets and retirement on interrupt. The running control checked that the first frame scheduled on arrival. The suspended control checked that nothing scheduled before permission. These are deterministic scheduling checks. They do not measure device latency, network delivery or audible continuity.
+
+| Frame ms | Messages | Sources running | Sources after resume | Samples/channel |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 300 | 19 | 3 | 72000 |
+| 20 | 150 | 19 | 3 | 72000 |
+| 200 | 15 | 15 | 3 | 72000 |
+
+```sh
+node --test scripts/test_console.cjs
+python3 scripts/verify_playback.py /path/to/chromium
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
