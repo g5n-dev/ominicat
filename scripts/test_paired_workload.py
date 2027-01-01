@@ -373,6 +373,18 @@ class PairedWorkloadTest(unittest.TestCase):
         for report, side in ((original, 'A'), (current, 'B')):
             self.assertEqual(report['hashes']['variants']['B']['jar'], totals['hashes']['variants'][side]['jar'])
 
+    def test_short_and_long_prompt_comparisons_share_the_same_artifacts(self):
+        folder = workload.ROOT / 'reports/performance-audit'
+        short, long = [workload.parse_json(key, workload.privacy_check(key, (
+            folder / (key + '-2027-01-01') / 'paired.json').read_bytes()))
+            for key in ('short-templates', 'template-history')]
+        with redirect_stdout(StringIO()):
+            workload.summarize(short)
+            workload.summarize(long)
+        self.assertEqual('window-prompt', long['workload'])
+        for key in ('probe', 'variants'):
+            self.assertEqual(short['hashes'][key], long['hashes'][key])
+
     def test_interval_comparison_binds_both_sides_to_their_own_sources(self):
         path = workload.ROOT / 'reports/performance-audit/ordered-intervals-2027-01-01/paired.json'
         data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
@@ -403,6 +415,7 @@ class PairedWorkloadTest(unittest.TestCase):
             'reports': ('evaluation-reports-2027-01-01', 8),
             'speaker-totals': ('speaker-totals-2027-01-01', 7),
             'intervals': ('ordered-intervals-2027-01-01', 10),
+            'short-templates': ('short-templates-2027-01-01', 8),
             'window-prompt': ('window-prompt-2027-01-01', 9),
             'window-eval': ('window-eval-2027-01-01', 4),
             'window-restore': ('window-restore-2027-01-01', 4),

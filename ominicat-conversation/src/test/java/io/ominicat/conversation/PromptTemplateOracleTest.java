@@ -200,6 +200,70 @@ class PromptTemplateOracleTest {
                 + speaker + ": " + text)), out);
     }
 
+    @Test
+    void staticAndSingleVariableTemplatesPreserveEmptyEdgesAndExactLimits() {
+        var window = new ConversationWindow(2);
+        String data = "{{history}}💬$1\\中";
+        for (String pattern : List.of("{{transcript}}", "{{instruction}}{{transcript}}",
+                "{{transcript}}{{role}}", "{{role}}{{context}}{{transcript}}{{speaker}}{{instruction}}",
+                "{{role}}{{context}}", "{{transcript}}{{transcript}}", "{{context}}")) {
+            String exact = pattern.replace("{{transcript}}", data).replace("{{role}}", "R")
+                    .replace("{{speaker}}", "user").replace("{{instruction}}", "I").replace("{{context}}", "");
+            var compiled = new PromptTemplate(pattern, "user", "R", "", "I", Math.max(1, exact.length()));
+            assertEquals(exact, compiled.render(data, window));
+            if (exact.length() > 1) {
+                var shortByOne = new PromptTemplate(pattern, "user", "R", "", "I", exact.length() - 1);
+                assertThrows(IllegalArgumentException.class, () -> shortByOne.render(data, window));
+            }
+        }
+        var excessive = new PromptTemplate("{{role}}{{role}}{{transcript}}", "user", "R", "", "", 1);
+        assertThrows(IllegalArgumentException.class, () -> excessive.render("", window));
+        assertThrows(IllegalArgumentException.class, () ->
+                new PromptTemplate("{{role}}{{role}}{{unsupported}}", "user", "R", "", "", 1));
+    }
+
+    @Test
+    void oneFittingHistoryLineIsIndependentOfWhetherOlderLinesWereTrimmed() {
+        String item = "{{role}}😀";
+        String expected = "R<user: " + item + ">x";
+        var template = new PromptTemplate("{{role}}<{{history}}>{{context}}", "user", "R", "x", "",
+                expected.length());
+        var window = new ConversationWindow(4);
+        assertEquals("R<>x", template.render("unused", window));
+        window.add(transcript(item, "user", "one"));
+        assertEquals(expected, template.render("unused", window));
+        window.add(transcript(item, "user", "two"));
+        assertEquals(expected, template.render("unused", window));
+        window.add(transcript(item + "x", "user", "three"));
+        assertThrows(IllegalArgumentException.class, () -> template.render("unused", window));
+    }
+
+    @Test
+    void emptyReferencesDoNotRequireASeparateHistoryOrBypassTheOutputLimit() {
+        String pattern = "{{history}}" + "{{transcript}}".repeat(4096) + "{{history}}";
+        var compiled = new PromptTemplate(pattern, "user", "R", "", "", 1);
+        var window = new ConversationWindow(1);
+        assertEquals("", compiled.render("", window));
+        assertThrows(IllegalArgumentException.class, () -> compiled.render("x", window));
+    }
+
+    @Test
+    void repeatedReferencesShareOnlyTheFittingHistoryOfThisRender() {
+        var window = new ConversationWindow(4);
+        String pattern = "{{role}}<{{history}}>{{transcript}}".repeat(8);
+        String suffix = "👋{{history}}";
+        String line = "user: " + suffix;
+        String expected = ("R<" + line + ">" + suffix).repeat(8);
+        var compiled = new PromptTemplate(pattern, "user", "R", "", "", expected.length());
+        assertEquals("R<>".repeat(8), compiled.render("", window));
+        window.add(transcript("old", "user", "old"));
+        window.add(transcript(suffix, "user", "new"));
+        assertEquals(expected, compiled.render(suffix, window));
+        assertThrows(IllegalArgumentException.class, () -> compiled.render(suffix + "!", window));
+        window.add(transcript("X", "user", "last"));
+        assertEquals(("R<user: X>" + suffix).repeat(8), compiled.render(suffix, window));
+    }
+
     private static PromptTemplateProcessor processor(String template, int capacity, int maxText, int budget) {
         return new PromptTemplateProcessor("user", template, ROLE, CONTEXT, INSTRUCTION,
                 capacity, maxText, budget);

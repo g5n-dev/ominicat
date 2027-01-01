@@ -603,6 +603,12 @@ Java 17 coverage and SBOM passed 807 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 810 tests and 512 stress seeds. Java 21 passed 134 focused tests.
 
+## Compiled prompt literals
+
+[Compiled prompt literals](performance-audit.md#compiled-prompt-literals) keep fixed text out of the per-turn substitution loop. A single substitution measured 1.83× [1.82–1.85] with 880 → 456 B/op, and a moving 16-turn voice prompt measured 1.15× [1.07–1.21]. The comparison includes 204 JMH forks.
+
+Java 17 coverage and SBOM passed 814 tests with 512 stress seeds. Java 21 passed 46 focused tests. Tests cover empty edges, unknown variables following oversized fixed values, first and trimmed history lines, exact limits, reset and repeated placeholders.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
