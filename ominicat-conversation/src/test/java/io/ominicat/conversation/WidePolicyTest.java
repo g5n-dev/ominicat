@@ -92,6 +92,58 @@ class WidePolicyTest {
         }
     }
 
+    @Test void sharedStartsKeepEachTurnAndResumeAfterTheEighthSelectedSpeaker() throws Exception {
+        for (boolean moving : List.of(true, false)) {
+            var policies = rules(70);
+            var actual = evaluator(policies, 128, moving);
+            var expected = reference(policies, 128);
+            for (int i = 0; i < 150; i++) {
+                // Eighth target at bit 63, ninth at the start of the next block.
+                String speaker = i >= 7 && i < 63 ? "other" : "agent";
+                String text = "ſİK " + DECORATION + "sik 确认订单 #1 ab😀 " + i + (i % 3 == 0 ? "?" : "");
+                append(actual, expected, i, speaker, text);
+                if (i < 127) continue;
+                var report = actual.evaluate();
+                assertEquals(expected.evaluate(), report, "turn " + i);
+                var hits = report.results().get(0).evidence();
+                assertEquals(8, hits.size());
+                assertTrue(hits.get(0).excerpt().startsWith("ſİK"));
+                if (i == 127) assertEquals("t63", hits.get(7).segmentId());
+                if (i == 128) assertEquals("t64", hits.get(7).segmentId());
+                if (i == 130) actual.restore(expected.snapshot());
+            }
+        }
+    }
+
+    @Test void truncationOrDifferentLowSurrogatesCannotCreateAnIsolatedHighSurrogateHit() throws Exception {
+        var policies = rules(32);
+        policies.add(PolicyRules.prohibitedPhrase("unpaired", "ab\ud83d"));
+        for (int padding : List.of(0, 1021, 1022)) {
+            var actual = evaluator(policies, 64, true);
+            var expected = reference(policies, 64);
+            for (int i = 0; i < 64; i++) {
+                String suffix = i == 10 ? "\ud83d" : (i % 2 == 0 ? "😀" : "😁");
+                append(actual, expected, i, "agent", "x".repeat(padding) + "ab" + suffix);
+            }
+            assertEquals(expected.evaluate(), actual.evaluate());
+            assertEquals(List.of("t10"), actual.evaluate().results().get(32).evidence().stream()
+                    .map(Evidence::segmentId).toList());
+        }
+    }
+
+    @Test void sharingNeedsAllEightTargetsAndNeverCrossesTheFirstBlock() {
+        var window = new ConversationWindow(80);
+        String start = "a".repeat(1021) + "ab";
+        for (int i = 0; i < 65; i++) {
+            String speaker = i < 7 || i == 64 ? "agent" : "other";
+            window.add(new Frame.Transcript(start + "😀", speaker, i, i + 1, true, 1));
+        }
+        assertNull(TurnCandidates.sharedPrefix(window, "agent", 8));
+        var prefix = TurnCandidates.sharedPrefix(window, "other", 8);
+        assertEquals(start, prefix.text());
+        assertEquals(0xffL << 7, prefix.turns());
+    }
+
     private static List<PolicyRule> rules(int count) {
         var list = new ArrayList<PolicyRule>();
         list.add(PolicyRules.requiredPhrase("fold", "sik"));

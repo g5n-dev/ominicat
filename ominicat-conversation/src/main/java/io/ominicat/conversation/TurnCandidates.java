@@ -9,7 +9,38 @@ import java.util.Arrays;
  */
 final class TurnCandidates {
     private static final int MASK = (1 << 10) - 1;
+    private static final int PREFIX_LIMIT = 1024;
     private final long[] postings = new long[MASK + 1];
+
+    record Prefix(String text, long turns) { }
+
+    /** Shared text of the first requested turns, only if they fit in the first block. */
+    static Prefix sharedPrefix(ConversationWindow window, String speaker, int count) {
+        String first = null;
+        int length = PREFIX_LIMIT;
+        long turns = 0;
+        int end = Math.min(window.size(), Long.SIZE);
+        for (int i = 0; i < end; i++) {
+            Turn turn = window.turn(i);
+            if (!turn.speaker().equals(speaker)) continue;
+            String text = turn.text();
+            length = Math.min(length, text.length());
+            if (first == null) first = text;
+            else if (first != text) {
+                int j = 0;
+                while (j < length && first.charAt(j) == text.charAt(j)) j++;
+                length = j;
+            }
+            if (length < 2) return null;
+            turns |= 1L << i;
+            if (--count == 0) {
+                // A high surrogate may have different partners in different turns.
+                if (Character.isHighSurrogate(first.charAt(length - 1))) length--;
+                return new Prefix(first.substring(0, length), turns);
+            }
+        }
+        return null;
+    }
 
     static boolean supports(String literal) {
         return literal.length() >= 2 && supported(literal.charAt(0)) && supported(literal.charAt(1));

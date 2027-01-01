@@ -591,6 +591,12 @@ Java 17 coverage and SBOM passed 801 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 804 tests and 512 stress seeds. Java 21 passed 65 focused tests.
 
+## Shared prefixes in phrase evidence
+
+[Shared prefixes in phrase evidence](performance-audit.md#shared-prefixes-in-phrase-evidence) cover exact positions, speaker selection, bit 63, the ninth match after eviction, restoration and surrogate boundaries. Across 360 JMH forks, comparison with `a697f22` at 10000 turns measured 1.28× [1.23–1.36] with the repeated script and 17.37× [16.96–17.61] for sparse phrases. Unique starts measured 1.01× [0.97–1.07] and an exception at the eighth turn 1.09× [1.06–1.12].
+
+Java 17 coverage and SBOM passed 807 tests and 512 stress seeds. Java 21 passed 52 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
