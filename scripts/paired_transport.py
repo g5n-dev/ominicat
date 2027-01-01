@@ -117,6 +117,13 @@ WORKLOADS['control-reset'] = dict(
                                                  'SessionQueue', 'WorkerThreads', 'EnvelopeProcessor')]],
     changed=[TRANSPORT + 'InboundFrames.java', TRANSPORT + 'OutboundFrames.java'],
     added=[TRANSPORT + 'ControlFrames.java'])
+WORKLOADS['worker-expiry'] = dict(
+    WORKLOADS['control-reset'],
+    shared=[path for path in WORKLOADS['control-reset']['shared']
+            if path not in {TRANSPORT + 'SessionDeadline.java', TRANSPORT + 'WebSocketEndpoint.java'}]
+           + [TRANSPORT + name + '.java' for name in ('ControlFrames', 'InboundFrames', 'OutboundFrames',
+                                                       'PipelineAssembly')],
+    changed=[TRANSPORT + 'SessionDeadline.java', TRANSPORT + 'WebSocketEndpoint.java'], added=[])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

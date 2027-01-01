@@ -21,6 +21,7 @@ ARCHIVES = {
     'yaml': 'yaml-settings-2027-01-01',
     'writes': 'write-deadline-2027-01-01',
     'endpoint': 'endpoint-2027-01-01',
+    'worker-expiry': 'worker-expiry-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -54,6 +55,17 @@ class TransportEvidenceTest(unittest.TestCase):
         data = self.saved(workload, archive)
         data.pop('rows')
         return data
+
+    def test_overdue_worker_comparison_keeps_the_same_reset_policy(self):
+        data = self.matrix_metadata('worker-expiry')
+        a, b = (data['hashes'][side] for side in 'AB')
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'SessionDeadline.java',
+                          trial.TRANSPORT + 'WebSocketEndpoint.java'}, {key for key in a if a[key] != b[key]})
+        spec = trial.WORKLOADS['worker-expiry']
+        self.assertEqual(['deadline'], spec['flags'])
+        self.assertFalse(spec['candidate_args'])
+        self.assertEqual(trial.WORKLOADS['reset-limit']['cases'], spec['cases'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')
