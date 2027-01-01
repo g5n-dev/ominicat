@@ -11,6 +11,9 @@ import java.util.concurrent.TimeUnit;
 /** Shared measurement boundaries for one outstanding loopback exchange. */
 final class TransportTrial {
     @FunctionalInterface interface Exchange {
+        /** Optional setup before each timed exchange. Included in process CPU and allocation. */
+        default void prepare(int index) throws Exception { }
+
         /** Return the nanoTime when the first response was verified, after verifying all responses. */
         long run(int index) throws Exception;
     }
@@ -23,13 +26,18 @@ final class TransportTrial {
         var allocation = ThreadMXBean.class.getMethod("getTotalThreadAllocatedBytes");
         if ((long) allocation.invoke(bean) < 0) throw new IllegalStateException("allocation counter unavailable");
         long[] first = new long[samples], complete = new long[samples];
+        exchange.prepare(0);
         long cold = System.nanoTime();
         exchange.run(0);
         cold = System.nanoTime() - cold;
-        for (int i = 1; i < warmup; i++) exchange.run(i);
+        for (int i = 1; i < warmup; i++) {
+            exchange.prepare(i);
+            exchange.run(i);
+        }
         long bytes = (long) allocation.invoke(bean);
         long cpu = os.getProcessCpuTime();
         for (int i = 0; i < samples; i++) {
+            exchange.prepare(warmup + i);
             long start = System.nanoTime();
             first[i] = exchange.run(warmup + i) - start;
             complete[i] = responses == 1 ? first[i] : System.nanoTime() - start;

@@ -703,6 +703,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [First verified PCM](performance-audit.md#first-verified-pcm-frame-in-a-burst) corrects two interpretations of the original text echo and measures through the actual audio frame. The 16 kHz burst with a 10 s write budget measured 59.33 → 64.08 µs through the first PCM frame and 106.95 → 87.73 µs through the last. The 180-JVM comparison covers both write policies and text bursts up to 256 replies. It validates 368640 measured exchanges without a provider.
 
+## Sharing a channel thread during long bursts
+
+[Channel thread sharing](performance-audit.md#sharing-a-channel-thread-during-long-bursts) keeps the 32-frame task boundary and 16 KiB handoff limit while allowing up to eight tasks. `BurstOrderTest` interleaves markers between groups, verifies the fallback past 256, then interrupt, replacement, disconnect, reservation release and reconnect. The old implementation flushed individually after 32. Across 324 Java 17 JVMs and 786432 measured exchanges, completion for 256 text frames was 638.01 → 256.20 µs and a short request sharing that loop took 492.92 → 187.01 µs. The comparison includes stalled readers, independent loops, PCM and reset. A further 204 JVMs repeat all text and competing socket cases. Java 17 coverage and SBOM verification passed 853 tests and Java 21 passed 140 targeted tests. Recheck tail costs under the deployment mix.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
