@@ -615,6 +615,12 @@ Java 17 coverage and SBOM passed 814 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 817 tests and 512 stress seeds. Java 21 passed 94 focused tests. Coverage includes every split of valid and malformed surrogate examples, null evidence fields, exact and short limits, class-name collisions, serializer failure and buffer ownership.
 
+## Deadlines when a worker fails
+
+[Overdue worker failures](performance-audit.md#deadlines-when-a-worker-fails) now preserve the earliest outstanding timeout. A busy event loop previously hid a late initialization or reset failure. Tests check the close reason, phase counter, replacement fence, reconnect and timely failures. Java 17 coverage and SBOM passed 824 tests with 512 stress seeds. Java 21 passed 189 focused tests.
+
+Across 60 JVMs and 245760 measured WebSocket exchanges, the first acknowledgement took 47.12 → 47.48 µs. Including the echo, a single interrupt took 61.43 → 61.58 µs, cancellation took 62.99 → 63.19 µs and four interrupts took 93.09 → 93.73 µs with P99 of 166.99 → 165.11 µs. Total time for ordinary timed resets was nearly flat. Their P99 rose from 118.85 to 124.00 µs. A slow baseline fork inflates the disabled control. The CPU recordings are too sparse to rank methods reliably.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

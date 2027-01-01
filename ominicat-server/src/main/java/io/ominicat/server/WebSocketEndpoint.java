@@ -87,7 +87,7 @@ final class WebSocketEndpoint {
                 }
                 if (config.initializationTimeoutSeconds() > 0) {
                     startup = new SessionDeadline(connection.eventLoop(), config.initializationTimeoutSeconds(),
-                            () -> expire(ServerMetrics.Timeout.INITIALIZATION));
+                            this::checkWorkerDeadlines);
                 }
                 pipeline = PipelineSession.openOnWorker(() -> {
                     var chain = pipelines.create(activity, terminating::get, startup);
@@ -111,9 +111,11 @@ final class WebSocketEndpoint {
         }
 
         private void settled(Throwable failure) {
-            cancelStartup();
+            // Failure can bypass startup.complete() or the reset observer. Check
+            // outstanding clocks before retiring them, even with a busy event loop.
             admission.workerSettled();
-            if (pastDrainDeadline() && !terminating.get()) expire(ServerMetrics.Timeout.DRAIN);
+            if (failure != null || pastDrainDeadline()) checkWorkerDeadlines();
+            cancelStartup();
             if (activity != null) {
                 String outcome;
                 if (!initialized && !cancellationRequested) outcome = "initialization_failed";
@@ -166,7 +168,7 @@ final class WebSocketEndpoint {
             if (seconds > 0 && !admission.settled() && !terminating.get()) {
                 try {
                     drainDeadline = new SessionDeadline(channel.eventLoop(), seconds, () -> {
-                        if (!admission.settled()) expire(ServerMetrics.Timeout.DRAIN);
+                        if (!admission.settled()) checkWorkerDeadlines();
                     });
                 } catch (RejectedExecutionException stopping) { channel.close(); }
             }
@@ -177,6 +179,21 @@ final class WebSocketEndpoint {
         private boolean pastDrainDeadline() {
             var deadline = drainDeadline;
             return deadline != null && deadline.expired();
+        }
+
+        // An accepted end can overlap construction and a pending interrupt. The
+        // earliest outstanding operation wins even if several alarms are overdue.
+        private void checkWorkerDeadlines() {
+            synchronized (outputLock) {
+                if (terminating.get()) return;
+                var init = startup;
+                var reset = pendingReset == null ? null : pendingReset.deadline;
+                var first = SessionDeadline.firstExpired(init, reset, drainDeadline);
+                if (first == null) return;
+                if (first == init) expire(ServerMetrics.Timeout.INITIALIZATION);
+                else if (first == reset) expire(ServerMetrics.Timeout.RESET);
+                else expire(ServerMetrics.Timeout.DRAIN);
+            }
         }
 
         private void expire(ServerMetrics.Timeout phase) {
@@ -208,7 +225,7 @@ final class WebSocketEndpoint {
             synchronized (outputLock) {
                 if (config.resetTimeoutSeconds() == 0 || endAccepted) pipeline.interrupt();
                 else if (pendingReset != null && pendingReset.deadline.expired()) {
-                    expire(ServerMetrics.Timeout.RESET);
+                    checkWorkerDeadlines();
                     return;
                 } else {
                     pendingReset = new PendingReset(pendingReset);
@@ -231,7 +248,7 @@ final class WebSocketEndpoint {
 
             PendingReset(PendingReset previous) {
                 deadline = previous == null
-                        ? new SessionDeadline(channel.eventLoop(), config.resetTimeoutSeconds(), () -> expire(ServerMetrics.Timeout.RESET))
+                        ? new SessionDeadline(channel.eventLoop(), config.resetTimeoutSeconds(), WsHandler.this::checkWorkerDeadlines)
                         : previous.deadline;
             }
 
@@ -287,7 +304,7 @@ final class WebSocketEndpoint {
             }
             if (kind == OutputKind.PIPELINE && pastDrainDeadline()) {
                 recordOutputFailure(description, "closed");
-                expire(ServerMetrics.Timeout.DRAIN);
+                checkWorkerDeadlines();
                 return false;
             }
             if (kind == OutputKind.PIPELINE && !pipeline.isCurrentOutput()) {

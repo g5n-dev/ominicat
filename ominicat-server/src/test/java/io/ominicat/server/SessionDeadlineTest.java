@@ -32,11 +32,15 @@ class SessionDeadlineTest {
             assertEquals(2, loop.getQueue().size());
             Thread.sleep(1100);
             assertEquals(0, timeouts.get());
+            assertNull(SessionDeadline.firstExpired(success, null, null));
+            assertSame(between, SessionDeadline.firstExpired(last, success, between));
             assertThrows(CancellationException.class, between::check);
             assertThrows(CancellationException.class, last::complete);
             assertEquals(2, timeouts.get());
             between.cancel();
+            assertSame(last, SessionDeadline.firstExpired(between, last, success));
             last.cancel();
+            assertNull(SessionDeadline.firstExpired(success, between, last));
             assertTrue(loop.getQueue().isEmpty());
         } finally {
             release.countDown();

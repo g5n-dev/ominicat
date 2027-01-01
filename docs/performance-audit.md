@@ -3436,6 +3436,44 @@ python3 scripts/paired_workload.py reports/local/result-wire.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/result-wire-2027-01-01/paired.json
 ```
 
+## Deadlines when a worker fails
+
+An operation that throws can bypass its success callback. The server checks outstanding initialization, reset and drain deadlines again when the worker fails. If multiple operations are overdue, the earliest outstanding deadline determines the close reason and the timeout counter. A failure before expiry keeps its normal failure reason. Idle and write timers remain independent.
+
+`DelayedDeadlineTest` pauses the event loop after a verified pong. A factory or reset hook then fails on the session worker. With a one-second budget and 1200 ms delay, revision `36bd0e2` reported an ordinary failure or the later drain timeout. With the [new checks](protocol.md#controls-cancellation-and-failure-events) the correct deadline wins, queued replacement input stays undispatched and the one-slot server can complete a new session. With a one-second drain and two seconds for startup or reset, the drain wins. In the old version a reset that succeeded after both clocks expired hid that shorter drain. A timely failure still counts once without a timeout.
+
+The [paired exchanges](../reports/performance-audit/worker-expiry-2027-01-01/paired.json) measure normal operation and cancellation, without sleeping or injecting failures. A is `36bd0e2`, B includes the overdue worker check. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, 512 MiB fixed heap. The archive pins source, class and JAR hashes. Each row uses twelve JVMs across three blocks (ABBA, BAAB, ABBA), one loopback WebSocket per JVM, 1024 warmups and 4096 measured exchanges. Times show means and ranges over six JVMs per revision, ratios over the three blocks. CPU and allocation include both peers. Cold time is the first warmup.
+
+`ResetRoundTrip` sends an interrupt and unique replacement text back to back. It validates every acknowledgement, the text echo, reset counts, final `end`, code `1000` and resource release. All timed cases use the same ten-second budget. `disabled` has no reset clock, `sixteen` uses sixteen stages, `cancel` retires an async operation and `repeated` sends four interrupts. Other cases use one stage and one interrupt. Full time includes checking the echo. Acknowledgement time ends at the first verified response.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `disabled` | 65.39 [59.90–84.03] | 59.99 [58.83–61.28] | 1.09 [1.02–1.20] | 58.70 → 54.52 | 157.65 → 116.36 | 262.97 → 251.06 | 1.36 → 1.36 | 1.21 → 1.19 |
+| `one` | 61.43 [58.49–63.58] | 61.58 [59.46–62.70] | 1.00 [0.96–1.03] | 56.62 → 56.19 | 118.85 → 124.00 | 251.68 → 256.09 | 1.50 → 1.50 | 1.54 → 1.53 |
+| `sixteen` | 61.28 [59.69–63.26] | 61.49 [60.86–62.38] | 1.00 [0.99–1.01] | 56.40 → 56.85 | 119.49 → 116.79 | 252.27 → 252.52 | 2.01 → 2.01 | 1.53 → 1.49 |
+| `cancel` | 62.99 [62.36–63.63] | 63.19 [61.93–64.31] | 1.00 [0.98–1.01] | 57.78 → 58.38 | 123.44 → 120.82 | 260.82 → 259.25 | 1.54 → 1.54 | 1.56 → 1.49 |
+| `repeated` | 93.09 [90.50–95.81] | 93.73 [91.65–95.60] | 0.99 [0.98–1.02] | 87.80 → 88.55 | 166.99 → 165.11 | 385.43 → 378.98 | 3.43 → 3.45 | 1.99 → 2.15 |
+
+| Case | Ack A µs | Ack B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `disabled` | 49.34 [46.17–60.34] | 46.75 [45.73–47.42] | 1.06 [1.00–1.15] | 110.29 → 87.83 |
+| `one` | 47.12 [46.14–47.68] | 47.48 [46.05–48.40] | 0.99 [0.98–1.02] | 90.65 → 91.33 |
+| `sixteen` | 47.43 [46.47–48.82] | 47.21 [46.49–48.04] | 1.00 [1.00–1.02] | 89.06 → 88.63 |
+| `cancel` | 47.91 [47.41–48.35] | 48.19 [47.39–48.85] | 0.99 [0.99–1.00] | 90.34 → 90.41 |
+| `repeated` | 51.24 [50.24–52.83] | 51.85 [50.15–53.72] | 0.99 [0.97–1.01] | 109.24 → 110.12 |
+
+The first acknowledgement took 47.12 → 47.48 µs. Including the echo, a single interrupt took 61.43 → 61.58 µs, cancellation took 62.99 → 63.19 µs and four interrupts took 93.09 → 93.73 µs with P99 of 166.99 → 165.11 µs. Total time for ordinary timed resets was nearly flat. Their P99 rose from 118.85 to 124.00 µs. A slow baseline fork inflates the disabled control. The CPU recordings are too sparse to rank methods reliably.
+
+Separate full-process JFR recordings of the four-interrupt case include startup and the same warmup and measurement counts. Leading sampled CPU leaf and count `Locale.forLanguageTag` (1) → `StringLatin1.hashCode` (1), highest allocation weight `byte[]` → `byte[]`, collections 2 → 2, total pause 3.6 → 3.7 ms.
+
+```sh
+git worktree add --detach reports/local/expiry-base 36bd0e27bfcd9c79f1166b70aa8b5c18b0dbcc8d
+(cd reports/local/expiry-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/worker-expiry.json --base reports/local/expiry-base --collect worker-expiry
+python3 scripts/paired_transport.py reports/performance-audit/worker-expiry-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
