@@ -4573,6 +4573,52 @@ python3 scripts/paired_transport.py reports/local/turn-timing.json --collect tur
 python3 scripts/paired_transport.py reports/performance-audit/turn-timing-2027-01-01/paired.json
 ```
 
+## 从麦克风分包到合成音频
+
+`VoiceRoundTrip` 读取各版本的 `config/voice.yaml`，使用临时回环端口、合成模型、空凭据名与本机 HTTP 端点。客户端向五个阶段连续发送预先准备的 25 个 20 毫秒、16 kHz 单声道 PCM16 包及 `turn_end`，包间不等待。首段计时从发送首包开始，到收到、解码并核对第一段合成音频为止。整轮计时包括全部音频与两次轮次边界。客户端核对两个文本增量、全部采样、位置、最终关闭码 `1000` 与资源释放。对端核对完整 WAV 采样、包含至多 16 轮的提示、合成输入以及每轮每个提供方恰好调用一次。
+
+- [跨版本整段响应](../../reports/performance-audit/voice-chain-2027-01-01/paired.json)在 `revision` 行对照 `fbfa5b0` 与 `d087255`。全部对端立即回复，合成音频长 1 秒。
+- [同一构建的音频帧大小](../../reports/performance-audit/voice-chunks-2027-01-01/paired.json)使用同一份新制品，对照 A（整段）与 B（每帧 20 毫秒）。`burst` 立即返回 1 秒音频。`paced-1s` 和 `paced-5s` 每 20 毫秒返回 960 字节，首包也等待 20 毫秒。`delayed-5s` 另在转写与聊天回复前分别等待 120 与 180 毫秒。这些延迟为合成对照。
+
+Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定 512 MiB 堆。每行运行 12 个独立 JVM（ABBA、BAAB、ABBA），每进程一条连接，每次一轮在途。立即回复组每进程预热 48 轮、测量 128 轮。限速组预热两轮、测量五轮。时间列给出每侧六个进程均值的平均与范围。比值汇总三个配对区组。CPU 与分配量包括所有对端。首次为已建连后第一轮预热。跨版本对照另采集 JFR，含启动共记录 6 → 6 次 GC，累计暂停 13.27 → 12.45 毫秒。不含麦克风采集、扬声器调度、模型推理或外部网络。
+
+| 场景 | 首段 A 毫秒 | 首段 B 毫秒 | 首段 A/B | 完整 A 毫秒 | 完整 B 毫秒 | 完整 A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision | 2.72 [2.71–2.74] | 2.54 [2.52–2.55] | 1.07× [1.07–1.08] | 2.73 [2.72–2.75] | 2.55 [2.53–2.56] | 1.07× [1.07–1.08] |
+| burst | 2.53 [2.50–2.55] | 2.18 [2.10–2.21] | 1.16× [1.15–1.18] | 2.54 [2.51–2.56] | 2.52 [2.46–2.56] | 1.01× [1.00–1.02] |
+| paced-1s | 1021.86 [1020.09–1023.19] | 37.96 [37.02–38.76] | 26.92× [26.56–27.10] | 1021.97 [1020.26–1023.26] | 1017.99 [1016.61–1018.94] | 1.00× [1.00–1.00] |
+| paced-5s | 5022.33 [5020.89–5023.89] | 38.24 [35.59–40.36] | 131.43× [127.69–136.28] | 5022.46 [5020.99–5024.03] | 5016.61 [5013.65–5018.25] | 1.00× [1.00–1.00] |
+| delayed-5s | 5343.53 [5338.79–5347.39] | 358.01 [353.97–362.56] | 14.93× [14.78–15.03] | 5343.68 [5338.92–5347.54] | 5337.69 [5334.96–5342.73] | 1.00× [1.00–1.00] |
+
+| 场景 | 进程 CPU 微秒 | KiB/op | 首次 毫秒 |
+| --- | ---: | ---: | ---: |
+| revision | 10979.68 → 10839.41 | 1860.30 → 1044.98 | 62.90 → 63.43 |
+| burst | 10644.44 → 12358.20 | 1044.62 → 1121.02 | 63.82 → 64.19 |
+| paced-1s | 118583.70 → 186609.93 | 1149.37 → 1191.85 | 1078.90 → 1058.75 |
+| paced-5s | 236788.70 → 439402.53 | 4809.78 → 4208.90 | 5092.26 → 5060.03 |
+| delayed-5s | 249371.53 → 455752.13 | 4807.96 → 4209.31 | 5421.07 → 5387.95 |
+
+整段响应跨版本对照中，即时整轮耗时降低约 7%，分配从 1860.30 降到 1044.98 KiB。另行对照分块方式时，限速 5 秒响应的首段核对时间从 5022.33 降到 38.24 毫秒。配对平均提速 131.43 倍，范围为 127.69–136.28 倍。整轮仍接近 5 秒。250 条 PCM 消息虽然减少了分配，但进程合计 CPU 从 237 增到 439 毫秒。对立即返回的 1 秒音频，分块后 CPU 和分配均升高。
+
+加入上游延迟时首段提速为 14.93 倍。分块不能缩短上游提供方的处理时间。若更在意分包开销，可保留默认的整段响应。另在 Java 17、21、25 使用相同合成断言，通过整段和分块即时响应及延迟分块冒烟测试。
+
+独立 JFR 录制覆盖进程启动、48 次预热和 128 次测量。CPU 列显示叶帧采样首位及样本数，分配列显示权重最高的类型。短录制可能出现并列。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `burst` | A | `Random.nextBytes` (3) | `byte[]` | 6 | 13.27 |
+| `burst` | B | `Random.nextBytes` (4) | `byte[]` | 6 | 12.45 |
+
+```sh
+git worktree add --detach reports/local/voice-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/voice-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/voice-base.json --base reports/local/voice-base --collect voice-base
+python3 scripts/paired_transport.py reports/local/voice-chunks.json --collect voice-chunks
+python3 scripts/paired_transport.py reports/performance-audit/voice-chain-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/voice-chunks-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

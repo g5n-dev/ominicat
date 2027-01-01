@@ -1,0 +1,181 @@
+package io.ominicat.server;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import io.ominicat.core.Frame;
+import io.ominicat.core.spi.PluginRegistry;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Random;
+import java.util.StringJoiner;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Real five-stage voice configuration with local ASR, SSE and PCM fixtures. */
+public final class VoiceRoundTrip {
+    private static final String END = "{\"type\":\"end\"}";
+    private static final String BOUNDARY = "{\"type\":\"turn_end\"}";
+    private static final String PREFIX = "{\"type\":\"text\",\"text\":\"turn \"}";
+    private static final int PACKETS = 25;
+    private static final int BYTES = 640;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final byte[][] pcm;
+    private final String[][] inputs;
+    private final AtomicInteger asr = new AtomicInteger();
+    private final AtomicInteger chat = new AtomicInteger();
+    private final boolean delayed;
+    private final SynthesisPeer speech;
+
+    private VoiceRoundTrip(int count, int size, int millis, boolean paced, boolean delayed) throws Exception {
+        this.delayed = delayed;
+        speech = new SynthesisPeer(size, paced, millis);
+        pcm = new byte[count][PACKETS * BYTES];
+        inputs = new String[count][PACKETS];
+        var codec = new FrameCodec();
+        var random = new Random(3496738);
+        for (int turn = 0; turn < count; turn++) {
+            random.nextBytes(pcm[turn]);
+            for (int part = 0; part < PACKETS; part++) {
+                long sample = ((long) turn * PACKETS + part) * (BYTES / 2);
+                inputs[turn][part] = codec.encode(new Frame.Audio(
+                        ByteBuffer.wrap(pcm[turn], part * BYTES, BYTES), 16000, 1, "mic", sample));
+            }
+        }
+    }
+
+    private static RuntimeConfig configuration(Path file, int port, int millis) throws IOException {
+        String url = "http://127.0.0.1:" + port + "/v1";
+        String example = Files.readString(file).replace("\nport: 8080\n", "\nport: 0\n")
+                .replace("apiKeyEnv: OPENAI_API_KEY", "apiKeyEnv: \"\"\n      baseUrl: " + url)
+                .replaceAll("(?m)^      model: .+$", "      model: synthetic");
+        if (millis > 0) example = example.replace("voice: alloy", "voice: alloy\n      pcmChunkMillis: \"" + millis + "\"");
+        Path temporary = Files.createTempFile("ominicat-voice-", ".yaml");
+        RuntimeConfig config;
+        try {
+            Files.writeString(temporary, example);
+            config = RuntimeConfig.load(temporary);
+        } finally { Files.deleteIfExists(temporary); }
+        if (!"127.0.0.1".equals(config.host()) || config.port() != 0 || config.tokenEnv() != null
+                || !config.stages().stream().map(RuntimeConfig.Stage::type).toList().equals(
+                List.of("openai-transcribe", "transcript-gate", "prompt-template", "openai-chat", "openai-speech"))) {
+            throw new AssertionError("unexpected voice example");
+        }
+        for (var stage : config.stages()) {
+            var options = stage.options();
+            if (stage.type().startsWith("openai-") && (!url.equals(options.get("baseUrl"))
+                    || !"".equals(options.get("apiKeyEnv")) || !"synthetic".equals(options.get("model")))) {
+                throw new AssertionError("synthetic endpoints required");
+            }
+        }
+        return config;
+    }
+
+    private static void respond(HttpExchange exchange, String type, String value, int delay) throws IOException {
+        if (delay > 0) {
+            try { Thread.sleep(delay); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("fixture interrupted", interrupted);
+            }
+        }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", type);
+        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.getResponseBody().write(bytes);
+    }
+
+    private void transcribe(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            int index = asr.getAndIncrement();
+            byte[] bytes = exchange.getRequestBody().readAllBytes();
+            int header = new String(bytes, StandardCharsets.ISO_8859_1).indexOf("RIFF");
+            var wav = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            if (header < 0 || wav.getInt(header + 24) != 16000 || wav.getShort(header + 22) != 1
+                    || wav.getShort(header + 34) != 16 || wav.getInt(header + 40) != pcm[index].length
+                    || !ByteBuffer.wrap(bytes, header + 44, pcm[index].length).equals(ByteBuffer.wrap(pcm[index]))) {
+                throw new IOException("unexpected microphone audio");
+            }
+            respond(exchange, "application/json", "{\"text\":\"question " + index + "\"}", delayed ? 120 : 0);
+        }
+    }
+
+    private void reply(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            int index = chat.getAndIncrement();
+            var history = new StringJoiner("\n");
+            for (int i = Math.max(0, index - 15); i <= index; i++) history.add("user: question " + i);
+            String prompt = "Role: assistant\nContext: \nInstruction: Give a concise response to the latest turn.\n"
+                    + "Conversation transcript (speaker: text):\n" + history
+                    + "\nContinue the conversation after the latest user turn.\n";
+            var body = JSON.readTree(exchange.getRequestBody());
+            if (!body.path("stream").asBoolean()
+                    || !prompt.equals(body.path("messages").path(1).path("content").textValue())) {
+                throw new IOException("unexpected prompt history");
+            }
+            String data = "data: {\"choices\":[{\"delta\":{\"content\":\"turn \"}}]}\n\n"
+                    + "data: {\"choices\":[{\"delta\":{\"content\":\"" + index + "\"}}]}\n\ndata: [DONE]\n\n";
+            respond(exchange, "text/event-stream", data, delayed ? 180 : 0);
+        }
+    }
+
+    private static void expect(RawWebSocketClient peer, String expected) throws IOException {
+        var message = peer.read();
+        if (message.opcode() != 1 || !expected.equals(message.text())) throw new AssertionError("wrong voice output");
+    }
+
+    private long exchange(RawWebSocketClient peer, int index) throws Exception {
+        for (String input : inputs[index]) peer.text(input);
+        peer.text(BOUNDARY);
+        expect(peer, PREFIX);
+        expect(peer, "{\"type\":\"text\",\"text\":\"" + index + "\"}");
+        long first = speech.receive(peer, index); // Includes the boundary produced by chat.
+        expect(peer, BOUNDARY); // Original microphone turn boundary.
+        return first;
+    }
+
+    public static void main(String[] args) throws Exception {
+        String scenario = args[0];
+        int millis = switch (args[1]) {
+            case "A" -> 0;
+            case "B" -> 20;
+            default -> throw new IllegalArgumentException(args[1]);
+        };
+        boolean paced = !scenario.equals("burst");
+        int size = switch (scenario) {
+            case "burst", "paced-1s" -> 48000;
+            case "paced-5s", "delayed-5s" -> 240000;
+            default -> throw new IllegalArgumentException(scenario);
+        };
+        int warmup = paced ? 2 : 48, samples = paced ? 5 : 128;
+        var trial = new VoiceRoundTrip(warmup + samples, size, millis, paced, scenario.equals("delayed-5s"));
+        var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
+        http.createContext("/v1/audio/transcriptions", trial::transcribe);
+        http.createContext("/v1/chat/completions", trial::reply);
+        http.createContext("/v1/audio/speech", trial.speech::respond);
+        http.start();
+        try {
+            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(), millis);
+            try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
+                try (var client = new RawWebSocketClient(server.port())) {
+                    if (client.status != 101) throw new AssertionError("upgrade");
+                    client.socket.setSoTimeout(10000);
+                    client.socket.setReceiveBufferSize(1 << 20);
+                    TransportTrial.run(scenario, trial.speech.frames() + 4, warmup, samples,
+                            index -> trial.exchange(client, index));
+                    client.text(END);
+                    expect(client, END);
+                    if (client.read().closeCode() != 1000) throw new AssertionError("voice close");
+                }
+                TransportTrial.awaitRelease(server);
+                if (trial.asr.get() != warmup + samples || trial.chat.get() != trial.asr.get()
+                        || trial.speech.requests() != trial.asr.get()) throw new AssertionError("provider counts");
+            }
+        } finally { http.stop(0); }
+    }
+}
