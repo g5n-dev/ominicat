@@ -585,6 +585,12 @@ Java 17 coverage and SBOM passed 799 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 801 tests and 512 stress seeds. Java 21 passed 108 targeted tests, including buffered PCM and text, held body reads, close, replacement and fresh requests.
 
+## Committing final transcripts
+
+[Committing final transcripts](performance-audit.md#committing-final-transcripts) checks ID conflicts and replays through growth, wraparound, reset, restore and counter exhaustion. Across 396 JMH forks, filling 10000 turns measured 1.10× [1.04–1.19]. Against `0c4c6f4`, the first report over long transcripts measured 1.12× [1.07–1.21] and the wide policy 8.37× [8.30–8.42]. A fresh turn measured 1.06× [0.97–1.12].
+
+Java 17 coverage and SBOM passed 804 tests and 512 stress seeds. Java 21 passed 65 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

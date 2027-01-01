@@ -288,11 +288,28 @@ WORKLOADS['policy-start'] = dict(WORKLOADS['excerpts'],
     scenarios=['one-live-256', 'one-turn-256', 'one-turn-10000', 'one-dense-10000', 'one-wide-10000', 'one-excerpt-10000',
                'two-live-256', 'two-turn-256', 'two-turn-10000', 'two-dense-10000', 'two-wide-10000', 'two-excerpt-10000'])
 WORKLOADS['policy-next'] = dict(WORKLOADS['excerpts'])
+WORKLOADS['turn-commit'] = dict(fixture='TurnCommitProbe', method='commit', parameter='scenario',
+    scenarios=['fill-1', 'fill-8', 'fill-256', 'fill-10000', 'cycle-256', 'cycle-10000',
+               'duplicate-8', 'duplicate-256', 'duplicate-10000', 'revised-256', 'revised-10000',
+               'paired-256', 'paired-10000', 'equalhash-256', 'equalhash-10000', 'reset-256', 'reset-10000'],
+    variants={'A': None, 'B': None}, source=CONVERSATION + 'ConversationWindow.java',
+    shared=[CORE + 'Frame.java', CONVERSATION + 'Turn.java', CONVERSATION + 'ConversationSnapshot.java',
+            CONVERSATION + 'ConversationMetrics.java'])
+WORKLOADS['turn-preload'] = dict(WORKLOADS['policy-start'],
+    scenarios=['one-live-256', 'one-turn-256', 'one-turn-10000', 'one-excerpt-10000', 'two-excerpt-10000',
+               'one-wide-10000'],
+    shared=[*WORKLOADS['policy-start']['shared'], CONVERSATION + 'TurnCandidates.java', CONVERSATION + 'Turn.java'])
+WORKLOADS['preload-total'] = dict(WORKLOADS['turn-preload'],
+    shared=[*WORKLOADS['policy-start']['shared'], CONVERSATION + 'Turn.java'],
+    added=[CONVERSATION + 'TurnCandidates.java'])
+
 WORKLOADS['wide-start'] = dict(WORKLOADS['excerpts'], fixture='WidePolicyProbe',
     scenarios=['sparse-8-256', 'sparse-16-256', 'sparse-64-256', 'sparse-64-10000', 'rare-64-10000',
                'dense-64-10000', 'short-64-10000', 'cjk-64-10000', 'mixed-64-10000', 'long-64-256',
                'twice-64-10000', 'pairs-64-10000', 'numbered-64-10000', 'frequent-64-10000',
                'end-64-256', 'end-64-10000'], added=[CONVERSATION + 'TurnCandidates.java'])
+WORKLOADS['turn-shapes'] = dict(WORKLOADS['wide-start'],
+    scenarios=['sparse-8-256', 'sparse-64-10000', 'dense-64-10000', 'frequent-64-10000'])
 WORKLOADS['wide-next'] = dict(WORKLOADS['excerpts'], added=[CONVERSATION + 'TurnCandidates.java'],
     scenarios=['one-live-256', 'one-turn-256', 'one-wide-10000', 'two-wide-10000', 'wide-256', 'wide-10000'])
 

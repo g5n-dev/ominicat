@@ -386,6 +386,10 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'turn-commit': ('turn-commit-2027-01-01', 17),
+            'turn-preload': ('turn-preload-2027-01-01', 6),
+            'turn-shapes': ('turn-shapes-2027-01-01', 4),
+            'preload-total': ('preload-total-2027-01-01', 6),
             'timer-close': ('timer-close-2027-01-01', 6),
             'wide-start': ('wide-policy-start-2027-01-01', 16),
             'wide-next': ('wide-policy-next-2027-01-01', 6),

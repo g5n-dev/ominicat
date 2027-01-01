@@ -85,7 +85,7 @@ Supported variables are `role`, `context`, `instruction`, `transcript`, `speaker
 
 The template is compiled once per processor. The character limit counts UTF-16 code units. All occurrences of `history` receive the same suffix, with space budgeted for every occurrence. Values are inserted literally. Fixed content and `transcript` expansions are checked before rendering. A failed render retains the committed segment in the same way as other final transcripts.
 
-The window owns turn order in a bounded array that grows on demand. Prompt rendering reads the fitting suffix directly in arrival order. The evaluator reads the same logical order when locating evidence. External snapshots still contain an immutable copy, so later eviction, reset and restore cannot alter previous reports.
+The window owns turn order in a bounded array that grows on demand. Its [segment ID index](../docs/performance-audit.md#committing-final-transcripts) distinguishes exact replays from conflicting facts before eviction. A replay remains valid at the eviction counter limit. Prompt rendering reads the fitting suffix directly in arrival order. The evaluator reads the same logical order when locating evidence. External snapshots still contain an immutable copy, so later eviction, reset and restore cannot alter previous reports.
 
 ## Java extension points
 

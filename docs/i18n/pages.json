@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "38981fe27857693d39354a028ff751fe2b9b77c77cef569f5811d02cb898f24f"
+      "source_sha256": "edb30ef718c14e3cfb503d657fdd909240a9b28c3e18e8af32a33d8716b0f336"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "58a79e661a79df7738cf527931095f3f6ba73427d314a8ea4a9bab9871d84696"
+      "source_sha256": "bb1517b3d1ca36d2148f5607f83af6e1afdc284978323ef112d97f2c305afac0"
     },
     {
       "source": "docs/performance.md",
@@ -139,7 +139,7 @@
     {
       "source": "ominicat-conversation/README.md",
       "translation": "docs/zh-CN/ominicat-conversation/README.md",
-      "source_sha256": "0906d20b630a72c817c96d450db9e2b63fc8401e9d05d3ceb2b27156bab20b0d"
+      "source_sha256": "abe8538723a9d3cab284a560d0bada322889c0a5a555f388f65ec57e8d47d688"
     },
     {
       "source": "ominicat-core/DEEP_VERIFICATION.md",

@@ -18,6 +18,8 @@ public final class ConversationWindow {
     private Turn[] turns;
     private int first;
     private int size;
+    // Only an allocation hint. Even a missed replay is checked by putIfAbsent.
+    private int replayProbes;
     private Map<String, Turn> segments = new HashMap<>();
     private long evictedTurns;
     private ConversationSnapshot cachedSnapshot;
@@ -50,25 +52,50 @@ public final class ConversationWindow {
             return false;
         }
         checkLimits(transcript.text(), transcript.speaker());
-        Turn turn = Turn.from(transcript);
-        Turn committed = segments.get(turn.segmentId());
-        if (committed != null) {
-            checkReplay(committed, turn);
-            return false;
-        }
+        Turn turn = indexIfNew(transcript);
+        if (turn == null) return false;
         if (size == maxTurns) {
-            long nextEvictedTurns = Math.incrementExact(evictedTurns);
             segments.remove(turns[first].segmentId());
             turns[first] = turn;
             if (++first == maxTurns) first = 0;
-            evictedTurns = nextEvictedTurns;
+            evictedTurns++;
         } else {
             if (size == turns.length) turns = Arrays.copyOf(turns, Math.min(maxTurns, size * 2));
             turns[size++] = turn;
         }
         cachedSnapshot = null;
-        segments.put(turn.segmentId(), turn);
         return true;
+    }
+
+    /** Reserve the ID of a new turn, or validate a replay without changing the index. */
+    private Turn indexIfNew(Frame.Transcript transcript) {
+        Turn committed = replayCandidate(transcript.segmentId());
+        if (committed == null) {
+            Turn turn = Turn.from(transcript);
+            // At the limit a retained ID can still be replayed or conflict.
+            // Reject a new ID before touching the index.
+            if (evictedTurns == Long.MAX_VALUE && size == maxTurns && !segments.containsKey(turn.segmentId())) {
+                throw new ArithmeticException("long overflow");
+            }
+            committed = segments.putIfAbsent(turn.segmentId(), turn);
+            if (committed == null) {
+                if (replayProbes > 0) replayProbes--;
+                return turn;
+            }
+        }
+        checkReplay(committed, transcript.text(), transcript.speaker(), transcript.startMillis(),
+                transcript.endMillis(), transcript.role());
+        replayProbes = 2;
+        return null;
+    }
+
+    private Turn replayCandidate(String id) {
+        // After a replay, look for a burst. After one new commit, check for
+        // an immediate retry of that turn. Then resume single-lookup writes.
+        if (replayProbes == 0) return null;
+        if (replayProbes > 1) return segments.get(id);
+        Turn latest = turn(size - 1);
+        return latest.segmentId().equals(id) ? latest : null;
     }
 
     int capacity() { return maxTurns; }
@@ -106,6 +133,7 @@ public final class ConversationWindow {
         Arrays.fill(turns, 0, size, null);
         size = 0;
         first = 0;
+        replayProbes = 0;
         segments.clear();
         evictedTurns = 0;
         cachedSnapshot = null;
@@ -124,7 +152,7 @@ public final class ConversationWindow {
             checkLimits(turn.text(), turn.speaker());
             Turn previous = index.putIfAbsent(turn.segmentId(), turn);
             if (previous != null) {
-                checkReplay(previous, turn);
+                checkReplay(previous, turn.text(), turn.speaker(), turn.startMillis(), turn.endMillis(), turn.role());
                 throw new IllegalArgumentException("snapshot contains duplicate segmentId=" + turn.segmentId());
             }
         }
@@ -135,6 +163,7 @@ public final class ConversationWindow {
         var verified = new ConversationSnapshot(retained, snapshot.evictedTurns(), metrics);
         turns = retained.toArray(new Turn[Math.max(retained.size(), Math.min(16, maxTurns))]);
         first = 0;
+        replayProbes = 0;
         size = retained.size();
         segments = index;
         evictedTurns = verified.evictedTurns();
@@ -150,15 +179,10 @@ public final class ConversationWindow {
         }
     }
 
-    private static void checkReplay(Turn committed, Turn turn) {
-        if (!sameCommittedFacts(committed, turn)) {
-            throw new IllegalArgumentException("conflicting final transcript for segmentId=" + turn.segmentId());
+    private static void checkReplay(Turn first, String text, String speaker, long start, long end, String role) {
+        if (!first.speaker().equals(speaker) || !first.text().equals(text) || first.startMillis() != start
+                || first.endMillis() != end || !first.role().equals(role)) {
+            throw new IllegalArgumentException("conflicting final transcript for segmentId=" + first.segmentId());
         }
-    }
-
-    private static boolean sameCommittedFacts(Turn first, Turn second) {
-        return first.speaker().equals(second.speaker()) && first.text().equals(second.text())
-                && first.startMillis() == second.startMillis() && first.endMillis() == second.endMillis()
-                && first.role().equals(second.role());
     }
 }

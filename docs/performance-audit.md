@@ -3118,6 +3118,97 @@ python3 scripts/paired_workload.py reports/local/timer-close.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/timer-close-2027-01-01/paired.json
 ```
 
+## Committing final transcripts
+
+`TurnCommitProbe` prepares immutable final transcripts outside measurement. Each `fill` operation creates a window and inserts the indicated number of turns. `reset` clears and refills the same full window. `cycle` times one commit and eviction, `duplicate` replays one retained ID and `equalhash` replaces one turn with distinct strings sharing one hash. `revised` uses distinct strings with revised confidence and revision. `paired` commits a new turn followed by its revised replay in one operation. Every add checks its return value. Teardown compares every retained turn in FIFO order, replays each and checks total evictions. A single `putIfAbsent` normally reserves a new ID. The first version of that change allocated an extra temporary turn on repeated submissions in a small window. After a replay, the index now checks for another before allocating. After one new commit it probes only the latest turn, covering immediate retries. An unsuccessful probe always falls back to the same ID and fact checks. The hint retains no transcript and clears on reset or restore. At the eviction counter limit, a full window still accepts a replay and rejects conflicts and new IDs before mutation.
+
+Baseline `907c66e` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/turn-commit-2027-01-01/paired.json) and [second fixture](../reports/performance-audit/turn-preload-2027-01-01/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `fill-1` | 25.81 [24.63–26.72] | 25.16 [24.52–26.12] | 1.03× [1.00–1.04] | 352.01 → 360.01 |
+| `fill-8` | 131.85 [124.41–141.14] | 121.69 [120.28–123.35] | 1.08× [1.05–1.13] | 1024.06 → 1032.05 |
+| `fill-256` | 4945.22 [4849.33–5341.44] | 4626.83 [4604.62–4681.40] | 1.07× [1.04–1.11] | 30866.21 → 30874.03 |
+| `fill-10000` | 225735.09 [215476.87–242350.58] | 204949.93 [202401.91–210849.23] | 1.10× [1.04–1.19] | 1197142.84 → 1197079.90 |
+| `cycle-256` | 23.05 [22.89–23.14] | 22.43 [22.27–22.76] | 1.03× [1.02–1.03] | 96.01 → 96.01 |
+| `cycle-10000` | 30.84 [30.17–31.63] | 28.81 [26.11–30.38] | 1.07× [1.04–1.12] | 96.03 → 96.02 |
+| `duplicate-8` | 10.13 [10.07–10.18] | 7.04 [7.03–7.05] | 1.44× [1.44–1.44] | 0.00 → 0.00 |
+| `duplicate-256` | 10.45 [10.29–10.55] | 7.48 [7.31–7.52] | 1.40× [1.38–1.41] | 0.00 → 0.00 |
+| `duplicate-10000` | 16.98 [16.51–17.62] | 11.17 [10.71–11.57] | 1.52× [1.48–1.58] | 64.02 → 0.01 |
+| `revised-256` | 18.62 [18.19–18.90] | 14.91 [14.77–15.03] | 1.25× [1.23–1.26] | 0.01 → 0.01 |
+| `revised-10000` | 24.31 [24.08–24.82] | 17.71 [17.47–17.88] | 1.37× [1.36–1.39] | 64.02 → 0.01 |
+| `paired-256` | 45.30 [44.95–45.55] | 45.46 [44.70–46.36] | 1.00× [0.99–1.01] | 160.02 → 96.02 |
+| `paired-10000` | 54.02 [53.22–55.03] | 52.78 [49.53–57.91] | 1.02× [0.99–1.06] | 160.05 → 96.04 |
+| `equalhash-256` | 261.04 [255.99–267.27] | 183.39 [181.18–184.59] | 1.42× [1.41–1.44] | 120.12 → 120.08 |
+| `equalhash-10000` | 563.93 [548.58–575.85] | 432.51 [398.44–454.53] | 1.30× [1.26–1.33] | 120.58 → 120.34 |
+| `reset-256` | 4169.23 [4010.51–4403.78] | 3853.85 [3801.78–3870.46] | 1.08× [1.05–1.11] | 24577.87 → 24577.69 |
+| `reset-10000` | 169730.12 [165257.43–187725.63] | 158783.68 [157323.99–161361.22] | 1.07× [1.04–1.11] | 960162.46 → 960111.77 |
+
+One turn measured 1.03× [1.00–1.04]. Filling a window of 10000 measured 1.10× [1.04–1.19] with 1169 → 1169 KiB/op. At that capacity, reset and refill measured 1.07× [1.04–1.11], a new commit with eviction 1.07× [1.04–1.12], a duplicate 1.52× [1.48–1.58] and equal hashes 1.30× [1.26–1.33]. The next table uses `EvaluationProbe`. It measures new evaluators including transcript construction, all commits, one or two verified reports and close. `live` starts empty. Other cases fill the window before adding one new transcript for each report.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one-live-256` | 408.46 [404.14–414.55] | 403.92 [396.52–418.14] | 1.01× [0.99–1.02] | 2160.00 → 2168.00 |
+| `one-turn-256` | 20516.11 [19954.45–21868.80] | 18594.99 [18349.48–18879.57] | 1.10× [1.08–1.13] | 62464.24 → 62480.22 |
+| `one-turn-10000` | 872848.75 [848628.52–895256.78] | 765311.36 [753627.60–803713.74] | 1.14× [1.11–1.18] | 2320043.31 → 2320037.94 |
+| `one-excerpt-10000` | 743362.62 [633316.54–843976.57] | 583314.37 [580715.26–585326.48] | 1.27× [1.11–1.45] | 2347020.54 → 2347007.97 |
+| `two-excerpt-10000` | 730186.95 [644989.87–850591.03] | 618585.26 [592946.32–679227.53] | 1.18× [1.08–1.31] | 2347665.52 → 2347661.31 |
+| `one-wide-10000` | 1015554.46 [987966.38–1028349.53] | 942648.38 [909816.68–1067365.19] | 1.08× [1.02–1.12] | 2344099.96 → 2344107.10 |
+
+Including 10000 longer transcripts the first report measured 1.27× [1.11–1.45]. To check the earlier regression directly, the [third run](../reports/performance-audit/preload-total-2027-01-01/paired.json) loads the same candidate against `0c4c6f4`, before the evidence cursor and the wide phrase scan changed. Its six cases use the same settings and fixture as the second table. All timings exclude network and provider calls.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one-live-256` | 427.86 [403.28–457.01] | 405.21 [398.57–431.39] | 1.06× [0.97–1.12] | 2144.01 → 2168.00 |
+| `one-turn-256` | 20566.52 [19439.58–21923.36] | 18634.24 [18321.64–19030.35] | 1.10× [1.09–1.13] | 64477.58 → 62472.22 |
+| `one-turn-10000` | 850381.19 [834862.10–875881.35] | 765844.24 [758190.60–789272.83] | 1.11× [1.09–1.13] | 2400029.66 → 2320038.20 |
+| `one-excerpt-10000` | 673675.75 [621321.51–841040.07] | 603056.74 [580370.29–652929.72] | 1.12× [1.07–1.21] | 2426546.93 → 2347009.98 |
+| `two-excerpt-10000` | 17276736.58 [16981427.60–17784040.23] | 630739.19 [589789.48–679663.48] | 27.43× [26.24–29.10] | 2491434.49 → 2347663.35 |
+| `one-wide-10000` | 7698918.79 [7648842.41–7774919.19] | 920241.54 [909538.68–945438.07] | 8.37× [8.30–8.42] | 2413474.38 → 2344106.83 |
+
+The [fourth run](../reports/performance-audit/turn-shapes-2027-01-01/paired.json) compares the same candidate with `a697f22`, before the candidate filter. `WidePolicyProbe` uses prebuilt transcripts and compares every complete report with a full-snapshot reference. These are the short, sparse and two high-hit cases from the filter experiment.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `sparse-8-256` | 35560.43 [35001.56–36183.77] | 35408.55 [35005.62–36050.96] | 1.00× [1.00–1.01] | 37424.42 → 37432.42 |
+| `sparse-64-10000` | 19597790.87 [19234274.99–19925306.09] | 1135092.03 [1125151.44–1155692.05] | 17.27× [17.01–17.53] | 1216936.86 → 1226621.31 |
+| `dense-64-10000` | 848646.41 [838678.85–865230.05] | 882596.40 [867816.27–913810.90] | 0.96× [0.95–0.97] | 1580241.96 → 1590298.36 |
+| `frequent-64-10000` | 563078.59 [556458.80–571839.76] | 548898.84 [538967.69–567553.56] | 1.03× [1.01–1.05] | 1252729.93 → 1262778.91 |
+
+Repeated and revised replays at 10000 turns both fell from about 64 B/op to below 1 B/op. Immediate retries saved about 64 B per pair, with both timing ranges crossing parity. New windows cost another 8 B for the hint. Across the earlier changes the first long report fell from 674 to 603 µs, two reports measured 27.43× [26.24–29.10] and the wide policy measured 8.37× [8.30–8.42]. The small fresh case varied across blocks. Relative to the version before candidate filtering, frequent hits improved by 1.03× but the dense case still took 4.0% longer and allocated about 10 KiB more. The sparse case at the same size improved by 17.27×. The fill profile shifts from map lookup to insertion. Higher allocation weights and GC counts in some fixed-time profiles include additional completed work. Compare bytes per operation in the tables.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `fill-10000` | A | `HashMap.getNode` (184) | `Turn` | 71 | 66.24 |
+| `fill-10000` | B | `HashMap.putVal` (197) | `Turn` | 87 | 80.70 |
+| `one-excerpt-10000` | A | `ConversationWindow.add` (181) | `Turn` | 42 | 50.12 |
+| `one-excerpt-10000` | B | `HashMap.putVal` (171) | `byte[]` | 61 | 67.60 |
+| `one-wide-10000` | A | `PolicyRules$Indexed.evaluate` (267) | `HashMap$Node` | 6 | 10.00 |
+| `one-wide-10000` | B | `TurnCandidates.add` (119) | `Frame$Transcript` | 40 | 48.45 |
+| `dense-64-10000` | A | `LiteralSearch$Ascii.applyAsInt` (110) | `Turn` | 29 | 40.45 |
+| `dense-64-10000` | B | `ImmutableCollections.listCopy` (119) | `Turn` | 27 | 42.55 |
+
+```sh
+git worktree add --detach reports/local/turn-commit-base 907c66e614943be159692d5468ae9273bb5154f0
+(cd reports/local/turn-commit-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in turn-commit turn-preload; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/turn-commit-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/turn-commit-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/turn-preload-2027-01-01/paired.json
+git worktree add --detach reports/local/preload-total-base 0c4c6f448b1d5b6dcbd1b0498205c6156e930f71
+(cd reports/local/preload-total-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_workload.py reports/local/preload-total.json --base reports/local/preload-total-base --collect preload-total
+python3 scripts/paired_workload.py reports/performance-audit/preload-total-2027-01-01/paired.json
+git worktree add --detach reports/local/turn-shapes-base a697f227b66bf0bad8d9eb9ac22bf193da8c3710
+(cd reports/local/turn-shapes-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_workload.py reports/local/turn-shapes.json --base reports/local/turn-shapes-base --collect turn-shapes
+python3 scripts/paired_workload.py reports/performance-audit/turn-shapes-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
