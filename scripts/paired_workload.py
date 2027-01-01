@@ -250,6 +250,18 @@ WORKLOADS['media-write'] = dict(
     variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
     shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'PlainText.java', CORE + 'Frame.java',
             CORE + 'FrameEnvelope.java'], added=[TRANSPORT + 'MediaOutput.java', TRANSPORT + 'MediaBytes.java'])
+CONTROL_CASES = ['start', 'turn-end', 'end', 'interrupt', 'interrupt-envelope', 'text', 'transcript']
+CONTROL_SOURCES = [TRANSPORT + 'FrameCodec.java', TRANSPORT + 'PlainText.java',
+                   CORE + 'Frame.java', CORE + 'FrameEnvelope.java']
+WORKLOADS['control-read'] = dict(
+    fixture='WireDecodeProbe', method='read', parameter='scenario', scenarios=[*CONTROL_CASES, 'spaced'],
+    variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InboundFrames.java',
+    shared=[*CONTROL_SOURCES, TRANSPORT + 'InlineMedia.java'], extra=TRANSPORT + 'ControlFrames.java')
+WORKLOADS['control-write'] = dict(
+    fixture='WireEncodeProbe', method='message', parameter='scenario', scenarios=[*CONTROL_CASES, 'speech-started'],
+    variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
+    shared=[*CONTROL_SOURCES, TRANSPORT + 'MediaOutput.java', TRANSPORT + 'MediaBytes.java'],
+    extra=TRANSPORT + 'ControlFrames.java')
 WORKLOADS['text-count'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario',
     scenarios=['text', 'bilingual', 'unicode', 'ascii-64k', 'cjk-64k', 'prose-64k', 'capital-64k',

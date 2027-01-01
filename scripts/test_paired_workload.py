@@ -315,6 +315,8 @@ class PairedWorkloadTest(unittest.TestCase):
             'speech-default': ('synthesis-default-2027-01-01', 3),
             'split': ('channel-split-2026-12-30', 8),
             'media-write': ('media-write-2027-01-01', 22),
+            'control-read': ('control-read-2027-01-01', 8),
+            'control-write': ('control-write-2027-01-01', 8),
             'text-count': ('text-count-2026-12-30', 15),
             'delivery': ('body-delivery-2026-12-30', 4),
             'delivery-asr': ('transcript-delivery-2026-12-30', 2),

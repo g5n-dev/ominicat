@@ -21,6 +21,7 @@ ARCHIVES = {
     'yaml': 'yaml-settings-2027-01-01',
     'writes': 'write-deadline-2027-01-01',
     'endpoint': 'endpoint-2027-01-01',
+    'control-reset': 'control-reset-2027-01-01',
 }
 
 
@@ -53,6 +54,17 @@ class TransportEvidenceTest(unittest.TestCase):
         data = self.saved(workload, archive)
         data.pop('rows')
         return data
+
+    def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
+        data = self.matrix_metadata('control-reset')
+        a, b = (data['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.TRANSPORT + 'ControlFrames.java'}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'InboundFrames.java', trial.TRANSPORT + 'OutboundFrames.java'},
+                         {name for name in a if a[name] != b[name]})
+        spec = trial.WORKLOADS['control-reset']
+        self.assertEqual(['deadline'], spec['flags'])
+        self.assertEqual([], spec['candidate_args'])
+        self.assertEqual(trial.WORKLOADS['reset-limit']['cases'], spec['cases'])
 
     def test_timeout_counters_use_existing_session_controls(self):
         data = self.matrix_metadata('timeout-counts')

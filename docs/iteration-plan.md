@@ -511,6 +511,10 @@ Java 17 coverage and SBOM passed 745 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 750 tests with 512 stress seeds. Java 21 passed 100 focused tests. Controls cover exact and one-byte-short limits, block and padding edges, surrogate fallback, escaped labels, read-only snapshots, envelope order and socket cleanup.
 
+## Standalone WebSocket controls
+
+[Standalone WebSocket controls](performance-audit.md#standalone-websocket-controls) preserve the four allowed inputs and output-only voice events. Tests change each byte independently, split inputs at every offset and check ownership, exact limits, alternate forms, duplicates and trailing JSON. Across 192 JMH forks `interrupt` reads measured 9.01× [8.95–9.04] and writes 5.75× [5.68–5.78]. Across 60 loopback JVMs and 245760 measured exchanges the single-stage reset through echo measured 66.09 → 59.71 µs. Four interrupts measured 102.04 → 92.97 µs and 10.82 → 3.44 KiB/op. Java 17 coverage and SBOM passed 754 tests with 512 stress seeds. Java 21 passed 127 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

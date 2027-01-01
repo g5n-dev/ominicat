@@ -13,6 +13,7 @@ final class OutboundFrames {
     private OutboundFrames() { }
 
     static TextWebSocketFrame encode(FrameCodec codec, Frame frame, int limit) throws IOException {
+        if (frame instanceof Frame.Control control) return ControlFrames.encode(control, limit);
         Frame payload = frame instanceof FrameEnvelope envelope ? envelope.frame() : frame;
         // A UTF-16 code unit needs at least one byte on this JSON path, even
         // for escaped or paired characters. This is only a lower bound.
