@@ -42,6 +42,14 @@ SPEAKER_TOTALS = dict(
         'RollingEvaluation', 'WindowIntervals', 'OrderedIntervals', 'ConversationEvaluatorProcessor',
         'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')])
 WORKLOADS = {
+    'live-rules': dict(fixture='LivePolicyProbe', method='evaluate', parameter='scenario',
+        scenarios=['1-3', '1-64', '8-3', '8-64', '64-3', '64-64', '256-3', '256-64',
+                   'uneven-3', 'uneven-64', 'even-3', 'even-64', 'mono-64', 'none-64', 'dense-8', 'mixed-64'],
+        variants={'A': None, 'B': None}, source=CONVERSATION + 'RollingEvaluation.java',
+        shared=[CONVERSATION + cls + '.java' for cls in (
+            'Turn', 'ConversationWindow', 'ConversationSnapshot', 'ConversationMetrics', 'OrderedIntervals',
+            'WindowIntervals', 'UnorderedIntervals', 'IntervalCoverage', 'ConversationEvaluatorProcessor',
+            'PolicyRules', 'RuleResult', 'EvaluationFrame', 'TurnCandidates', 'LiteralSearch', 'Evidence')]),
     'first-duration': dict(
         fixture='ReorderedDurationProbe', method='evaluate', parameter='scenario',
         scenarios=['1-256', '8-256', '1-10000', '8-10000', '32-10000', 'mixed1-10000',

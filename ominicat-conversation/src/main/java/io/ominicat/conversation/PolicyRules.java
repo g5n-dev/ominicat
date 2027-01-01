@@ -40,6 +40,8 @@ public final class PolicyRules {
         // A fresh scanner belongs to one evaluation, even when sessions share a rule.
         ToIntFunction<String> scanner();
         boolean needsAllMatches();
+        // Selection can change a result even when the hits and excerpts are unchanged.
+        default int selectionKey(int selected) { return selected; }
         // Only a known literal can eliminate turns before an exact scan.
         default String literal() { return ""; }
         RuleResult result(int selected, int hits, List<Evidence> evidence);
@@ -81,6 +83,9 @@ public final class PolicyRules {
         @Override public String literal() { return phrase; }
 
         @Override public boolean needsAllMatches() { return false; }
+
+        // A phrase distinguishes a missing speaker from any positive number of turns.
+        @Override public int selectionKey(int selected) { return selected == 0 ? 0 : 1; }
 
         @Override public RuleResult result(int selected, int hits, List<Evidence> evidence) {
             if (selected == 0) return notApplicable(ruleId);
