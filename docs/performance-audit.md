@@ -2094,14 +2094,44 @@ python3 scripts/paired_transport.py reports/local/assets.json --base reports/loc
 python3 scripts/paired_transport.py reports/performance-audit/studio-assets-2026-12-30/paired.json
 ```
 
+## WebSocket flush tradeoffs
+
+This experiment uses the same server JAR from `38bf33d` in three modes. A uses the existing immediate flush. After WebSocket upgrade, the fixture installs Netty `FlushConsolidationHandler(16, true)` for B. C immediately forwards the first flush, allows consolidation of later flushes, then re-enables the leading flush on the event loop. This first flush is per scheduling interval, with no application message boundary. Only the fixture modifies the channel pipeline.
+
+`BurstRoundTrip` sends a unique masked request over loopback TCP and checks the exact ordered bytes of every reply. The first four cases return 1, 4, 16 or 64 text frames including the echo. The audio case returns the echo and 16 frames of 640 PCM bytes each. Only one request is outstanding. The peer verifies `end` and close code `1000`, then the fixture checks resource release. Real slow readers, parallel streams, interruption while output is queued and wide-area latency are outside this trial.
+
+The [process summaries and hashes](../reports/performance-audit/transport-flush-2027-01-01/paired.json) cover Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. Each case runs 18 fresh JVMs in the order ABC CBA, BCA ACB, CAB BAC. Each process warms up for 768 exchanges, then measures 2,048. Triples give A / B / C averages over six processes, including the mean of per-process P99 values. Ratios show the mean and range of three block comparisons. First and complete latency run from the request to the validated echo and last reply respectively. CPU and allocation include the client and server. Cold measures the first exchange after upgrade.
+
+| Case | First µs | Complete µs | A/B complete | A/C complete |
+| --- | ---: | ---: | ---: | ---: |
+| one | 57.71 / 58.31 / 57.42 | 57.71 / 58.31 / 57.42 | 0.99× [0.98–0.99] | 1.01× [1.00–1.01] |
+| four | 72.92 / 76.83 / 83.13 | 86.57 / 77.70 / 93.56 | 1.09× [1.04–1.18] | 0.98× [0.83–1.06] |
+| sixteen | 111.54 / 139.74 / 123.74 | 182.31 / 142.67 / 140.27 | 1.27× [1.17–1.45] | 1.33× [1.25–1.43] |
+| sixty-four | 139.61 / 196.32 / 151.30 | 444.49 / 266.47 / 265.21 | 1.68× [1.53–1.88] | 1.68× [1.58–1.73] |
+| audio | 129.03 / 167.66 / 177.16 | 236.09 / 210.71 / 227.79 | 1.12× [0.93–1.30] | 1.04× [0.84–1.30] |
+
+| Case | First P99 µs | Complete P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| one | 115.54 / 116.28 / 115.43 | 115.54 / 116.28 / 115.43 | 129.16 / 130.77 / 130.30 | 0.55 / 0.58 / 0.54 | 2.57 / 2.57 / 2.44 |
+| four | 216.58 / 222.34 / 231.97 | 253.16 / 223.69 / 263.70 | 192.55 / 194.74 / 205.20 | 1.17 / 1.22 / 1.21 | 3.77 / 7.14 / 3.67 |
+| sixteen | 374.42 / 924.09 / 372.94 | 560.81 / 928.03 / 398.38 | 516.99 / 396.06 / 382.60 | 3.69 / 3.74 / 3.73 | 5.02 / 5.70 / 7.60 |
+| sixty-four | 313.73 / 1380.24 / 512.76 | 829.34 / 1641.56 / 974.89 | 828.32 / 625.90 / 629.06 | 14.04 / 14.19 / 14.20 | 9.28 / 8.55 / 8.41 |
+| audio | 594.19 / 446.59 / 1524.41 | 860.26 / 554.19 / 1659.67 | 658.10 / 666.12 / 562.12 | 35.39 / 35.57 / 35.72 | 9.31 / 8.83 / 8.78 |
+
+Retain the immediate flush for the shared endpoint. In the 64-frame exchange both alternatives cut mean completion from 444 µs to about 266 µs and reduced CPU time, at slightly higher allocation. Mean time to the first reply rose by 57 µs for B and 12 µs for C. First-reply P99 increased from 314 µs to 1,380 and 513 µs. In audio, B lowered completion P99 but delayed the first reply by 39 µs on average. C had the highest audio P99. Both audio completion ratio ranges cross one. None of the three modes consistently wins across latency, tail and CPU.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/flush.json --collect flush
+python3 scripts/paired_transport.py reports/performance-audit/transport-flush-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
-| Candidate | Confirmed work | Evidence needed before changing behavior |
-| --- | --- | --- |
-| Transport flush batching | [Transport writes](../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) still flush every output. | Measure individual and burst traffic. Preserve output order and byte reservations, and check single-frame tail latency. |
+A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
 
 ## Acceptance and follow-up
 
 Prompt regression tests compare complete outputs with an independently assembled suffix oracle, including random event sequences, repeated placeholders, Unicode, literal placeholder text, errors, deduplication and interruption. The normal Java 17/21/25 checks remain required. Runtime changes need coverage/SBOM verification and 512 stress seeds.
 
-Direct synchronous dispatch is now a verified slice. Remaining session/async and media-construction experiments retain the [existing baseline requirements](iteration-plan.md#performance-evidence). Async weak references, generation fences, scoped sinks and immutable media snapshots carry verified lifecycle responsibilities. Source inspection identifies candidates; only matched before/after evidence can establish a benefit for another path.
+Future routing and media changes retain the [existing evidence requirements](iteration-plan.md#performance-evidence). Preserve generation checks, callback lifetimes, sink retirement and immutable snapshots.

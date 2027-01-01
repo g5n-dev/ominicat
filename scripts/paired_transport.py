@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect and recheck complete loopback exchanges with two packaged server builds on one host."""
+"""Collect and recheck HTTP and WebSocket exchanges on one host."""
 import argparse
 import json
 import os
@@ -16,6 +16,12 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 WEB = 'ominicat-server/src/main/resources/web/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'flush': dict(fixture='BurstRoundTrip', warmup=768, samples=2048, modes=('A', 'B', 'C'),
+                  cases={'one': 1, 'four': 4, 'sixteen': 16, 'sixty-four': 64, 'audio': 17},
+                  shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'OutboundFrames.java'],
+                  helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+                  classes=['BurstRoundTrip$LeadingFlush.class', 'RawWebSocketClient.class',
+                           'RawWebSocketClient$Message.class']),
     'wildcard': dict(fixture='ListenerLifecycle', warmup=64, samples=192,
                      cases={'loopback': 2, 'wildcard': 2},
                      shared=[TRANSPORT + 'PipelineAssembly.java', CORE + 'spi/PluginRegistry.java'],
@@ -62,7 +68,9 @@ WORKLOADS = {
                    added=[TRANSPORT + 'StudioAsset.java'], helpers=[],
                    classes=['AssetRoundTrip$Request.class']),
 }
-MATRIX = {'variants': ('A', 'B')}
+
+def variants(spec):
+    return spec.get('modes', ('A', 'B'))
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -70,7 +78,8 @@ WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
 def files(spec):
     common = [SERVER, TRANSPORT + 'OminiCatServer.java', TRANSPORT + 'RuntimeConfig.java',
               *spec['shared'], *spec.get('changed', [])]
-    return {'A': common, 'B': common + spec['added'],
+    runtime = {'runtime': common} if 'modes' in spec else {'A': common, 'B': common + spec['added']}
+    return {**runtime,
             'fixture': [PROBES + 'TransportTrial.java', PROBES + spec['fixture'] + '.java', *spec['helpers'],
                         'scripts/paired_transport.py', 'scripts/paired_workload.py']}
 
@@ -88,13 +97,15 @@ def collect(base, workload):
         subprocess.run(['javac', '--release', '17', '-cp', ROOT / SERVER, '-d', tmp, *sources], check=True)
         data['compiled'] = {p.name: sha(p) for p in sorted(Path(tmp).rglob('*.class'))}
         for case in spec['cases']:
-            for block, side in schedule(MATRIX):
-                jar = (base if side == 'A' else ROOT) / SERVER
+            for block, side in schedule({'variants': variants(spec)}):
+                jar = (base if side == 'A' and base is not None else ROOT) / SERVER
                 cp = os.pathsep.join([str(jar), tmp])
                 cmd = ['java', *HEAP, '-cp', cp, 'io.ominicat.server.' + spec['fixture'], case,
                        *spec.get('flags', [])]
                 if side == 'B':
                     cmd.extend(spec.get('candidate_args', []))
+                if 'modes' in spec:
+                    cmd.append(side)
                 result = parse_json(case, subprocess.check_output(cmd, text=True, timeout=120))
                 data['rows'].append(dict(side=side, block=block, **result))
                 print(case, block, side, round(result['complete']['totalNs'] / result['samples']), flush=True)
@@ -115,12 +126,13 @@ def summarize(data):
     for actual, names in [(data['hashes'][k], v) for k, v in files(spec).items()] + [(data['compiled'], classes)]:
         if set(actual) != set(names) or any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in actual.values()):
             raise ValueError('source or artifact set differs')
-    if data['hashes']['A'][SERVER] == data['hashes']['B'][SERVER]:
+    if 'modes' not in spec and data['hashes']['A'][SERVER] == data['hashes']['B'][SERVER]:
         raise ValueError('server artifacts must differ')
-    for path in spec['shared']:
-        if data['hashes']['A'][path] != data['hashes']['B'][path]:
-            raise ValueError('the shared fixture changed between builds')
-    order = [(case, block, side) for case in spec['cases'] for block, side in schedule(MATRIX)]
+    if 'modes' not in spec:
+        for path in spec['shared']:
+            if data['hashes']['A'][path] != data['hashes']['B'][path]:
+                raise ValueError('the shared fixture changed between builds')
+    order = [(case, block, side) for case in spec['cases'] for block, side in schedule({'variants': variants(spec)})]
     if [(r['scenario'], r['block'], r['side']) for r in data['rows']] != order:
         raise ValueError('missing, extra or reordered measurements')
     for row in data['rows']:
@@ -139,11 +151,16 @@ def summarize(data):
             raise ValueError('first reply cannot be later than the complete exchange')
     for case in spec['cases']:
         for phase in ('first', 'complete'):
-            a, b = [[row[phase]['totalNs'] / row['samples'] for row in data['rows']
-                     if (row['scenario'], row['side']) == (case, side)] for side in ('A', 'B')]
-            ratios = [sum(a[i:i+2]) / sum(b[i:i+2]) for i in range(0, 6, 2)]
-            print(case, phase, f'{statistics.mean(a):.1f} -> {statistics.mean(b):.1f} ns',
-                  f'{statistics.mean(ratios):.2f}x [{min(ratios):.2f}, {max(ratios):.2f}]')
+            def means(side):
+                return [row[phase]['totalNs'] / row['samples'] for row in data['rows']
+                        if (row['scenario'], row['side']) == (case, side)]
+
+            a = means('A')
+            for side in variants(spec)[1:]:
+                b = means(side)
+                ratios = [sum(a[i:i+2]) / sum(b[i:i+2]) for i in range(0, 6, 2)]
+                print(case, phase, 'A/' + side, f'{statistics.mean(a):.1f} -> {statistics.mean(b):.1f} ns',
+                      f'{statistics.mean(ratios):.2f}x [{min(ratios):.2f}, {max(ratios):.2f}]')
 
 
 def main():
@@ -152,10 +169,13 @@ def main():
     parser.add_argument('--base', type=Path, help='built baseline checkout')
     parser.add_argument('--collect', choices=WORKLOADS)
     args = parser.parse_args()
-    if bool(args.base) != bool(args.collect) or (args.collect and args.file.exists()):
-        parser.error('collection needs --base, --collect and a new file')
+    if args.base and not args.collect:
+        parser.error('--base only applies to collection')
     if args.collect:
-        raw = (json.dumps(collect(args.base.resolve(), args.collect), indent=2) + '\n').encode()
+        controlled = 'modes' in WORKLOADS[args.collect]
+        if bool(args.base) == controlled or args.file.exists():
+            parser.error('choose a new file and supply --base only for comparisons between two builds')
+        raw = (json.dumps(collect(args.base.resolve() if args.base else None, args.collect), indent=2) + '\n').encode()
     else:
         raw = args.file.read_bytes()
     summarize(parse_json('transport', privacy_check('transport', raw)))

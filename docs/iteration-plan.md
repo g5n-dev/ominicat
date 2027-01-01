@@ -436,6 +436,10 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_drain.py /path/to/chromium
 ```
 
+## WebSocket flush tradeoffs
+
+[WebSocket flush tradeoffs](performance-audit.md#websocket-flush-tradeoffs) cover 90 fresh JVMs and five local TCP scenarios with identical payloads. Consolidation improved the average completion time of 64 text replies by 1.68× but increased the wait for the first reply and both P99 values. Keep the current runtime policy. Future candidates need a stalled-reader and cancellation comparison with outstanding byte reservations.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
