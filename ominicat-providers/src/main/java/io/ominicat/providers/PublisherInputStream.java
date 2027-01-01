@@ -108,12 +108,12 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
         return length == 0 ? 0 : readBody(bytes, offset, length);
     }
 
-    // The hard clock runs even over buffered bytes and EOF. The idle clock
+    // Body deadlines run even over buffered bytes and EOF. The read-idle clock
     // starts only on an unmet read and survives empty batches and wakeups.
     private int readBody(byte[] bytes, int offset, int length) throws IOException {
         long started = 0;
         boolean waiting = false;
-        boolean hardExpired;
+        boolean bodyExpired;
         try {
             while (true) {
                 Flow.Subscription active;
@@ -122,11 +122,11 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
                     if (closed) throw new IOException("provider response closed");
                     if (Thread.interrupted()) throw new InterruptedException();
                     long now = waiting || deadline != null ? System.nanoTime() : 0;
-                    long hardLeft = deadline == null ? Long.MAX_VALUE : deadline.remaining(now);
+                    long bodyLeft = deadline == null ? Long.MAX_VALUE : deadline.remaining(now);
                     long idleLeft = idleNanos == 0 ? Long.MAX_VALUE : idleNanos - (waiting ? now - started : 0);
-                    long budget = Math.min(hardLeft, idleLeft);
+                    long budget = Math.min(bodyLeft, idleLeft);
                     if (budget <= 0) {
-                        hardExpired = hardLeft <= idleLeft;
+                        bodyExpired = bodyLeft <= idleLeft;
                         break;
                     }
                     if (advance()) return copy(bytes, offset, length);
@@ -152,7 +152,7 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
             try { throw abort(interrupted(cause)); }
             finally { Thread.currentThread().interrupt(); }
         }
-        if (hardExpired) throw abort(new IOException("provider response deadline exceeded"));
+        if (bodyExpired) throw abort(deadline.timeoutFailure());
         throw abort(new HttpTimeoutException("provider response body idle timeout"));
     }
 

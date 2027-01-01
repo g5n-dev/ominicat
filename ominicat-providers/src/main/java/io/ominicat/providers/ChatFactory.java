@@ -12,8 +12,10 @@ import java.util.Map;
 public final class ChatFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "openai-chat"; }
     @Override public Processor create(Map<String, String> options) {
-        Options.allowedHttp(options, "systemPrompt", "imagePrompt", "maxOutputTokens", "maxInputChars");
+        Options.allowedHttp(options, "systemPrompt", "imagePrompt", "maxOutputTokens", "maxInputChars",
+                "contentIdleTimeoutMillis");
         CompatibleClient client = new CompatibleClient(options);
+        int contentIdle = Options.integer(options, "contentIdleTimeoutMillis", 0, 0, 300_000);
         int maxTokens = Options.integer(options, "maxOutputTokens", 1024, 1, 16384);
         int maxInputChars = Options.integer(options, "maxInputChars", 65536, 1, 1_000_000);
         ChatRequest request = new ChatRequest(client.model, maxTokens,
@@ -32,7 +34,7 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
                 if (image.data().remaining() > client.maxBytes) throw new IllegalArgumentException("image exceeds byte budget");
                 body = request.image(image);
             } else { next.accept(frame); return; }
-            try (CompatibleClient.Response response = client.post("/chat/completions", body, "application/json")) {
+            try (var response = client.post("/chat/completions", body, "application/json", contentIdle)) {
                 readStream(response, next);
             }
             next.accept(new Frame.Control(Frame.Signal.TURN_END));
@@ -57,6 +59,8 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
                 if (content != null && !content.isEmpty()) {
                     response.checkActive();
                     next.accept(new Frame.Text(content));
+                    // Only nonempty content is progress. The next wait starts after delivery.
+                    response.budget().progress();
                 }
             } else {
                 lines.appendData(event);

@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
@@ -35,6 +36,7 @@ public class ProviderDeadlineProbe implements FrameSink {
     private static final Frame.Control END = new Frame.Control(Frame.Signal.TURN_END);
     @Param({"chat-1", "chat-128", "chat-128-idle", "speech-640", "speech-48000", "speech-48000-idle"})
     public String scenario;
+    @Param({"disabled"}) public String mode;
 
     private final AtomicInteger requests = new AtomicInteger();
     private final AtomicReference<Throwable> fault = new AtomicReference<>();
@@ -53,6 +55,9 @@ public class ProviderDeadlineProbe implements FrameSink {
             expected = new String[size];
             StringBuilder body = new StringBuilder();
             for (int i = 0; i < size; i++) {
+                if (scenario.endsWith("-comments")) {
+                    body.append(": heartbeat\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\n");
+                }
                 expected[i] = "分片-" + i;
                 body.append("data: {\"choices\":[{\"delta\":{\"content\":\"")
                         .append(expected[i]).append("\"}}]}\n\n");
@@ -66,10 +71,14 @@ public class ProviderDeadlineProbe implements FrameSink {
         server.createContext(path, this::serve);
         server.start();
         try {
-            processor = new PluginRegistry().create(chat ? "openai-chat" : "openai-speech", Map.of(
+            var options = new HashMap<>(Map.of(
                     "baseUrl", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
                     "model", "test", "apiKeyEnv", "", "timeoutSeconds", "10",
                     "bodyIdleTimeoutMillis", scenario.endsWith("-idle") ? "5000" : "0"));
+            if ("content".equals(mode)) {
+                if (chat) options.put("contentIdleTimeoutMillis", "5000");
+            } else if (!"disabled".equals(mode)) throw new IllegalArgumentException("unknown mode");
+            processor = new PluginRegistry().create(chat ? "openai-chat" : "openai-speech", options);
             DeploymentProbe.verify(ProviderDeadlineProbe.class, processor.getClass());
         } catch (Exception | Error failure) {
             server.stop(0);

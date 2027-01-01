@@ -128,6 +128,8 @@ WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时�
 
 内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。
 
+`ChatFactory` 决定何时重置 `contentIdleTimeoutMillis`，只有成功交付非空正文增量才会启动下一次等待。`BodyDeadline` 在可续期的时限与固定响应时限间取较早者。传输等待和缓冲事件检查共用该时钟，HTTP 读取器无需了解 SSE 语法。
+
 响应头到达后开始独立的响应体总时限。每次读取和处理已缓冲的 SSE 事件时，都会检查实际经过时间，即使定时关闭连接的任务延后也能生效。可选的 `bodyIdleTimeoutMillis` 为每次非零长度读取提供一份单调时钟预算。空批次不能续期，收到字节也不会延长总时限。条件等待使用剩余时间，无须逐块安排定时任务。空闲超时抛出 `HttpTimeoutException`。被中断的读取会恢复中断标志并抛出 `InterruptedIOException`。两者均会关闭流，清除缓冲区与订阅引用，唤醒读取方并在锁外取消仍活跃的订阅。迟到数据会被忽略。每个适配器都会关闭 `Response` 并取消总时限任务，解析或下游代码抛出异常时也一样。共享 HTTP 连接池与守护定时器的生命周期与进程一致。
 
 Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[DONE]` 时不会输出成功的 `TURN_END`。默认情况下，Speech 在交付前校验整个 PCM 响应。启用 `pcmChunkMillis` 后，可在同一次 HTTP 请求期间交付先读满的分块。每一块都是不可变快照，后续失败无法撤回。转写与语音合成在请求前已消耗相应缓冲输入，失败不会自动将它重新排队，也不会自动重试远端操作。转写中断会丢弃待处理 PCM，同时保留已接纳采样的时间线。这些本地清理动作均无法回滚提供方已经收到的远端请求。

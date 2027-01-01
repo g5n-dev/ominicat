@@ -100,6 +100,10 @@ The gate indexes unfinished IDs and drops them on commit or eviction. The index 
 
 Only a nonempty text value in `choices[0].delta.content` emits a text frame. Extra fields and later choices still have to be valid JSON. An `error` field or a malformed suffix fails the event before any of its text is delivered.
 
+For `openai-chat`, `contentIdleTimeoutMillis` limits the wait for a nonempty `choices[0].delta.content` value or `[DONE]`. Choose `0..300000` ms. The default `0` disables it. Set `contentIdleTimeoutMillis: "8000"` to allow eight seconds from response headers until the first value or completion. After each successful text delivery, the next wait starts when the sink returns. A space is text. Heartbeats, partial lines, role changes and empty strings leave this clock running.
+
+The reader checks the shortest remaining budget while waiting for bytes and checks the response clocks again on buffered events. No extra timer or thread is created. The fixed `timeoutSeconds` budget includes downstream work and always applies. A content timeout raises `HttpTimeoutException` and skips `TURN_END`. Already delivered text remains visible. Each request has its own clocks.
+
 Additional options are `systemPrompt` (default `Be concise and helpful.`), `imagePrompt` (default `Describe this image.`), `maxOutputTokens` (default 1024, range 1–16384), and `maxInputChars` (default 65536, range 1–1000000). Requests use `max_completion_tokens`. Images are sent as inline data URLs and must fit the response-byte budget used by the adapter. SSE comments and multiline events are accepted. A missing `[DONE]` marker is a failed response, so truncated output never emits a successful turn boundary.
 
 ## Speech synthesis

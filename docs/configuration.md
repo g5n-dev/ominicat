@@ -83,6 +83,8 @@ The `type` is an installed `ProcessorFactory.type()`. Plugin options use strings
 
 The example opts into a 5000 ms body read-idle limit for chat. The range for `bodyIdleTimeoutMillis` is `0..300000` and it defaults to `0` (disabled). Each successful byte read renews the next read's budget. The separate request and whole-body limits from `timeoutSeconds` still apply. WebSocket pings refresh the connection's `idleTimeoutSeconds` only. See the [HTTP settings](../ominicat-providers/README.md#http-settings).
 
+If a chat service keeps sending heartbeats without text, set `contentIdleTimeoutMillis: "8000"` on `openai-chat` to allow eight seconds for the first nonempty text or `[DONE]` after headers. The clock restarts after each successful text delivery. Comments, empty deltas and partial bytes can satisfy `bodyIdleTimeoutMillis` but never renew this wait. The range is `0..300000` ms and the default `0` disables it. Allow for model startup and long pauses when choosing this value.
+
 The body deadline uses elapsed time from the response headers. Reading bytes renews only the idle limit. A request that fails after partial text emits no successful `TURN_END`. The next request receives fresh budgets.
 
 The built-in factories are `echo`, `rms-vad`, `audio-channel-split`, `transcript-gate`, `openai-transcribe`, `openai-chat`, `openai-speech`, `conversation-evaluator`, `prompt-template`, and `step-flow`. Refer to [plugin documentation](plugins.md) and [conversation primitives](../ominicat-conversation/README.md) for individual options and frame behavior. Different provider stages can use different endpoints, models and credential environment variables.

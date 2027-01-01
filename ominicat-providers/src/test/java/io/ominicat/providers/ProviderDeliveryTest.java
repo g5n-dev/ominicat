@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,13 +20,13 @@ class ProviderDeliveryTest {
 
     @AfterEach void release() { executor.shutdownNow(); }
 
-    private CompatibleClient.Response body(byte[] data, BooleanSupplier expired) {
+    private CompatibleClient.Response body(byte[] data, ResponseBudget expired) {
         var timer = executor.schedule(() -> { }, 1, TimeUnit.DAYS);
         return new CompatibleClient.Response(new ByteArrayInputStream(data), timer, 4096, expired, data.length);
     }
 
     // The body read finishes in time. By the next observation the monotonic clock has expired.
-    private static BooleanSupplier expiresAfterRead() {
+    private static ResponseBudget expiresAfterRead() {
         var observations = new AtomicInteger();
         return () -> observations.incrementAndGet() > 1;
     }

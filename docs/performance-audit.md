@@ -2644,6 +2644,38 @@ python3 scripts/paired_workload.py reports/performance-audit/control-write-2027-
 python3 scripts/paired_transport.py reports/performance-audit/control-reset-2027-01-01/paired.json
 ```
 
+## Chat content idle timeout
+
+A read-idle limit lets a chat stream keep sending comments without any text. The optional `openai-chat` setting `contentIdleTimeoutMillis` starts at response headers. Nonempty text restarts the wait after downstream delivery. A complete `[DONE]` ends the stream. Comments, role-only events, empty content and partial lines leave the wait running. The reader uses the shortest active clock and checks the body deadlines again on buffered events. Only the fixed body deadline schedules a close.
+
+The default control accepted delayed text while heartbeats satisfied a 900 ms read-idle budget. With a 650 ms content limit the client stopped even with continuous byte progress. Checks cover silence, fragmented lines, a partial reply, a fresh request before the stalled server handler is released, repeated renewal, a slow consumer and a shorter read or hard deadline. A single-slot WebSocket fixture verified `1011` while receiving heartbeats, zero workers and admissions, then a new connection with one recovered response, boundary, `end` and close code `1000`.
+
+[Successful HTTP exchanges and SHA-256 fingerprints](../reports/performance-audit/content-timeout-2027-01-01/paired.json) compare baseline `6769e59` (A), candidate with the setting omitted (B) and the same candidate with a 5000 ms content clock (C). The speech control has no chat option. `ProviderDeadlineProbe` includes a real loopback HTTP server and client, a synthetic request, exact ordered deltas and the terminal signal. The numbered chat rows count deltas. The idle case also uses a 5000 ms read-idle clock. The comments case inserts a comment and an empty delta before each text event. These times cover successful exchanges without injected delay.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, one caller, GC profiling and 512 MiB fixed heap. Each row uses 18 fresh JVMs (ABCCBA, BCAACB, CABBAC), each with 3 × 500 ms warmup and 5 × 500 ms measurement. A sixth iteration including teardown is archived separately. Times show mean and range of six process means per variant. Ratios show the mean and range of three block ratios. Allocation covers both peers.
+
+| Case | A µs | B µs | C µs | A/B | B/C | KiB/op (A → B → C) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `chat-1` | 132.87 [126.03–143.25] | 137.16 [128.52–151.87] | 129.39 [123.51–136.03] | 0.97 [0.93–0.99] | 1.06 [1.04–1.10] | 79.10 → 79.56 → 79.12 |
+| `chat-128` | 177.89 [171.50–187.96] | 180.82 [170.25–194.08] | 179.46 [172.16–196.81] | 0.98 [0.94–1.01] | 1.01 [0.99–1.02] | 187.03 → 187.46 → 187.28 |
+| `chat-128-idle` | 176.70 [170.67–180.74] | 178.96 [172.51–184.87] | 176.78 [172.71–188.17] | 0.99 [0.96–1.01] | 1.01 [0.97–1.06] | 187.14 → 187.71 → 186.95 |
+| `chat-128-comments` | 225.63 [218.33–232.77] | 229.60 [219.43–241.45] | 224.74 [220.62–229.88] | 0.98 [0.94–1.01] | 1.02 [1.00–1.05] | 285.16 → 285.33 → 285.29 |
+| `chat-1024` | 565.86 [559.14–573.65] | 568.60 [557.62–576.49] | 585.35 [577.72–593.38] | 1.00 [0.98–1.00] | 0.97 [0.96–0.99] | 957.15 → 956.98 → 956.95 |
+| `speech-640` | 134.95 [122.70–154.62] | 134.34 [125.24–150.07] | 134.03 [124.29–149.69] | 1.01 [0.91–1.09] | 1.00 [0.93–1.05] | 50.24 → 50.35 → 50.15 |
+
+With the setting omitted, the one-event mean increased by 3.2% relative to the baseline and the 128-event mean increased by 1.6%. Enabling renewal changed the 128-event mean from 180.82 to 179.46 µs, with a block range crossing parity. At 1024 events the cost was clearer, 568.60 → 585.35 µs (+2.9%) at nearly unchanged allocation. The one-event enabled result also varied from the disabled control. These timings cannot predict inference latency. In the comments profiles the highest CPU counts were in Jackson parsing and the largest sampled allocation weights were JSON read contexts.
+
+Separate full-process JFR runs of `chat-128-comments` included startup, two one-second warmups and three one-second measurements in the recording JVM. They recorded 19 → 20 → 20 collections and 40.2 → 40.4 → 40.3 ms of total pauses in A, B and C order.
+
+```sh
+git worktree add --detach reports/local/content-timeout-base 6769e59e7f6225eec27bde73a0d7f766758dcd1e
+(cd reports/local/content-timeout-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/content-timeout.json --collect content-timeout --base reports/local/content-timeout-base
+python3 scripts/paired_workload.py reports/performance-audit/content-timeout-2027-01-01/paired.json
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=ChatContentTimeoutTest,StalledProviderRecoveryTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

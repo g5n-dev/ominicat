@@ -20,7 +20,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BooleanSupplier;
 
 /** Shared connection pool, finite response budget and body deadline for compatible HTTP APIs. */
 final class CompatibleClient {
@@ -68,11 +67,16 @@ final class CompatibleClient {
     }
 
     Response post(String path, HttpRequest.BodyPublisher body, String contentType) throws IOException, InterruptedException {
+        return post(path, body, contentType, 0);
+    }
+
+    Response post(String path, HttpRequest.BodyPublisher body, String contentType, int progressMillis)
+            throws IOException, InterruptedException {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout)
                 .header("Content-Type", contentType).POST(body);
         if (key != null && !key.isBlank()) request.header("Authorization", "Bearer " + key);
         HttpResponse<Flow.Publisher<List<ByteBuffer>>> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofPublisher());
-        var budget = new BodyDeadline(timeout);
+        var budget = new BodyDeadline(timeout, progressMillis);
         PublisherInputStream stream = new PublisherInputStream(bodyIdleTimeoutMillis, budget);
         try { response.body().subscribe(stream); }
         catch (RuntimeException | Error failure) {
@@ -87,7 +91,7 @@ final class CompatibleClient {
         // is busy. Readers enforce the same clock even if this task runs late.
         ScheduledFuture<?> deadline = DEADLINES.schedule(() -> {
             try { stream.close(); } catch (IOException ignored) { /* best effort deadline */ }
-        }, budget.remaining(System.nanoTime()), TimeUnit.NANOSECONDS);
+        }, budget.hardRemaining(System.nanoTime()), TimeUnit.NANOSECONDS);
         return new Response(stream, deadline, maxBytes, budget, lengthHint(response));
     }
 
@@ -100,7 +104,7 @@ final class CompatibleClient {
         }
     }
 
-    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, BooleanSupplier expired,
+    record Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, ResponseBudget budget,
                     int lengthHint) implements AutoCloseable {
         Response { stream = new BudgetedInputStream(stream, maxBytes); }
         Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes, AtomicBoolean expired, int lengthHint) {
@@ -112,13 +116,13 @@ final class CompatibleClient {
         Response(InputStream stream, ScheduledFuture<?> deadline, int maxBytes) {
             this(stream, deadline, maxBytes, () -> false, -1);
         }
-        boolean timedOut() { return expired.getAsBoolean(); }
+        boolean timedOut() { return budget.timedOut(); }
 
         // Recheck after parsing or snapshotting. A successful read only covers
         // the bytes and cannot authorize delivery of a result that is now late.
         void checkActive() throws IOException {
             PublisherInputStream.checkInterrupted();
-            if (timedOut()) throw new IOException("provider response deadline exceeded");
+            if (timedOut()) throw budget.timeoutFailure();
         }
 
         byte[] bytes() throws IOException {
