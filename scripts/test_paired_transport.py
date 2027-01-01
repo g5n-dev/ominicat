@@ -20,6 +20,7 @@ ARCHIVES = {
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
     'writes': 'write-deadline-2027-01-01',
+    'endpoint': 'endpoint-2027-01-01',
 }
 
 
@@ -81,6 +82,25 @@ class TransportEvidenceTest(unittest.TestCase):
         same = self.matrix_metadata('idle-tail', 'capacity-tail-2027-01-01')
         for label in ('capacity-steady2', 'capacity-steady3'):
             self.assertEqual(same, self.matrix_metadata('idle-tail', f'{label}-2027-01-01'))
+        self.assert_tail_build(short, same)
+
+    def test_endpoint_repeats_swap_only_the_deployment_order(self):
+        first = self.matrix_metadata('endpoint')
+        self.assert_tail_build(first, self.matrix_metadata('idle-tail', 'endpoint-tail-2027-01-01'))
+        reverse = self.matrix_metadata('drain-late', 'endpoint-reverse-drain-late-2027-01-01')
+        self.assert_tail_build(reverse, self.matrix_metadata('idle-tail', 'endpoint-reverse-idle-tail-2027-01-01'))
+        for field in ('host', 'javaArgs', 'compiled'):
+            self.assertEqual(first[field], reverse[field])
+        # The baseline collector does not have the new workload name.
+        fixture = first['hashes']['fixture']
+        other = reverse['hashes']['fixture']
+        self.assertEqual(set(fixture), set(other))
+        self.assertEqual({'scripts/paired_transport.py'}, {path for path in fixture if fixture[path] != other[path]})
+        for old, new in ('AB', 'BA'):
+            for path, digest in reverse['hashes'][new].items():
+                self.assertEqual(first['hashes'][old][path], digest)
+
+    def assert_tail_build(self, short, same):
         for field in ('host', 'javaArgs', 'compiled'):
             self.assertEqual(short[field], same[field])
         self.assertEqual(short['hashes']['fixture'], same['hashes']['fixture'])
@@ -95,6 +115,13 @@ class TransportEvidenceTest(unittest.TestCase):
         self.assertIn(trial.TRANSPORT + 'WriteDeadline.java', data['hashes']['runtime'])
         self.assertEqual(('A', 'B', 'C'), trial.variants(trial.WORKLOADS['writes']))
         self.assertEqual(trial.WORKLOADS['flush']['cases'], trial.WORKLOADS['writes']['cases'])
+
+    def test_server_endpoint_uses_existing_session_controls(self):
+        data = self.matrix_metadata('endpoint')
+        a, b = (data['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.TRANSPORT + 'WebSocketEndpoint.java'}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'OminiCatServer.java'},
+                         {name for name in a if a[name] != b[name]})
 
     def test_close_rechecks_hold_settings_and_all_artifacts_constant(self):
         for label in ('drain-completion', 'inbound-idle', 'inbound-idle-tail', 'ordered-idle', 'ordered-idle-tail'):

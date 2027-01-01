@@ -2452,6 +2452,86 @@ python3 scripts/paired_workload.py reports/local/plugin-types.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/plugin-types-2027-01-01/paired.json
 ```
 
+## WebSocket 端点的生命周期
+
+[48 个进程的摘要与制品指纹](../../reports/performance-audit/endpoint-2027-01-01/paired.json)对比基线 `67a8c9d`（A）与独立的 WebSocket 端点（B），两者均开启 `drainTimeoutSeconds: 10`。每次 `SessionRoundTrip` 新建 TCP 连接、升级到 WebSocket、验证心跳及其回应、文本回显、`end`、关闭码 `1000`，检查资源计数归零和每个处理器恰好关闭一次。检查资源时每次间隔 25 微秒。数字场景名表示透传阶段数。`delay` 场景有一个工厂休眠 5 毫秒。第一张表为完整调用，第二张表计至验证首个心跳回应，均包含建连。
+
+留存测试在回显、结束、有序关闭和监听器停止后，仍保留已结束会话的 Netty 处理器。原内部类连带持有监听器。拆出 WebSocket 端点后，同一弱引用检查通过。测试刻意保留这条引用以定位依赖关系，无法据此推断 Netty 在正常情况下会留住已关闭的会话。
+
+在 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上固定 512 MiB 堆，每次只运行一个会话。每项 12 个独立 JVM（ABBA、BAAB、ABBA），各预热 64 次并测量 192 次。耗时与 CPU 单位为每次交互微秒。A、B 列为六个进程均值的平均值及范围，A/B 为三个区组比值的均值及范围。箭头比较各进程分位数、两端全线程分配量及进程 CPU 等指标的均值。冷启动列为服务端启动后首次预热的耗时，单位毫秒。
+
+| 场景 | 完整 A 微秒 | 完整 B 微秒 | A/B | P50 微秒 | P99 微秒 | CPU 微秒 | KiB/op | 冷启动毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 758.34 [714.97–809.61] | 793.00 [771.81–832.15] | 0.96 [0.94–0.96] | 734.38 → 773.43 | 1485.08 → 1516.10 | 1957.22 → 1993.94 | 43.33 → 43.34 | 47.72 → 49.04 |
+| `four` | 796.22 [747.27–817.62] | 780.42 [709.28–820.08] | 1.02 [0.99–1.07] | 769.93 → 761.37 | 1550.70 → 1607.27 | 2018.43 → 1987.61 | 43.86 → 43.86 | 46.99 → 47.59 |
+| `sixteen` | 789.81 [772.05–800.83] | 789.52 [745.82–824.35] | 1.00 [0.96–1.02] | 774.65 → 755.83 | 1464.11 → 1914.68 | 2088.63 → 2104.20 | 45.98 → 46.00 | 47.41 → 47.55 |
+| `delay` | 9034.42 [8833.73–9167.66] | 9120.60 [8892.11–9299.92] | 0.99 [0.97–1.01] | 8773.78 → 8762.82 | 11952.36 → 12006.93 | 4867.52 → 5109.64 | 43.34 → 43.36 | 53.14 → 53.96 |
+
+| 场景 | 心跳 A 微秒 | 心跳 B 微秒 | A/B | P99 微秒 |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 493.78 [457.48–541.39] | 522.81 [508.38–544.40] | 0.94 [0.93–0.96] | 985.88 → 972.40 |
+| `four` | 528.22 [482.46–547.37] | 516.71 [452.26–549.00] | 1.02 [0.98–1.09] | 1224.10 → 1190.27 |
+| `sixteen` | 525.14 [507.96–539.77] | 520.44 [484.17–555.70] | 1.01 [0.95–1.05] | 994.79 → 1328.66 |
+| `delay` | 1370.74 [1296.98–1470.49] | 1384.89 [1254.91–1463.96] | 0.99 [0.95–1.04] | 4572.46 → 3934.55 |
+
+单阶段、十六阶段和工厂延迟场景的完整交互分别测得 0.96×、1.00× 和 0.99×。十六阶段各进程的 P99 均值为 1464.11 → 1914.68 微秒。对照同时包含两端，范围限于本机回环。
+
+[16 阶段延长测试](../../reports/performance-audit/endpoint-tail-2027-01-01/paired.json)使用相同制品、客户端和配置，再启动 12 个 JVM，每个预热 512 次，测量 4096 个会话。平均耗时为 325.20 → 327.17 微秒，区组比值为 0.99 [0.99–1.00]。进程 P99 平均为 572.01 → 591.70 微秒，比值为 0.97 [0.97–0.97]。每会话 CPU 为 944.79 → 932.67 微秒，分配量为 45.49 → 45.48 KiB。独立的 16 阶段短测 JFR 含启动，回收次数为 2 → 3，累计暂停为 3.59 → 19.29 毫秒。
+
+```sh
+git worktree add --detach reports/local/endpoint-base 67a8c9d5bfe2442699620dcf4d2267e1bf99e7a7
+(cd reports/local/endpoint-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/endpoint.json --base reports/local/endpoint-base --collect endpoint
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/endpoint-tail.json --base reports/local/endpoint-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-tail-2027-01-01/paired.json
+```
+
+对[短测](../../reports/performance-audit/endpoint-reverse-drain-late-2027-01-01/paired.json)和[延长测试](../../reports/performance-audit/endpoint-reverse-idle-tail-2027-01-01/paired.json)调换部署版本顺序。使用基线工作树中的采集脚本，比较参数传入新版。两份文件中的标签随之对调。表格将 A 还原为原监听器，B 还原为独立端点，实际顺序为 BAAB、ABBA、BAAB。旧脚本未定义新场景名，使用相同排空时限、类文件与制品。测试按部署方向交叉核对指纹。
+
+| 场景 | A 微秒 | B 微秒 | A/B | P99 微秒 | P99 A/B | 心跳 P99 微秒 | CPU 微秒 | KiB/次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 746.28 [697.81–791.45] | 770.68 [730.01–806.29] | 0.97 [0.92–1.05] | 1405.58 → 1668.31 | 0.87 [0.69–1.10] | 1019.12 → 984.22 | 1941.94 → 1955.68 | 43.35 → 43.34 |
+| `four` | 782.88 [753.89–808.92] | 802.31 [761.24–823.64] | 0.98 [0.95–0.99] | 1663.52 → 1671.58 | 1.03 [0.77–1.38] | 1051.64 → 1070.63 | 1999.00 → 2019.43 | 43.83 → 43.84 |
+| `sixteen` | 786.81 [722.87–817.97] | 791.20 [733.66–817.34] | 0.99 [0.99–1.00] | 1847.83 → 1512.65 | 1.22 [1.07–1.33] | 1204.27 → 1069.78 | 2044.48 → 2073.82 | 45.99 → 46.00 |
+| `delay` | 9070.28 [8867.91–9142.20] | 9043.07 [8890.04–9199.41] | 1.00 [0.99–1.02] | 12076.45 → 12607.93 | 0.96 [0.91–1.07] | 4142.58 → 4338.53 | 4881.94 → 4874.39 | 43.34 → 43.34 |
+| `sixteen-extended` | 327.36 [321.36–333.31] | 327.10 [322.35–331.67] | 1.00 [1.00–1.00] | 597.86 → 584.28 | 1.02 [0.97–1.09] | 398.99 → 390.10 | 962.37 → 945.29 | 45.49 → 45.49 |
+
+合并两种顺序后，16 阶段的进程 P99 平均值在短测中为 1655.97 → 1713.66 微秒，延长测试的 98304 个实测连接为 584.93 → 587.99 微秒。延长测试平均耗时为 326.28 → 327.13 微秒，六个区组的 P99 比值为 1.00 [0.97–1.09]。 调换顺序后，短测 P99 的变化方向反转。两轮 16 阶段短测均出现两个较高的 P99 值，间隔六个进程位置，对应的部署版本已有变化。保留短测成本记录，无法据此归因到端点。独立的 JFR 运行时间较短，不能将 CPU 成本归因到具体方法。
+
+```sh
+python3 reports/local/endpoint-base/scripts/paired_transport.py reports/local/endpoint-reversed.json --base . --collect drain-late
+python3 reports/local/endpoint-base/scripts/paired_transport.py reports/local/endpoint-reversed-tail.json --base . --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-reverse-drain-late-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-reverse-idle-tail-2027-01-01/paired.json
+```
+
+单阶段在两轮短测中均较慢。为检查预热的影响，使用指纹相同的客户端类和服务端 JAR 直接运行单阶段 `drain-tail`，每个 JVM 预热 512 次，测量 4096 次。六行按 ABBA 和 BAAB 交替执行。每个箭头对比各侧两个进程的均值。全部 24 个 JVM 的均值为 346.25 → 331.39 微秒，区组比值为 1.05 [0.96–1.20]，进程 P99 均值为 742.24 → 608.80 微秒。各进程均值的中位数为 336.40 → 334.46 微秒，最大值为 450.94 → 345.71 微秒。保留所有进程。
+
+| 区组 | 完整微秒 | A/B | 心跳微秒 | P50 微秒 | P99 微秒 | CPU 微秒 | KiB/次 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 323.32 → 319.68 | 1.01 | 227.15 → 226.49 | 296.27 → 294.12 | 589.50 → 573.29 | 905.05 → 910.33 | 43.06 → 43.08 |
+| 2 | 395.03 → 327.86 | 1.20 | 269.97 → 231.89 | 338.21 → 298.88 | 1049.19 → 627.65 | 1037.78 → 941.62 | 42.98 → 43.08 |
+| 3 | 336.07 → 322.53 | 1.04 | 238.14 → 225.53 | 305.62 → 292.65 | 637.31 → 617.50 | 943.48 → 908.60 | 43.07 → 43.07 |
+| 4 | 328.65 → 341.04 | 0.96 | 234.16 → 241.21 | 299.48 → 311.23 | 578.27 → 635.35 | 934.99 → 953.55 | 43.06 → 43.07 |
+| 5 | 347.98 → 338.62 | 1.03 | 241.18 → 237.62 | 312.90 → 309.98 | 796.67 → 603.10 | 964.98 → 983.08 | 43.06 → 43.09 |
+| 6 | 346.44 → 338.60 | 1.02 | 242.96 → 241.26 | 305.08 → 305.00 | 802.50 → 595.92 | 950.31 → 972.11 | 42.98 → 43.08 |
+
+```sh
+probe=reports/local/endpoint-client
+mkdir -p "$probe"
+jar=ominicat-server/target/ominicat-server.jar
+javac --release 17 -cp "$jar" -d "$probe" \
+  validation/transport/SessionRoundTrip.java validation/transport/TransportTrial.java \
+  ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java
+for side in A B B A B A A B A B B A B A A B A B B A B A A B; do
+  build=.
+  if [ "$side" = A ]; then build=reports/local/endpoint-base; fi
+  java -Xms512m -Xmx512m -cp "$build/$jar:$probe" io.ominicat.server.SessionRoundTrip one drain-tail
+done
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。

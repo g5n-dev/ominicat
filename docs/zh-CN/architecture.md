@@ -35,7 +35,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 Netty NIO 事件循环负责连接建立、帧解码和传输计时。升级后，服务端通过 `PipelineSession.openOnWorker` 在同一个会话工作线程上创建处理器、派发帧、编码输出并清理资源。`PipelineAssembly` 负责组装过程，失败时逆序关闭已创建的阶段。移交成功后由会话独占管线。Java 调用方仍可在已经构建好的管线上调用 `openSession`。
 
-源码：[Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[PipelineSession](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[服务器回调与输出](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)。
+源码：[Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[PipelineSession](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[服务器回调与输出](../../ominicat-server/src/main/java/io/ominicat/server/WebSocketEndpoint.java)。
 
 ## 契约
 
@@ -120,6 +120,8 @@ WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时�
 
 传输另有生命周期。裸 TCP 连接槽位在 channel 关闭时归还。已接纳的 WebSocket 会话槽位则只归还一次，而且必须同时确认 socket 已不活跃、工作线程清理已完成。单独关闭 socket 不会释放该会话容量。Netty 写出 future 归还载荷字节预留量，也不表示对端已消费消息。
 
+`OminiCatServer` 负责监听、HTTP 路由、令牌校验和升级决策。准入成功后，将握手、名额和可选活动记录器交给 `WebSocketEndpoint`。端点在会话间共享已校验配置、处理器装配器、帧编解码器和累计计数器。每个通道独立管理工作线程、各项时限及输出顺序锁。会话回调不再通过外部类引用持有 HTTP 服务及其解析后的令牌。
+
 `ServerCapacity` 管理当前连接、工作线程与待写字节，与累计计数分开。升级失败的连接断开时即可释放其会话，无需等待从未启动的工作线程。每会话的锁只保护归属与计数，计时器、处理器回调和网络写入均在锁外操作。即使槽位已分给新会话，迟到的写入完成通知仍只归还原会话的字节。
 
 ### HTTP 适配器与响应所有权
@@ -138,7 +140,7 @@ Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[
 | 直接／会话调用生命周期与回调引用释放 | [Pipeline](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java)、[SynchronousSink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java)、[EnvelopeProcessor](../../ominicat-core/src/main/java/io/ominicat/core/EnvelopeProcessor.java) | [DirectInvocationLifecycleTest](../../ominicat-core/src/test/java/io/ominicat/core/DirectInvocationLifecycleTest.java)、[SinkLifetimeTest](../../ominicat-core/src/test/java/io/ominicat/core/SinkLifetimeTest.java)、[RetiredCallbackRetentionTest](../../ominicat-core/src/test/java/io/ominicat/core/RetiredCallbackRetentionTest.java)、[SessionSinkRetentionTest](../../ominicat-core/src/test/java/io/ominicat/core/SessionSinkRetentionTest.java) |
 | 并行分支处理／重置／关闭的串行化 | [ParallelProcessor](../../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java) | [CompositeLifetimeTest](../../ominicat-core/src/test/java/io/ominicat/core/CompositeLifetimeTest.java) |
 | HTTP 需求量、终态顺序、取消与截止时间 | [CompatibleClient](../../ominicat-providers/src/main/java/io/ominicat/providers/CompatibleClient.java) | [PublisherInputStreamTest](../../ominicat-providers/src/test/java/io/ominicat/providers/PublisherInputStreamTest.java)、[ProviderFaultMatrixTest](../../ominicat-providers/src/test/java/io/ominicat/providers/ProviderFaultMatrixTest.java) |
-| 提供方响应体保持开启：断连释放及同一 socket 的中断恢复 | [ChatFactory](../../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java)、[服务器生命周期](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) | [HttpBodyCancellationTest](../../ominicat-server/src/test/java/io/ominicat/server/HttpBodyCancellationTest.java)、[SpeechFactoryTest](../../ominicat-providers/src/test/java/io/ominicat/providers/SpeechFactoryTest.java) |
+| 提供方响应体保持开启：断连释放及同一 socket 的中断恢复 | [ChatFactory](../../ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java)、[会话生命周期](../../ominicat-server/src/main/java/io/ominicat/server/WebSocketEndpoint.java) | [HttpBodyCancellationTest](../../ominicat-server/src/test/java/io/ominicat/server/HttpBodyCancellationTest.java)、[SpeechFactoryTest](../../ominicat-providers/src/test/java/io/ominicat/providers/SpeechFactoryTest.java) |
 | 声明与工厂创建的区别；可选活动记录顺序与上限 | [PluginRegistry](../../ominicat-core/src/main/java/io/ominicat/core/spi/PluginRegistry.java)、[ActivityJournal](../../ominicat-server/src/main/java/io/ominicat/server/ActivityJournal.java) | [PluginCapabilityTest](../../ominicat-core/src/test/java/io/ominicat/core/spi/PluginCapabilityTest.java)、[ActivityJournalTest](../../ominicat-server/src/test/java/io/ominicat/server/ActivityJournalTest.java)、[ActivitySessionTest](../../ominicat-server/src/test/java/io/ominicat/server/ActivitySessionTest.java) |
 
 这些 fixture 验证本地调度、协议与清理行为，不证明远端服务可用性、模型质量、通用内存上限或生产环境关闭延迟。
@@ -157,7 +159,7 @@ Chat 可能在稍后的提供方错误发生前就已经输出文本；没有 `[
 
 这些限制对应不同的所有权边界。队列或句柄数量不能约束所有载荷字节、原生分配或第三方插件保留的内存。
 
-源码：[会话入口、句柄与 generation 检查](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[并行组合](../../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java)、[有界工作线程执行器](../../ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java)、[服务器输出／接纳](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)。
+源码：[会话入口、句柄与 generation 检查](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java)、[并行组合](../../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java)、[有界工作线程执行器](../../ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java)、[会话输出](../../ominicat-server/src/main/java/io/ominicat/server/WebSocketEndpoint.java)、[监听器准入](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java)、[名额和待写字节](../../ominicat-server/src/main/java/io/ominicat/server/ServerCapacity.java)。
 
 ## 组合与失败
 
