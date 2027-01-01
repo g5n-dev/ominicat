@@ -543,6 +543,12 @@ Java 17 coverage and SBOM passed 779 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 782 tests and 512 stress seeds. Java 21 passed 51 focused tests. Independent FIFO checks cover repeated wraparound, duplicate identity, eviction overflow, rejected and successful restore and reset.
 
+## Rolling speech duration with overlaps
+
+[Rolling interval totals](performance-audit.md#rolling-speech-duration-with-overlaps) now handle overlap and nesting when starts are nondecreasing. Reordered starts retain full interval unions. Across 120 JMH forks the 10000-turn case with overlap across and within speakers measured 377.09× and 81405 → 1112 B/op. The nested case measured 359.61×.
+
+Java 17 coverage and SBOM passed 787 tests with 512 stress seeds. Java 21 passed 37 focused tests. Independent millisecond coverage, full-report comparisons, interleaved restore, ties, zero-duration speakers and `Long.MAX_VALUE` cover incremental and fallback paths.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

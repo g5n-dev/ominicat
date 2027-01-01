@@ -2830,6 +2830,35 @@ for key in window-prompt window-eval window-restore; do
 done
 ```
 
+## Rolling speech duration with overlaps
+
+`WindowIntervalProbe` appends one final transcript and evaluates a moving window of two alternating speakers with one prohibited phrase that never occurs. Starts normally advance by 10 ms. The reversed control swaps adjacent pairs of 8 ms turns. Gap, overlap and shared cases use 8, 16 and 26 ms durations. The last case overlaps even within a speaker. Nested input alternates 36 and 4 ms durations, so an end timestamp moves backwards. Each operation checks the score, absence of evidence, retention, evictions, speech, silence, total duration and both speaker unions against closed-form values. Initial window fill and index construction happen before timing.
+
+Baseline `4bdd4d2` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/ordered-intervals-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 196.66 [189.48–203.72] | 199.18 [192.85–209.21] | 0.99× [0.98–0.99] | 1037.34 → 1042.67 |
+| `overlap-256` | 2372.75 [2299.39–2542.61] | 206.50 [203.83–210.87] | 11.49× [11.33–11.81] | 3457.09 → 1069.34 |
+| `shared-256` | 2301.31 [2248.12–2384.53] | 210.35 [207.77–214.32] | 10.94× [10.77–11.09] | 3454.65 → 1109.34 |
+| `nested-256` | 2167.57 [2151.28–2182.55] | 212.13 [209.99–218.07] | 10.22× [10.18–10.26] | 3452.36 → 1072.00 |
+| `reversed-256` | 4228.10 [3898.26–4317.46] | 4270.71 [4207.86–4302.52] | 0.99× [0.95–1.01] | 6308.03 → 6307.99 |
+| `gap-10000` | 204.46 [203.47–205.24] | 212.13 [210.42–218.85] | 0.96× [0.95–0.97] | 1048.00 → 1045.34 |
+| `overlap-10000` | 93997.92 [91205.17–97100.62] | 224.39 [217.90–231.66] | 418.96× [408.85–428.72] | 81404.67 → 1080.00 |
+| `shared-10000` | 90202.17 [85968.77–96785.34] | 239.26 [236.81–242.64] | 377.09× [359.09–389.51] | 81404.79 → 1112.00 |
+| `nested-10000` | 87736.03 [85272.03–91026.21] | 244.10 [238.58–256.80] | 359.61× [347.34–367.96] | 81404.90 → 1074.67 |
+| `reversed-10000` | 160978.01 [160553.12–161399.70] | 160188.77 [156739.72–161565.90] | 1.00× [1.00–1.01] | 162791.38 → 162791.50 |
+
+When starts are nondecreasing, each speaker subsequence has the same property. A turn adds only speech beyond the greatest end so far. For each overlapping turn a queue tracks the union of later speech inside its interval. Eviction subtracts only the uncovered time. A stack of enclosing turns has strictly decreasing ends. A new end can close several entries, but each entry is pushed and removed at most once. Both structures are bounded by the retained turn count for each union. Reordered starts restore full union calculation until the last inversion expires. Alternating overlap measured 11.49× [11.33–11.81] at 256 turns and 418.96× [408.85–428.72] at 10000. At 10000 turns, overlap within the same speaker measured 377.09× [359.09–389.51] with 81405 → 1112 B/op. Nested speech measured 359.61× [347.34–367.96] and 81405 → 1075 B/op. The disjoint and reversed controls measured 0.96× [0.95–0.97] and 1.00× [1.00–1.01]. These are processor evaluations after window fill. The disjoint control took 2.5 ns more at 256 turns and 7.7 ns more at 10000. A single append can close up to one window of nested intervals. These measurements do not bound the worst case. Separate full-process JFR recordings of the 10000-turn nested case include startup, two one-second warmups and three one-second measurements in the recording JVM. Hashing and full metric computation led the baseline CPU samples. Map lookups, evaluation and iteration led the candidate. Sampled allocation shifted from object and turn arrays to map nodes and object arrays. The faster run completed more operations in the same time. Collections rose from 15 to 65 and total pauses from 21.8 to 81.0 ms.
+
+```sh
+git worktree add --detach reports/local/intervals-base 4bdd4d2bb1208eb6d69c23a8e6f755943e5c96dd
+(cd reports/local/intervals-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/intervals.json --base reports/local/intervals-base --collect intervals
+python3 scripts/paired_workload.py reports/performance-audit/ordered-intervals-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

@@ -8,7 +8,7 @@ import statistics
 import subprocess
 import tempfile
 
-from paired_workload import ROOT, SERVER, CONVERSATION, HEAP, environment, parse_json, privacy_check, schedule, sha
+from paired_workload import ROOT, SERVER, CONVERSATION, HEAP, environment, interval_sources, parse_json, privacy_check, schedule, sha
 
 PROBE = 'validation/turns/TurnRoundTrip.java'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
@@ -33,8 +33,12 @@ def sources(profile):
 
 
 def hashes(base, profile='rolling'):
-    return {label: {name: sha((base if label == 'A' else ROOT) / name) for name in names}
-            for label, names in sources(profile).items()}
+    result = {}
+    for label, names in sources(profile).items():
+        root = base if label == 'A' else ROOT
+        paths = interval_sources(names, lambda name: (root / name).is_file())
+        result[label] = {name: sha(root / name) for name in paths}
+    return result
 
 
 def collect(base, profile):
@@ -63,7 +67,10 @@ def summarize(data):
         raise ValueError('wrong runtime')
     # The first archive predates named experiments.
     files = sources(data.get('profile', 'rolling'))
-    groups = [(data['hashes'][label], keys) for label, keys in files.items()]
+    groups = []
+    for label, keys in files.items():
+        observed = data['hashes'][label]
+        groups.append((observed, interval_sources(keys, observed.__contains__)))
     for items, keys in [*groups, (data['compiled'], CLASSES)]:
         if set(items) != set(keys) or any(len(d) != 64 or set(d) - set('0123456789abcdef') for d in items.values()):
             raise ValueError('invalid source fingerprints')

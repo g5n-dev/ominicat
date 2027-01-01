@@ -337,9 +337,42 @@ class PairedWorkloadTest(unittest.TestCase):
             jars.append((sides['A']['jar'], sides['B']['jar'], data['hashes']['probe']))
         self.assertEqual(1, len(set(jars)))
 
+    def test_current_and_historical_evaluators_need_one_interval_implementation(self):
+        import paired_turns as turns
+        folder = workload.ROOT / 'reports/performance-audit'
+        old = workload.CONVERSATION + 'DisjointIntervals.java'
+        new = workload.CONVERSATION + 'OrderedIntervals.java'
+        self.assertTrue((workload.ROOT / new).is_file())
+        for name, key, check in [('window-eval-2027-01-01/paired.json', 'paired', workload.summarize),
+                                 ('rolling-evaluation-2026-12-29/turns.json', 'turns', turns.summarize)]:
+            raw = (folder / name).read_bytes()
+            data = workload.parse_json(key, workload.privacy_check(key, raw))
+            hashes = data['hashes']
+            actual = hashes['variants']['B']['sources'] if key == 'paired' else hashes['B']
+            digest = actual.pop(old)
+            with self.assertRaises(ValueError):
+                check(data)
+            actual[new] = workload.sha(workload.ROOT / new)
+            with redirect_stdout(StringIO()):
+                check(data)
+            actual[old] = digest
+            with self.assertRaises(ValueError):
+                check(data)
+
+    def test_interval_comparison_binds_both_sides_to_their_own_sources(self):
+        path = workload.ROOT / 'reports/performance-audit/ordered-intervals-2027-01-01/paired.json'
+        data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
+        baseline = data['hashes']['variants']['A']['sources']
+        old = workload.CONVERSATION + 'DisjointIntervals.java'
+        new = workload.CONVERSATION + 'OrderedIntervals.java'
+        baseline[new] = baseline.pop(old)
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'intervals': ('ordered-intervals-2027-01-01', 10),
             'window-prompt': ('window-prompt-2027-01-01', 9),
             'window-eval': ('window-eval-2027-01-01', 4),
             'window-restore': ('window-restore-2027-01-01', 4),
