@@ -48,16 +48,16 @@ class PlainTextTest {
 
     @Test void jsonBodyAndWireLengthsAgreeWithUtf8AcrossTheCharacterRange() throws Exception {
         int overhead = codec.encode(new Frame.Text("")).getBytes(StandardCharsets.UTF_8).length;
-        assertEquals(PlainText.OVERSIZE, PlainText.wireBytes("x", Integer.MIN_VALUE));
-        assertEquals(PlainText.OVERSIZE, PlainText.bodyBytes("x", Integer.MIN_VALUE));
+        assertEquals(JsonBytes.OVERSIZE, JsonBytes.wireBytes("x", Integer.MIN_VALUE));
+        assertEquals(JsonBytes.OVERSIZE, PlainText.bodyBytes("x", Integer.MIN_VALUE));
         for (int unit = 0; unit <= Character.MAX_VALUE; unit++) {
             String value = Character.toString((char) unit);
             if (Character.isSurrogate((char) unit)) {
-                assertEquals(PlainText.FALLBACK, PlainText.wireBytes(value, 4));
-                assertEquals(PlainText.FALLBACK, PlainText.bodyBytes(value, overhead + 4));
+                assertEquals(JsonBytes.FALLBACK, JsonBytes.wireBytes(value, 4));
+                assertEquals(JsonBytes.FALLBACK, PlainText.bodyBytes(value, overhead + 4));
             } else if (unit < 32 || unit == '"' || unit == '\\') {
-                assertEquals(1, PlainText.wireBytes(value, 1));
-                assertEquals(PlainText.FALLBACK, PlainText.bodyBytes(value, overhead + 1));
+                assertEquals(1, JsonBytes.wireBytes(value, 1));
+                assertEquals(JsonBytes.FALLBACK, PlainText.bodyBytes(value, overhead + 1));
             } else {
                 checkSize(value, overhead);
             }
@@ -76,10 +76,10 @@ class PlainTextTest {
 
     private static void checkSize(String value, int overhead) {
         int bytes = value.getBytes(StandardCharsets.UTF_8).length;
-        assertEquals(bytes, PlainText.wireBytes(value, bytes));
+        assertEquals(bytes, JsonBytes.wireBytes(value, bytes));
         assertEquals(bytes, PlainText.bodyBytes(value, overhead + bytes));
-        assertEquals(PlainText.OVERSIZE, PlainText.wireBytes(value, bytes - 1));
-        assertEquals(PlainText.OVERSIZE, PlainText.bodyBytes(value, overhead + bytes - 1));
+        assertEquals(JsonBytes.OVERSIZE, JsonBytes.wireBytes(value, bytes - 1));
+        assertEquals(JsonBytes.OVERSIZE, PlainText.bodyBytes(value, overhead + bytes - 1));
     }
 
     @Test void everyAdjacentBytePairAtEveryLaneMatchesScalarJsonRules() throws Exception {

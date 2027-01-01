@@ -105,7 +105,21 @@ public final class FrameCodec {
                             String causationId, long originTimeNanos, long ingestTimeNanos, long emitTimeNanos,
                             Object frame) { }
 
+    @JsonPropertyOrder({"type", "text", "speaker", "startMillis", "endMillis", "finalResult", "confidence",
+            "segmentId", "revision", "role"})
+    private record Transcript(String type,
+                              @JsonSerialize(using = MediaOutput.StringField.class) String text,
+                              @JsonSerialize(using = MediaOutput.StringField.class) String speaker,
+                              long startMillis, long endMillis, boolean finalResult, double confidence,
+                              @JsonSerialize(using = MediaOutput.StringField.class) String segmentId,
+                              long revision,
+                              @JsonSerialize(using = MediaOutput.StringField.class) String role) { }
+
     private Object outbound(Frame frame) {
+        if (frame instanceof Frame.Transcript t) {
+            return new Transcript("transcript", t.text(), t.speaker(), t.startMillis(), t.endMillis(),
+                    t.finalResult(), t.confidence(), t.segmentId(), t.revision(), t.role());
+        }
         if (frame instanceof Frame.Audio value) {
             return new Audio("audio", value.data(), value.sampleRate(), value.channels(),
                     value.streamId(), value.startSample());
@@ -118,11 +132,6 @@ public final class FrameCodec {
         ObjectNode node = mapper.createObjectNode();
         if (frame instanceof Frame.Text value) {
             node.put("type", "text").put("text", value.text());
-        } else if (frame instanceof Frame.Transcript value) {
-            node.put("type", "transcript").put("text", value.text()).put("speaker", value.speaker())
-                    .put("startMillis", value.startMillis()).put("endMillis", value.endMillis())
-                    .put("finalResult", value.finalResult()).put("confidence", value.confidence())
-                    .put("segmentId", value.segmentId()).put("revision", value.revision()).put("role", value.role());
         } else if (frame instanceof Frame.Control value) {
             node.put("type", value.signal().name().toLowerCase(Locale.ROOT));
         } else if (frame instanceof Frame.Failure value) {

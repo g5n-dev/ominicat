@@ -2676,6 +2676,46 @@ python3 scripts/paired_workload.py reports/performance-audit/content-timeout-202
 ./mvnw -B -ntp -pl ominicat-server -am -Dtest=ChatContentTimeoutTest,StalledProviderRecoveryTest -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
+## Transcript encoding and Unicode budgets
+
+`WireEncodeProbe` compares each accepted buffer with the public encoding and releases it. The short transcript, text and interrupt use their exact encoded sizes. Larger successes and 960-byte audio have a 1 MiB cap. Rejection cases have 1024 bytes. The long ASCII and Chinese bodies repeat the same phrases 2950 and 1600 times respectively. The additional Chinese controls mix in two digits per phrase, append one ASCII letter or one emoji, or use the exact output size as the limit. One text repeats a sequence of four characters including three escapes 1800 times. A long ID contains 8000 Chinese characters. The benchmark excludes socket I/O and model calls.
+
+Baseline `1ba8cd2` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/transcript-write-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `transcript` | 533.54 [526.48–554.48] | 319.77 [317.45–323.11] | 1.67× [1.64–1.70] | 1720.01 → 816.00 |
+| `transcript-mixed` | 573.47 [563.52–579.31] | 372.22 [363.99–383.80] | 1.54× [1.53–1.57] | 2176.01 → 960.00 |
+| `transcript-envelope` | 880.87 [874.87–890.41] | 574.42 [561.74–588.30] | 1.53× [1.50–1.55] | 2984.01 → 1344.01 |
+| `transcript-260` | 1189.31 [1165.07–1208.83] | 843.34 [841.18–845.36] | 1.41× [1.40–1.42] | 3616.01 → 1672.01 |
+| `transcript-2080` | 5484.15 [5384.02–5521.80] | 4356.03 [4280.37–4392.93] | 1.26× [1.26–1.26] | 14528.06 → 7136.05 |
+| `transcript-cjk` | 47861.95 [46985.98–48346.37] | 40745.38 [39951.68–41140.80] | 1.17× [1.17–1.18] | 126848.56 → 63296.48 |
+| `transcript-ascii` | 208509.74 [206531.43–211052.89] | 104956.52 [104561.15–105499.14] | 1.99× [1.98–2.00] | 608717.87 → 68745.23 |
+| `transcript-digits` | 52358.95 [51302.38–52960.57] | 44802.06 [44561.01–45028.86] | 1.17× [1.16–1.17] | 139648.62 → 66496.53 |
+| `transcript-last` | 48287.96 [47244.33–48636.39] | 41378.74 [40983.01–41636.08] | 1.17× [1.17–1.17] | 126848.57 → 63296.49 |
+| `transcript-tail-emoji` | 68469.02 [67908.58–69027.86] | 59849.42 [59597.41–60166.75] | 1.14× [1.14–1.15] | 126856.80 → 63296.70 |
+| `transcript-cjk-exact` | 47830.18 [46903.99–48524.11] | 40741.97 [40069.83–41013.51] | 1.17× [1.17–1.18] | 126848.56 → 63256.48 |
+| `transcript-escape` | 51139.68 [48496.68–57465.36] | 14597.86 [14380.12–15104.02] | 3.50× [3.44–3.62] | 52496.60 → 24496.17 |
+| `transcript-emoji` | 717.92 [709.12–723.22] | 610.88 [598.57–646.90] | 1.18× [1.14–1.19] | 2096.01 → 1488.01 |
+| `transcript-long-id` | 18872.30 [18640.36–19172.45] | 15926.84 [15682.85–16054.74] | 1.18× [1.18–1.19] | 50176.22 → 24880.19 |
+| `reject-transcript` | 711.04 [708.53–716.28] | 98.65 [98.06–100.38] | 7.21× [7.13–7.26] | 3704.01 → 0.00 |
+| `reject-role` | 4.88 [4.86–4.94] | 5.14 [5.12–5.15] | 0.95× [0.95–0.95] | 0.00 → 0.00 |
+| `text` | 59.86 [56.21–62.10] | 61.55 [49.24–67.37] | 0.97× [0.94–1.01] | 128.00 → 128.00 |
+| `audio-960` | 637.24 [628.58–646.19] | 646.30 [637.75–654.31] | 0.99× [0.98–0.99] | 2288.01 → 2288.01 |
+| `interrupt` | 27.85 [27.52–28.36] | 27.93 [27.45–29.50] | 1.00× [0.97–1.01] | 112.00 → 112.00 |
+
+`FrameCodec` shares one ordered transcript type between its public String and direct UTF-8 output. `JsonBytes` distinguishes already encoded JSON, plain text requiring no escapes and the lower bound for fields yet to be escaped. For the first unescaped field with at least 128 UTF-16 units the writer reuses the exact count and the same immutable string, including complete surrogate pairs. Other fields with surrogates and malformed strings use the public String conversion. The byte writer enforces the exact final size, including escaped characters and envelopes. The short transcript measured 1.67× [1.64–1.70] and 1720 → 816 B/op. Mixed text measured 1.54× [1.53–1.57], and the envelope measured 1.53× [1.50–1.55]. The 260 and 2080 character Chinese bodies measured 1.41× [1.40–1.42] and 1.26× [1.26–1.26]. The long Chinese body measured 1.17× [1.17–1.18] and 124 → 62 KiB/op. Long ASCII measured 1.99× [1.98–2.00] and 594 → 67 KiB/op. Rejecting 640 Chinese characters under a 1024-byte cap measured 7.21× [7.13–7.26].
+
+The digit, suffix and exact-limit variants measured 1.14–1.17×. The escape case measured 3.50×. The already allocation-free role rejection rose from 4.88 to 5.14 ns. Plain text and 960-byte audio were 2.8% and 1.4% slower on average, with unchanged allocation. On mixed text, JFR samples shifted from the Jackson character writer to byte comparison, sizing and UTF-8 generation. Byte arrays and tree text nodes led the earlier allocation samples. The new leaders were the output wrapper and byte arrays. On long Chinese text, counting, UTF-8 writing and the probe comparison dominated the candidate CPU samples. Byte arrays led both sides, with 41 → 25 collections and 35.43 → 26.03 ms of pauses on the same recording schedule. Full-process JFR recorded 59 → 40 collections with 49.1 → 38.8 ms of pauses. Each run includes startup, two one-second warmups and three one-second measurements of the short mixed transcript in the recording JVM.
+
+```sh
+git worktree add --detach reports/local/transcript-write-base 1ba8cd2e51b4a2125a3a40503ab15a5087fad92e
+(cd reports/local/transcript-write-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/transcript-write.json --base reports/local/transcript-write-base --collect transcript-write
+python3 scripts/paired_workload.py reports/performance-audit/transcript-write-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

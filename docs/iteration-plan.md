@@ -519,6 +519,12 @@ Java 17 coverage and SBOM passed 750 tests with 512 stress seeds. Java 21 passed
 
 [Chat content idle timeout](performance-audit.md#chat-content-idle-timeout) adds `contentIdleTimeoutMillis` for `openai-chat` only. It defaults to `0`. A nonempty delta can renew this wait. Byte idle and fixed body deadlines remain independent. Heartbeat stalls close with `1011` and the only session slot can be reused. Java 17 coverage and SBOM passed 764 tests with 512 stress seeds. Java 21 passed 122 focused tests. In 108 JMH forks the disabled/enabled ratios were 1.01 [0.99–1.02] on 128 text events and 1.02 [1.00–1.05] with comments and empty deltas.
 
+## Transcript encoding and Unicode budgets
+
+[Transcript encoding and Unicode budgets](performance-audit.md#transcript-encoding-and-unicode-budgets) share the capped output buffer with audio and images. An independent tree checks the complete field order, numeric boundaries, mixed text, metadata, envelopes, surrogate replacement, exact limits and one-byte rejection. A scalar UTF-8 reference covers all 65536 code units. Across 228 JMH forks a short transcript measured 1.67× [1.64–1.70] and 1720 → 816 B/op. The long Chinese body measured 1.17× [1.17–1.18] with 124 → 62 KiB/op.
+
+Java 17 coverage and SBOM passed 773 tests with 512 stress seeds. Java 21 passed 113 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
