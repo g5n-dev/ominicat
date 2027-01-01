@@ -61,12 +61,14 @@ final class RollingEvaluation {
     // residual rule sets keep the ordinary per-rule search cursor.
     private void seedPhrases() {
         record Query(Matches state, ToIntFunction<String> scan) { }
+        var prefix = TurnCandidates.sharedPrefix(window, target, PolicyRules.MAX_EVIDENCE);
         var queries = new Query[rules.length];
         int active = 0;
         for (Matches state : rules) {
-            if (!state.countAll && TurnCandidates.supports(state.rule.literal())) {
-                queries[active++] = new Query(state, state.rule.scanner());
-            }
+            if (state.countAll || !TurnCandidates.supports(state.rule.literal())) continue;
+            var scan = state.rule.scanner();
+            if (prefix != null && state.seedPrefix(prefix, scan)) continue;
+            queries[active++] = new Query(state, scan);
         }
         if (active < MIN_PHRASES) return;
         var filter = new TurnCandidates();
@@ -143,6 +145,20 @@ final class RollingEvaluation {
         private Matches(PolicyRules.Indexed rule) {
             this.rule = rule;
             countAll = rule.needsAllMatches();
+        }
+
+        private boolean seedPrefix(TurnCandidates.Prefix prefix, ToIntFunction<String> scan) {
+            // Avoid creating Unicode matchers on obvious misses. A miss still
+            // takes the normal search path. An earlier case variant must win.
+            if (!prefix.text().contains(rule.literal())) return false;
+            int position = scan.applyAsInt(prefix.text());
+            if (position < 0) return false;
+            for (long turns = prefix.turns(); turns != 0; turns &= turns - 1) {
+                int index = Long.numberOfTrailingZeros(turns);
+                add(window.turn(index), position);
+                searched = index + 1;
+            }
+            return true;
         }
 
         // Verify in increasing turn order. On the eighth hit store the exact

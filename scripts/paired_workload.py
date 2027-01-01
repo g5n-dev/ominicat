@@ -310,6 +310,14 @@ WORKLOADS['wide-start'] = dict(WORKLOADS['excerpts'], fixture='WidePolicyProbe',
                'end-64-256', 'end-64-10000'], added=[CONVERSATION + 'TurnCandidates.java'])
 WORKLOADS['turn-shapes'] = dict(WORKLOADS['wide-start'],
     scenarios=['sparse-8-256', 'sparse-64-10000', 'dense-64-10000', 'frequent-64-10000'])
+WORKLOADS['first-hits'] = dict(WORKLOADS['wide-start'], added=[],
+    shared=[*WORKLOADS['excerpts']['shared'], CONVERSATION + 'TurnCandidates.java', CONVERSATION + 'Turn.java'],
+    scenarios=[*WORKLOADS['wide-start']['scenarios'], 'dense-64-256', 'distinct-64-10000', 'split-64-10000',
+               'repeat-64-10000', 'shared-64-10000'])
+WORKLOADS['dense-combined'] = dict(WORKLOADS['turn-shapes'],
+    shared=[*WORKLOADS['excerpts']['shared'], CONVERSATION + 'Turn.java'],
+    scenarios=[*WORKLOADS['turn-shapes']['scenarios'], 'dense-64-256', 'distinct-64-10000', 'split-64-10000',
+               'repeat-64-10000', 'shared-64-10000'])
 WORKLOADS['wide-next'] = dict(WORKLOADS['excerpts'], added=[CONVERSATION + 'TurnCandidates.java'],
     scenarios=['one-live-256', 'one-turn-256', 'one-wide-10000', 'two-wide-10000', 'wide-256', 'wide-10000'])
 

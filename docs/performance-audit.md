@@ -3209,6 +3209,73 @@ python3 scripts/paired_workload.py reports/local/turn-shapes.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/turn-shapes-2027-01-01/paired.json
 ```
 
+## Shared prefixes in phrase evidence
+
+At 10000 turns the [dense first report](#committing-final-transcripts) was still 4.0% slower than before candidate filtering. The first eight target turns can share a prefix, for example an agent reading a script with different customer details. Compare at most 1024 UTF-16 units per turn within the first 64 positions and trim a trailing high surrogate. If a literal is present, the normal scanner still decides the earliest hit, including earlier case equivalents. Reuse only its position and extract evidence separately. Other rules continue from the start. The next eviction resumes after the eighth target. No transcript or prefix survives in the filter.
+
+The [first comparison](../reports/performance-audit/first-hits-2027-01-01/paired.json) uses `86f0d6b` as the baseline (A) and the [second comparison](../reports/performance-audit/dense-combined-2027-01-01/paired.json) uses `a697f22`. Both use the same candidate JAR (B). The archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `sparse-8-256` | 35151.32 [34183.80–35593.07] | 35372.11 [34719.14–36022.89] | 0.99× [0.99–1.00] | 37432.41 → 37432.42 |
+| `sparse-16-256` | 27255.11 [26767.69–27487.34] | 27529.06 [27149.79–27740.21] | 0.99× [0.99–0.99] | 47976.32 → 48080.32 |
+| `sparse-64-256` | 32159.53 [31740.81–32542.67] | 32363.65 [32103.76–32563.84] | 0.99× [0.99–1.00] | 60416.38 → 60528.38 |
+| `sparse-64-10000` | 1117694.67 [1088106.99–1138037.02] | 1108664.72 [1100501.92–1120660.85] | 1.01× [0.99–1.03] | 1226621.11 → 1226732.99 |
+| `rare-64-10000` | 1267852.63 [1241155.76–1283496.89] | 1269182.95 [1242918.39–1288432.17] | 1.00× [0.99–1.02] | 1374174.89 → 1374286.89 |
+| `dense-64-10000` | 874383.01 [851698.94–918688.76] | 687863.51 [665649.08–726019.57] | 1.27× [1.25–1.30] | 1590298.31 → 1581217.58 |
+| `short-64-10000` | 1087213.90 [1065881.43–1094221.61] | 1084729.92 [1071918.10–1110323.83] | 1.00× [1.00–1.01] | 1225652.76 → 1225764.74 |
+| `cjk-64-10000` | 759001.12 [721825.80–792194.07] | 775039.60 [718681.19–820000.35] | 0.98× [0.91–1.06] | 1227511.05 → 1227658.00 |
+| `mixed-64-10000` | 1811034.18 [1767391.57–1851204.01] | 1793012.50 [1782158.88–1803070.39] | 1.01× [1.00–1.02] | 1228951.95 → 1229065.52 |
+| `long-64-256` | 2076112.05 [2072088.65–2085198.58] | 2061981.76 [2040628.00–2095182.34] | 1.01× [1.00–1.01] | 64809.69 → 65871.85 |
+| `twice-64-10000` | 1121839.58 [1098925.60–1138192.10] | 1125419.12 [1105394.49–1135314.59] | 1.00× [0.99–1.00] | 1228905.07 → 1229012.56 |
+| `pairs-64-10000` | 770617.32 [746495.52–819133.32] | 797017.46 [747952.77–823737.59] | 0.97× [0.92–1.00] | 1226501.19 → 1226640.89 |
+| `numbered-64-10000` | 769623.98 [712696.26–801827.99] | 748519.44 [721257.68–790845.35] | 1.03× [0.99–1.05] | 1230067.71 → 1230216.29 |
+| `frequent-64-10000` | 550102.34 [540589.79–560905.66] | 541606.78 [534885.20–546564.20] | 1.02× [1.01–1.03] | 1262783.60 → 1253175.29 |
+| `end-64-256` | 32198.66 [31957.88–32373.55] | 32474.13 [32128.18–32649.75] | 0.99× [0.99–1.00] | 60416.38 → 60528.38 |
+| `end-64-10000` | 1124013.77 [1113843.52–1135648.71] | 1108805.82 [1100421.24–1130192.70] | 1.01× [1.01–1.02] | 1226621.19 → 1226733.02 |
+| `dense-64-256` | 246920.82 [244703.83–249854.96] | 89390.02 [88325.61–90474.04] | 2.76× [2.76–2.77] | 424068.72 → 415033.05 |
+| `distinct-64-10000` | 894865.71 [865785.93–934096.64] | 879039.16 [861050.83–894921.31] | 1.02× [1.01–1.02] | 1590298.51 → 1590298.30 |
+| `split-64-10000` | 828322.95 [802899.38–855667.21] | 850982.03 [828956.02–874026.41] | 0.97× [0.94–1.00] | 1589553.71 → 1589553.99 |
+| `repeat-64-10000` | 794693.08 [776720.90–816825.06] | 806188.74 [778289.90–826567.82] | 0.99× [0.97–1.01] | 1287957.73 → 1278240.61 |
+| `shared-64-10000` | 2248231.84 [2213690.55–2287737.56] | 2245396.98 [2235895.74–2254963.68] | 1.00× [0.99–1.01] | 1229856.91 → 1229976.95 |
+
+`WidePolicyProbe` includes construction, all commits, the report and equality against the full immutable snapshot scan. Transcripts and the reference result are prepared before timing. `dense` contains every numbered phrase. `distinct` adds a unique leading number. `split` removes the repeated script from the eighth target. `repeat` uses repeated Chinese turns and checks another report after eviction. `shared` repeats only two of 64 phrases. The dense 256-turn and 10000-turn cases measured 2.76× [2.76–2.77] and 1.27× [1.25–1.30] against the immediate predecessor. The latter saved about 9081 B/op. The second table compares the complete change with the version before filtering. No transport or provider calls are included.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `sparse-8-256` | 35294.87 [34855.70–35716.00] | 35477.55 [34853.34–35962.69] | 0.99× [0.99–1.00] | 37424.42 → 37432.42 |
+| `sparse-64-10000` | 19236700.25 [18516414.88–19829814.11] | 1107376.38 [1098757.39–1118158.62] | 17.37× [16.96–17.61] | 1216932.23 → 1226732.97 |
+| `dense-64-10000` | 866432.33 [835528.23–971520.47] | 676159.88 [668829.77–687162.43] | 1.28× [1.23–1.36] | 1580242.15 → 1581214.66 |
+| `frequent-64-10000` | 555555.55 [552608.46–559784.58] | 541861.92 [536886.36–550934.25] | 1.03× [1.02–1.03] | 1252729.31 → 1253182.95 |
+| `dense-64-256` | 355718.64 [349652.02–363499.10] | 89615.65 [88488.79–90779.17] | 3.97× [3.94–4.00] | 414045.62 → 415033.05 |
+| `distinct-64-10000` | 895604.57 [849340.60–988451.29] | 890197.67 [868908.87–916269.45] | 1.01× [0.97–1.07] | 1580242.52 → 1590298.45 |
+| `split-64-10000` | 912746.60 [853021.79–948301.78] | 836807.12 [817627.84–852411.41] | 1.09× [1.06–1.12] | 1579498.70 → 1589553.82 |
+| `repeat-64-10000` | 828599.97 [818497.50–844942.28] | 782273.43 [775851.86–796173.11] | 1.06× [1.04–1.07] | 1277913.04 → 1278228.21 |
+| `shared-64-10000` | 26924358.81 [26182796.67–27693055.72] | 2244702.85 [2233063.04–2253959.00] | 11.99× [11.78–12.30] | 1220290.42 → 1229976.89 |
+
+Compared with the immediate predecessor, changing only the eighth turn added 2.7% and reporting again after eviction in the repeated Chinese case added 1.4% on average. Blocks varied in both cases. The 16-phrase sparse control cost 1.0% and the 8000-character prefix control cost about 1 KiB more. Compared directly with the pre-filter version, repeated scripts measured 3.97× at 256 turns and 1.28× at 10000, resolving the earlier regression in this case. Changing the eighth turn measured 1.09× and sharing only two phrases measured 11.99×. Unique starts varied around parity and retained the roughly 10 KiB table and query overhead. The distinct-start CPU sample still includes many suffix checks.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `dense-64-10000` | A | `ImmutableCollections.listCopy` (127) | `Turn` | 28 | 42.35 |
+| `dense-64-10000` | B | `RollingEvaluation$Matches.evaluate` (130) | `Turn` | 33 | 44.56 |
+| `distinct-64-10000` | A | `RollingEvaluation$Matches.evaluate` (104) | `Turn` | 28 | 41.11 |
+| `distinct-64-10000` | B | `ImmutableCollections.listCopy` (107) | `Turn` | 29 | 39.76 |
+
+```sh
+git worktree add --detach reports/local/first-hits-base 86f0d6b876a2158016a28000fc58e5e78d32ab51
+git worktree add --detach reports/local/dense-combined-base a697f227b66bf0bad8d9eb9ac22bf193da8c3710
+./mvnw -B -ntp -DskipTests clean package
+for key in first-hits dense-combined; do
+  (cd "reports/local/$key-base" && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base "reports/local/$key-base" --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/first-hits-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/dense-combined-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

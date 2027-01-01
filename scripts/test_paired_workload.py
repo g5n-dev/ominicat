@@ -389,6 +389,8 @@ class PairedWorkloadTest(unittest.TestCase):
             'turn-commit': ('turn-commit-2027-01-01', 17),
             'turn-preload': ('turn-preload-2027-01-01', 6),
             'turn-shapes': ('turn-shapes-2027-01-01', 4),
+            'first-hits': ('first-hits-2027-01-01', 21),
+            'dense-combined': ('dense-combined-2027-01-01', 9),
             'preload-total': ('preload-total-2027-01-01', 6),
             'timer-close': ('timer-close-2027-01-01', 6),
             'wide-start': ('wide-policy-start-2027-01-01', 16),
