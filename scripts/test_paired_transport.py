@@ -37,6 +37,8 @@ ARCHIVES = {
     'group-pcm': 'group-pcm-2027-01-01',
     'group-reset': 'group-reset-2027-01-01',
     'shared-loop': 'shared-loop-2027-01-01',
+    'rate-loop': 'rate-loop-2027-01-01',
+    'free-loop': 'free-loop-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -167,6 +169,27 @@ class TransportEvidenceTest(unittest.TestCase):
             self.assertEqual(1, cases[placement + '-stalled'])
             for length in (64, 128, 256):
                 self.assertEqual(length + 1, cases[f'{placement}-{length}'])
+
+    def test_shared_loop_rate_includes_every_interval_and_reuses_the_same_artifacts(self):
+        source = self.matrix_metadata('shared-loop')
+        free = self.matrix_metadata('free-loop')
+        paced = self.matrix_metadata('rate-loop')
+        self.assertEqual(free['hashes'], paced['hashes'])
+        self.assertEqual(free['compiled'], paced['compiled'])
+        for side in 'AB':
+            self.assertEqual(source['hashes'][side], paced['hashes'][side])
+        self.assertEqual([], trial.WORKLOADS['free-loop']['flags'])
+        self.assertEqual(['spaced'], trial.WORKLOADS['rate-loop']['flags'])
+        self.assertEqual(1_500_000, trial.WORKLOADS['rate-loop']['spacing_ns'])
+        for name in ('free-loop', 'rate-loop'):
+            data = self.saved(name)
+            row = data['rows'][0]
+            row['elapsedNs'] = row['complete']['totalNs'] - 1
+            with self.assertRaisesRegex(ValueError, 'invalid elapsed time'):
+                trial.summarize(data)
+        row['elapsedNs'] = (row['samples'] - 1) * 1_500_000 - 1
+        with self.assertRaisesRegex(ValueError, 'invalid elapsed time'):
+            trial.summarize(data)
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

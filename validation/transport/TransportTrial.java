@@ -36,6 +36,7 @@ final class TransportTrial {
         }
         long bytes = (long) allocation.invoke(bean);
         long cpu = os.getProcessCpuTime();
+        long wall = System.nanoTime();
         for (int i = 0; i < samples; i++) {
             exchange.prepare(warmup + i);
             long start = System.nanoTime();
@@ -43,13 +44,14 @@ final class TransportTrial {
             complete[i] = responses == 1 ? first[i] : System.nanoTime() - start;
             if (first[i] > complete[i]) throw new IllegalStateException("invalid measurement boundary");
         }
+        wall = System.nanoTime() - wall;
         cpu = os.getProcessCpuTime() - cpu;
         bytes = (long) allocation.invoke(bean) - bytes;
         if (bytes <= 0 || cpu <= 0) throw new IllegalStateException("missing counters");
         System.out.println(new ObjectMapper().writeValueAsString(Map.of(
                 "scenario", scenario, "warmup", warmup, "samples", samples, "responses", responses,
                 "first", stats(first), "complete", stats(complete), "cpuNs", cpu, "allocatedBytes", bytes,
-                "coldNs", cold)));
+                "coldNs", cold, "elapsedNs", wall)));
     }
 
     private static Map<String, Long> stats(long[] values) {

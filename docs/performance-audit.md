@@ -4169,6 +4169,57 @@ python3 scripts/paired_transport.py reports/local/group-text-repeat.json --base 
 python3 scripts/paired_transport.py reports/performance-audit/group-text-repeat-2027-01-01/paired.json
 ```
 
+## Socket timing at comparable request rates
+
+A faster batch can also increase the next request rate. Reuse the exact server JARs from the [prior comparison](#sharing-a-channel-thread-during-long-bursts) at `d86f80c` (one task before fallback) and `1b0eb6b` (up to eight). Both use the same new probe classes. Change only the interval between the start of one request pair and the next. Every pair verifies the bulk echo, sends a short request on the same or a different event loop, verifies its echo and reads the remaining burst in order. `alone` and `stalled` time only the short requests, with a separate 1 MiB write held throughout the stalled series. Both check closure and release of all five connections.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. ABBA, BAAB, ABBA per row with 768 warmups and 2048 measurements per JVM. Short time starts after the bulk echo. Complete time includes reading the rest of the burst. Both exclude the wait between pairs. Rates use the full elapsed measurement window including those waits. CPU and allocation count the whole process. Report the mean of six JVMs per side (also for P99), ranges across JVMs for rates and across three paired blocks for ratios. Each archive includes per-process results and source, fixture and artifact hashes.
+
+[No pacing](../reports/performance-audit/free-loop-2027-01-01/paired.json) starts a new pair after all messages have been verified.
+
+| Peer | Pairs/s A | Pairs/s B | Short µs | Short P99 µs | P99 A/B [range] | Complete µs | Complete A/B [range] | CPU µs | B per pair |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alone` | 18851.58 [18314.87–19242.94] | 18529.21 [16673.22–19299.79] | 52.82 → 53.85 | 116.47 → 129.85 | 0.92 [0.73–1.02] | 52.82 → 53.85 | 0.98 [0.94–1.01] | 201.55 → 205.32 | 758.07 → 766.09 |
+| `same-128` | 4203.23 [4094.27–4269.60] | 6365.46 [6212.09–6448.00] | 183.43 → 104.09 | 280.13 → 177.94 | 1.57 [1.54–1.60] | 187.66 → 108.10 | 1.74 [1.72–1.77] | 437.68 → 418.89 | 28247.05 → 28629.16 |
+| `other-128` | 3501.10 [3413.18–3559.40] | 6235.38 [5158.87–6976.66] | 56.98 → 65.51 | 104.90 → 155.72 | 0.70 [0.52–0.85] | 235.59 → 106.38 | 2.24 [1.92–2.50] | 554.28 → 445.66 | 28249.21 → 28620.98 |
+| `same-256` | 1824.44 [1813.54–1840.94] | 4025.55 [3913.88–4119.26] | 486.73 → 187.97 | 622.43 → 261.01 | 2.38 [2.38–2.39] | 493.46 → 194.89 | 2.53 [2.52–2.55] | 708.72 → 476.29 | 55276.07 → 55721.72 |
+| `other-256` | 1480.16 [1431.95–1514.10] | 3853.83 [3817.42–3913.12] | 61.30 → 60.14 | 121.91 → 122.29 | 1.01 [0.80–1.32] | 622.06 → 204.55 | 3.04 [3.02–3.05] | 1196.43 → 589.47 | 55282.78 → 55775.94 |
+| `same-stalled` | 19342.07 [18616.57–19788.76] | 19185.79 [19047.21–19373.67] | 51.49 → 51.90 | 114.51 → 117.26 | 0.98 [0.93–1.04] | 51.49 → 51.90 | 0.99 [0.98–1.01] | 195.76 → 197.79 | 759.93 → 764.37 |
+| `other-stalled` | 19314.82 [18927.44–19810.02] | 18882.29 [17059.37–19403.34] | 51.56 → 52.84 | 115.49 → 115.51 | 1.00 [0.92–1.12] | 51.56 → 52.84 | 0.98 [0.94–1.02] | 195.41 → 201.22 | 758.98 → 766.62 |
+
+[Minimum interval](../reports/performance-audit/rate-loop-2027-01-01/paired.json) leaves at least 1.5 ms between starts. Late starts shift later requests, with no catch-up burst. This caps the sending rate without synchronizing clocks across machines. Read the observed rates to assess how closely the loads match.
+
+| Peer | Pairs/s A | Pairs/s B | Short µs | Short P99 µs | P99 A/B [range] | Complete µs | Complete A/B [range] | CPU µs | B per pair |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alone` | 475.54 [474.52–476.83] | 475.11 [472.90–475.90] | 235.89 → 235.10 | 614.56 → 632.31 | 0.98 [0.84–1.18] | 235.89 → 235.10 | 1.00 [0.98–1.04] | 571.23 → 559.23 | 761.49 → 763.16 |
+| `same-128` | 538.46 [529.88–547.01] | 522.31 [519.23–525.83] | 614.37 → 440.29 | 1249.94 → 849.67 | 1.47 [1.45–1.51] | 630.31 → 458.05 | 1.38 [1.35–1.41] | 1079.40 → 942.05 | 28250.11 → 28633.06 |
+| `other-128` | 544.71 [541.48–548.77] | 511.15 [509.35–513.21] | 186.55 → 192.68 | 468.60 → 463.91 | 1.01 [0.89–1.19] | 657.10 → 371.28 | 1.77 [1.75–1.80] | 1449.83 → 1086.25 | 28236.53 → 28631.88 |
+| `same-256` | 588.66 [587.50–590.36] | 536.17 [533.83–540.37] | 937.36 → 568.90 | 1275.38 → 1178.35 | 1.08 [1.07–1.09] | 957.32 → 593.53 | 1.61 [1.59–1.63] | 1249.06 → 1113.61 | 55280.22 → 55720.77 |
+| `other-256` | 590.98 [585.41–595.77] | 531.79 [528.00–537.08] | 128.98 → 179.36 | 254.67 → 393.97 | 0.65 [0.61–0.69] | 1028.39 → 544.24 | 1.89 [1.87–1.93] | 1646.81 → 1380.74 | 55281.60 → 55758.09 |
+| `same-stalled` | 474.62 [473.89–474.99] | 475.02 [472.93–475.91] | 240.70 → 229.99 | 668.25 → 609.19 | 1.10 [1.06–1.14] | 240.70 → 229.99 | 1.05 [1.02–1.06] | 570.42 → 574.52 | 759.55 → 763.11 |
+| `other-stalled` | 474.95 [473.85–475.89] | 474.88 [472.54–479.01] | 229.40 → 236.02 | 587.03 → 597.85 | 0.98 [0.92–1.03] | 229.40 → 236.02 | 0.97 [0.92–1.01] | 578.07 → 586.01 | 760.67 → 767.76 |
+
+Without pacing, the other-loop 128-reply case rose from 3501 to 6235 pairs per second and short P99 increased by 50.82 µs. The minimum interval reduced that P99 gap to −4.69 µs, with actual rates of 545 and 511. This does not isolate a rate effect. With 256 replies on another loop, short P99 increased by 139.30 µs despite 10% fewer pairs per second. On a shared loop, both the short request and complete exchange were faster under both policies. The blocked-reader controls had similar rates.
+
+Even an isolated echo costs about 235 µs with the minimum interval and about 53 µs without it on this machine. Time waiting to start is excluded, but task scheduling and idle intervals can affect response latency. Match rates and compare within one policy. Absolute start targets with missed slots counted would test for any remaining imbalance.
+
+Separate JFR recordings for the spaced 128-frame case on another loop include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `other-128` | A | `NioEventLoop.run` (2) | `byte[]` | 3 | 14.36 |
+| `other-128` | B | `Base64Variant.<init>` (1) | `byte[]` | 2 | 4.24 |
+
+```sh
+git worktree add --detach reports/local/before-groups d86f80ce42350ebf055e35acc6729086882227c2
+(cd reports/local/before-groups && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+for workload in free-loop rate-loop; do
+  python3 scripts/paired_transport.py "reports/local/$workload.json" --base reports/local/before-groups --collect "$workload"
+  python3 scripts/paired_transport.py "reports/performance-audit/$workload-2027-01-01/paired.json"
+done
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
