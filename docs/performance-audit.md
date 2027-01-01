@@ -3276,6 +3276,78 @@ python3 scripts/paired_workload.py reports/performance-audit/first-hits-2027-01-
 python3 scripts/paired_workload.py reports/performance-audit/dense-combined-2027-01-01/paired.json
 ```
 
+## Order numbers and mixed-language phrases
+
+`NumberedPhraseProbe` evaluates one required phrase on a prebuilt snapshot of 256 alternating turns. The other speaker always uses the phrase. A quoted Unicode-aware JDK pattern independently computes the expected result, including evidence identity and offsets. `sku-early` places a Unicode case equivalent before an exact spelling. `sku-late` puts that pair only on the last target. `common` has many unrelated fields with the same numeric suffix. `repeated` places a missing letter before a run of sevens in the phrase and fills the line with 160 sevens. `accent` stays on the pattern path. Network, model calls and setup are excluded.
+
+Baseline `e7f4ce3` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/numbered-phrases-2027-01-01/paired.json) and [second fixture](../reports/performance-audit/numbered-reports-2027-01-01/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `digits` | 5068.65 [5057.68–5094.55] | 4261.81 [4244.02–4278.21] | 1.19× [1.19–1.19] | 152.06 → 152.05 |
+| `status` | 6348.83 [6333.66–6372.13] | 2114.10 [2106.22–2123.40] | 3.00× [3.00–3.01] | 160.07 → 160.02 |
+| `item` | 5867.59 [5776.07–5924.26] | 2500.31 [2485.76–2515.69] | 2.35× [2.33–2.37] | 160.07 → 160.03 |
+| `common` | 4170.20 [4164.48–4181.34] | 3317.05 [3309.51–3323.85] | 1.26× [1.25–1.26] | 160.05 → 160.04 |
+| `chinese` | 44137.69 [43357.93–44880.79] | 3178.34 [3157.77–3196.00] | 13.89× [13.63–14.10] | 480.51 → 216.04 |
+| `sku` | 34864.82 [34754.24–35011.22] | 3025.29 [3005.76–3057.12] | 11.52× [11.46–11.60] | 488.41 → 224.04 |
+| `sku-late` | 32426.28 [32396.37–32522.84] | 3345.06 [3308.17–3387.05] | 9.69× [9.64–9.75] | 616.38 → 368.04 |
+| `sku-early` | 584.27 [577.58–603.02] | 350.51 [349.53–352.18] | 1.67× [1.65–1.70] | 1000.01 → 776.00 |
+| `ascii` | 6831.59 [6786.14–6884.30] | 6734.68 [6668.42–6824.55] | 1.01× [1.01–1.02] | 160.08 → 160.08 |
+| `han` | 3293.37 [3268.80–3306.75] | 3298.97 [3279.65–3310.77] | 1.00× [0.99–1.00] | 208.04 → 208.04 |
+| `accent` | 30610.12 [30321.95–30781.07] | 30604.99 [30510.33–30708.33] | 1.00× [1.00–1.00] | 424.36 → 424.36 |
+| `short` | 1254.83 [1252.40–1256.86] | 944.81 [904.14–986.47] | 1.33× [1.28–1.38] | 152.01 → 152.01 |
+| `symbol` | 4524.77 [4499.78–4586.97] | 2941.14 [2936.27–2947.54] | 1.54× [1.53–1.54] | 160.05 → 160.03 |
+| `repeated` | 2737.21 [2725.97–2752.03] | 2867.40 [2781.75–2963.60] | 0.96× [0.93–0.98] | 160.03 → 160.03 |
+
+The Chinese order number and the mixed SKU measured 13.89× [13.63–14.10] and 11.52× [11.46–11.60]. Allocation for the latter was 488 → 224 B/op. Late and early SKU hits measured 9.69× [9.64–9.75] and 1.67× [1.65–1.70]. A repeated numeric suffix measured 1.26× [1.25–1.26] and status codes 3.00× [3.00–3.01]. The next table includes all commits and compares the full first report to an independent snapshot scan. The repeated Chinese case also evicts a turn and checks another report.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `dense-64-256` | 89284.79 [88225.84–89823.69] | 80564.39 [79433.16–81990.22] | 1.11× [1.10–1.12] | 415033.05 → 415024.95 |
+| `dense-64-10000` | 680216.81 [669252.29–686866.14] | 671101.09 [656543.92–686291.43] | 1.01× [1.00–1.02] | 1581215.56 → 1581215.86 |
+| `distinct-64-10000` | 899615.51 [877927.33–920832.84] | 774882.40 [755374.82–785550.60] | 1.16× [1.16–1.16] | 1590298.55 → 1590297.60 |
+| `split-64-10000` | 846905.26 [817446.65–885196.48] | 771947.63 [758566.53–780896.39] | 1.10× [1.07–1.13] | 1589553.97 → 1589552.93 |
+| `repeat-64-10000` | 805505.72 [787326.34–827776.93] | 475348.21 [455236.62–502638.68] | 1.69× [1.67–1.71] | 1278239.21 → 1278112.91 |
+| `shared-64-10000` | 2247324.88 [2224575.73–2279246.58] | 2217910.89 [2181485.74–2247881.99] | 1.01× [1.01–1.02] | 1229975.97 → 1229976.81 |
+| `sparse-64-256` | 32378.10 [32062.17–32726.58] | 32447.48 [32064.32–32818.60] | 1.00× [0.99–1.00] | 60528.38 → 60528.38 |
+| `sparse-64-10000` | 1104045.11 [1095873.57–1116009.00] | 1103499.19 [1098169.47–1108437.04] | 1.00× [1.00–1.01] | 1226732.96 → 1226732.97 |
+| `numbered-64-10000` | 718064.17 [709415.03–723340.93] | 755583.21 [719068.87–791324.22] | 0.95× [0.91–0.98] | 1230223.47 → 1227147.66 |
+| `mixed-64-10000` | 1798702.17 [1774114.05–1815533.93] | 1802681.24 [1775764.88–1833257.77] | 1.00× [0.99–1.01] | 1229065.38 → 1229065.32 |
+| `long-64-256` | 2056827.20 [2041898.74–2082874.53] | 2063213.31 [2042929.72–2084118.89] | 1.00× [0.98–1.01] | 65872.12 → 65873.91 |
+
+The 64-phrase policy report with distinct openings measured 1.16× [1.16–1.16], changing only the eighth target measured 1.10× [1.07–1.13], the repeated script on 256 turns 1.11× [1.10–1.12] and sparse phrases with 10000 turns 1.00× [1.00–1.01]. The [creation control](../reports/performance-audit/numbered-setup-2027-01-01/paired.json) checks construction and closure of a 32-phrase evaluator. `RegistryCreateProbe` also measures eight workers each creating eight evaluators. This control uses the same settings and archives the teardown iteration separately.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `policies` | 3413.98 [3292.19–3622.57] | 2985.27 [2956.16–3029.45] | 1.14× [1.10–1.17] | 12581.37 → 12332.04 |
+| `policies-8` | 99176.09 [96860.88–99970.92] | 95400.90 [94665.90–97749.60] | 1.04× [1.04–1.05] | 807434.86 → 791050.46 |
+
+The scanner probes one fixed substring of at most 16 units, then falls back to the initial character after a miss at a candidate. It stores the first uppercase unit without retaining an uppercase copy. FoldTest exhaustively checks the Unicode equivalents. In a separate Java 17 diagnostic run, splitting out the extra Unicode starts allowed the JVM to inline the ordinary search. The timed forks above use the standard settings. The all-sevens miss took 2.74 to 2.87 µs per snapshot (0.96×). The 64 numbered Chinese rules took 718 to 756 µs per full report (0.95×) even with about 3 KiB less allocation. The sparse and long-prefix reports barely changed. The repeated Chinese report measured 1.69× but the literal already used exact search, so this result alone does not identify the cause. The SKU profile shifted from case matching to result creation. Turns and hash nodes still dominate sampled allocation for full reports.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `sku` | A | `LiteralSearch$1.applyAsInt` (252) | `ConcurrentHashMap$Node[]` | 2 | 3.90 |
+| `sku` | B | `PolicyRules$Phrase.result` (363) | `byte[]` | 3 | 4.64 |
+| `distinct-64-10000` | A | `RollingEvaluation$Matches.evaluate` (112) | `Turn` | 30 | 42.17 |
+| `distinct-64-10000` | B | `ImmutableCollections.listCopy` (119) | `Turn` | 30 | 41.13 |
+| `policies` | A | `StringLatin1.toUpperCase` (72) | `byte[]` | 61 | 45.64 |
+| `policies` | B | `LiteralSearch.compile` (78) | `byte[]` | 64 | 47.34 |
+
+```sh
+git worktree add --detach reports/local/numbered-phrases-base e7f4ce3a5882fc957a45bf9c44da48cacbe12244
+(cd reports/local/numbered-phrases-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in numbered-phrases numbered-reports; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/numbered-phrases-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/numbered-phrases-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/numbered-reports-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/local/numbered-setup.json --base reports/local/numbered-phrases-base --collect phrase-setup
+python3 scripts/paired_workload.py reports/performance-audit/numbered-setup-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

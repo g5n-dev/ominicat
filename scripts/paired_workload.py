@@ -318,6 +318,17 @@ WORKLOADS['dense-combined'] = dict(WORKLOADS['turn-shapes'],
     shared=[*WORKLOADS['excerpts']['shared'], CONVERSATION + 'Turn.java'],
     scenarios=[*WORKLOADS['turn-shapes']['scenarios'], 'dense-64-256', 'distinct-64-10000', 'split-64-10000',
                'repeat-64-10000', 'shared-64-10000'])
+WORKLOADS['numbered-phrases'] = dict(
+    fixture='NumberedPhraseProbe', method='evaluate', parameter='scenario',
+    scenarios=['digits', 'status', 'item', 'common', 'chinese', 'sku', 'sku-late', 'sku-early',
+               'ascii', 'han', 'accent', 'short', 'symbol', 'repeated'],
+    variants={'A': None, 'B': None}, source=CONVERSATION + 'LiteralSearch.java',
+    shared=[CONVERSATION + name + '.java' for name in (
+        'RuleResult', 'Evidence', 'Turn', 'PolicyRules', 'ConversationSnapshot', 'ConversationWindow', 'TurnCandidates')])
+WORKLOADS['numbered-reports'] = dict(WORKLOADS['first-hits'],
+    scenarios=['dense-64-256', 'dense-64-10000', 'distinct-64-10000', 'split-64-10000', 'repeat-64-10000',
+               'shared-64-10000', 'sparse-64-256', 'sparse-64-10000', 'numbered-64-10000', 'mixed-64-10000',
+               'long-64-256'])
 WORKLOADS['wide-next'] = dict(WORKLOADS['excerpts'], added=[CONVERSATION + 'TurnCandidates.java'],
     scenarios=['one-live-256', 'one-turn-256', 'one-wide-10000', 'two-wide-10000', 'wide-256', 'wide-10000'])
 

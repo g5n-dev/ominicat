@@ -597,6 +597,12 @@ Java 17 coverage and SBOM passed 804 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 807 tests and 512 stress seeds. Java 21 passed 52 focused tests.
 
+## Order numbers and mixed-language phrases
+
+[Order numbers and mixed-language phrases](performance-audit.md#order-numbers-and-mixed-language-phrases) preserve the first JDK literal match across Unicode folds, overlapping starts, malformed surrogates and speaker changes. Across 324 JMH forks the Chinese order number measured 13.89× [13.63–14.10], the mixed SKU 11.52× [11.46–11.60] and the common suffix 1.26× [1.25–1.26]. Full reports with distinct openings measured 1.16× [1.16–1.16], single creation 1.14× [1.10–1.17] and parallel creation 1.04× [1.04–1.05].
+
+Java 17 coverage and SBOM passed 810 tests and 512 stress seeds. Java 21 passed 134 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
