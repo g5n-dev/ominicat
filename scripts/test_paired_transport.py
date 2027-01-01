@@ -39,6 +39,7 @@ ARCHIVES = {
     'shared-loop': 'shared-loop-2027-01-01',
     'rate-loop': 'rate-loop-2027-01-01',
     'free-loop': 'free-loop-2027-01-01',
+    'fixed-loop': 'fixed-loop-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -190,6 +191,21 @@ class TransportEvidenceTest(unittest.TestCase):
         row['elapsedNs'] = (row['samples'] - 1) * 1_500_000 - 1
         with self.assertRaisesRegex(ValueError, 'invalid elapsed time'):
             trial.summarize(data)
+
+    def test_fixed_starts_reuse_the_sockets_and_account_for_skipped_slots(self):
+        previous = self.matrix_metadata('rate-loop')
+        data = self.saved('fixed-loop')
+        for side in 'AB':
+            self.assertEqual(previous['hashes'][side], data['hashes'][side])
+        spec = trial.WORKLOADS['fixed-loop']
+        self.assertEqual(trial.WORKLOADS['rate-loop']['cases'], spec['cases'])
+        self.assertEqual(['fixed'], spec['flags'])
+        self.assertEqual(2_000_000, spec['period_ns'])
+        row = data['rows'][0]
+        for invalid in (None, False, -1, row['elapsedNs'] // spec['period_ns'] + 1):
+            row['skippedSlots'] = invalid
+            with self.assertRaisesRegex(ValueError, 'invalid scheduled starts'):
+                trial.summarize(data)
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

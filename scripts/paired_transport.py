@@ -174,6 +174,7 @@ WORKLOADS['free-loop'] = dict(
     WORKLOADS['shared-loop'], spacing_ns=0,
     cases={k: v for k, v in WORKLOADS['shared-loop']['cases'].items() if not k.endswith('-64')})
 WORKLOADS['rate-loop'] = dict(WORKLOADS['free-loop'], flags=['spaced'], spacing_ns=1_500_000)
+WORKLOADS['fixed-loop'] = dict(WORKLOADS['free-loop'], flags=['fixed'], period_ns=2_000_000)
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -252,6 +253,11 @@ def summarize(data):
             if (not positive(elapsed) or elapsed < row['complete']['totalNs']
                     or elapsed < (samples - 1) * spec['spacing_ns']):
                 raise ValueError('invalid elapsed time for socket comparison')
+        if 'period_ns' in spec:
+            skipped = row.get('skippedSlots')
+            if (type(skipped) is not int or skipped < 0
+                    or row['elapsedNs'] < (samples - 1 + skipped) * spec['period_ns']):
+                raise ValueError('invalid scheduled starts for socket comparison')
         for key in ('first', 'complete'):
             timing = row[key]
             if (not all(positive(timing[k]) for k in ('totalNs', 'p50Ns', 'p99Ns', 'maxNs'))

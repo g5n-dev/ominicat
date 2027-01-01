@@ -14,6 +14,9 @@ final class TransportTrial {
         /** Optional setup before each timed exchange. Included in process CPU and allocation. */
         default void prepare(int index) throws Exception { }
 
+        /** Number of scheduled starts skipped in the measured window, excluding warmup. */
+        default long skippedSlots() { return 0; }
+
         /** Return the nanoTime when the first response was verified, after verifying all responses. */
         long run(int index) throws Exception;
     }
@@ -48,10 +51,11 @@ final class TransportTrial {
         cpu = os.getProcessCpuTime() - cpu;
         bytes = (long) allocation.invoke(bean) - bytes;
         if (bytes <= 0 || cpu <= 0) throw new IllegalStateException("missing counters");
-        System.out.println(new ObjectMapper().writeValueAsString(Map.of(
-                "scenario", scenario, "warmup", warmup, "samples", samples, "responses", responses,
-                "first", stats(first), "complete", stats(complete), "cpuNs", cpu, "allocatedBytes", bytes,
-                "coldNs", cold, "elapsedNs", wall)));
+        System.out.println(new ObjectMapper().writeValueAsString(Map.ofEntries(
+                Map.entry("scenario", scenario), Map.entry("warmup", warmup), Map.entry("samples", samples),
+                Map.entry("responses", responses), Map.entry("first", stats(first)), Map.entry("complete", stats(complete)),
+                Map.entry("cpuNs", cpu), Map.entry("allocatedBytes", bytes), Map.entry("coldNs", cold),
+                Map.entry("elapsedNs", wall), Map.entry("skippedSlots", exchange.skippedSlots()))));
     }
 
     private static Map<String, Long> stats(long[] values) {
