@@ -3399,6 +3399,43 @@ for name in short-templates template-history; do
 done
 ```
 
+## Capped result frames
+
+`WireEncodeProbe` runs both sides with the bundled codec. The public plugin codec produces the independent reference. Each accepted frame includes a complete byte comparison and a buffer release. The small, sparse, wide and dense reports have 3, 66, 66 and 129 rules. Respectively 2, 0, 2 and 129 of those rules include eight excerpts each. The envelope uses a wide report. The dense mixed report alternates English, Chinese and emoji within the same excerpt. The Chinese and emoji cases use Chinese phrases. Remaining report excerpts are ASCII. Accepted messages have a 1 MiB cap. The two small rejection limits are 1024 bytes, and `result-tight-zh` is one byte short. Controls cover an external decimal record, plain text and 960-byte audio. Socket I/O and rule evaluation are excluded.
+
+Baseline `7fffce5` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/result-wire-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `result-step` | 343.21 [335.08–348.42] | 226.71 [212.76–235.17] | 1.51× [1.46–1.56] | 1120.00 → 858.67 |
+| `result-small` | 4630.99 [4502.48–4709.78] | 3367.67 [3273.43–3567.33] | 1.38× [1.36–1.39] | 6984.05 → 4448.04 |
+| `result-sparse` | 11580.22 [11334.65–11931.07] | 8759.66 [8590.00–8887.12] | 1.32× [1.31–1.33] | 15408.14 → 10541.44 |
+| `result-wide` | 15204.42 [14882.08–15432.99] | 11087.68 [10920.73–11179.13] | 1.37× [1.36–1.38] | 20048.18 → 13229.46 |
+| `result-wrapped` | 15744.75 [15585.18–15871.55] | 11708.81 [11369.56–12566.02] | 1.35× [1.31–1.37] | 20480.19 → 13304.14 |
+| `result-chinese` | 23917.94 [23606.19–24122.11] | 21082.32 [20961.74–21255.77] | 1.13× [1.13–1.14] | 50624.28 → 20888.25 |
+| `result-emoji` | 33471.04 [31684.64–36369.55] | 26790.81 [23385.23–28696.69] | 1.25× [1.19–1.33] | 50784.39 → 21008.32 |
+| `result-dense` | 330945.20 [325950.99–336607.90] | 208253.21 [207238.86–209014.80] | 1.59× [1.58–1.60] | 747819.64 → 196782.19 |
+| `result-dense-zh` | 729673.92 [718413.79–734481.55] | 676404.94 [671374.53–683948.31] | 1.08× [1.07–1.09] | 2894257.68 → 679853.77 |
+| `result-reject` | 234418.63 [221195.98–238972.98] | 47.00 [46.88–47.15] | 4987.37× [4890.32–5047.04] | 587304.74 → 0.00 |
+| `result-reject-zh` | 277122.24 [259240.67–300907.99] | 16.59 [16.40–16.99] | 16704.60× [16147.55–17260.33] | 2258952.67 → 0.00 |
+| `result-tight-zh` | 437835.29 [420978.24–447545.62] | 580049.23 [570524.27–592430.73] | 0.75× [0.75–0.76] | 2258985.19 → 647552.39 |
+| `result-mixed` | 834411.94 [825260.82–836982.46] | 659184.33 [652596.44–676652.29] | 1.27× [1.25–1.27] | 2654844.88 → 859493.43 |
+| `result-foreign` | 326.18 [310.46–334.60] | 326.89 [315.58–336.98] | 1.00× [0.98–1.03] | 2032.00 → 2032.00 |
+| `result-text` | 52.21 [51.28–53.08] | 51.54 [50.25–52.73] | 1.01× [1.00–1.03] | 120.00 → 120.00 |
+| `result-speech` | 641.19 [628.88–648.69] | 643.04 [631.40–650.58] | 1.00× [0.99–1.00] | 2288.01 → 2288.01 |
+
+`BundledFrames` registers exact output types and their size estimates. Only a proven lower bound can reject a report before serialization. `ResultOutput` encodes the Jackson character stream into one capped buffer. The final size includes escapes and metadata. High surrogates can span writes. Malformed input follows the public String conversion. Unregistered plugins keep the original tree conversion and decimal normalization. Across 192 JMH forks a small report measured 1.38× [1.36–1.39] with 7 → 4 KiB/op. A dense Chinese report measured 1.08× [1.07–1.09] with 2826 → 664 KiB/op. Under a 1024-byte limit rejecting the latter measured 16704.60× [16147.55–17260.33]. That early rejection used 2258953 → 0 B/op. The one-byte deficit measured 0.75× [0.75–0.76]. A step measured 1.51× [1.46–1.56], a wide report 1.37× [1.36–1.38] and a dense ASCII report 1.59× [1.58–1.60].
+
+The large rejection ratios apply only when a cheap lower bound already exceeds the cap. With a one-byte deficit the original path counts a complete String and skips encoding. The capped writer encodes almost the entire report before stopping, spending 32% more time while cutting allocation from 2206 to 632 KiB. The mixed report measured 1.27×. Audio and external plugin controls remained near parity with unchanged allocation. On a dense Chinese report the leading sampled CPU leaf moved from `StringUtil.isSurrogate` (102 samples) to `UTF_8$Encoder.encodeArrayLoopSlow` (202). Estimated byte array allocation weight went from 13.97 to 4.89 GB. Full-process JFR on the dense Chinese case recorded 476 → 121 collections with 171.4 → 54.4 ms of pauses, including startup, two one-second warmups and three one-second measurements in the recording JVM.
+
+```sh
+git worktree add --detach reports/local/result-wire-base 7fffce5343a66568c1740d39a173a938f19e2d04
+(cd reports/local/result-wire-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/result-wire.json --base reports/local/result-wire-base --collect result-wire
+python3 scripts/paired_workload.py reports/performance-audit/result-wire-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

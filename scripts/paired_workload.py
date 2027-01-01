@@ -375,6 +375,16 @@ WORKLOADS['control-write'] = dict(
     variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
     shared=[*CONTROL_SOURCES, TRANSPORT + 'MediaOutput.java', TRANSPORT + 'MediaBytes.java'],
     extra=TRANSPORT + 'ControlFrames.java')
+WORKLOADS['result-wire'] = dict(
+    fixture='WireEncodeProbe', method='message', parameter='scenario',
+    scenarios=['result-' + name for name in ('step', 'small', 'sparse', 'wide', 'wrapped', 'chinese', 'emoji',
+               'dense', 'dense-zh', 'reject', 'reject-zh', 'tight-zh', 'mixed', 'foreign', 'text', 'speech')],
+    variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
+    helpers=['ResultEncodingProbe.java'], added=[TRANSPORT + 'ResultOutput.java'],
+    shared=[TRANSPORT + name + '.java' for name in ('FrameCodec', 'BundledFrames', 'PlainText', 'MediaOutput',
+            'MediaBytes', 'ControlFrames', 'JsonBytes')] + [CORE + 'Frame.java', CORE + 'FrameEnvelope.java',
+            *[CONVERSATION + name + '.java' for name in ('EvaluationFrame', 'ConversationMetrics', 'RuleResult',
+                                                         'Evidence', 'flow/StepFlowProcessor')]])
 WORKLOADS['transcript-write'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario',
     scenarios=['transcript', 'transcript-mixed', 'transcript-envelope', 'transcript-260',

@@ -42,7 +42,12 @@ final class OutboundFrames {
             if (bytes == JsonBytes.OVERSIZE) return null;
             if (bytes == JsonBytes.FALLBACK) return text(codec.encode(frame), limit);
             minimum = bytes;
-        } else return text(codec.encode(frame), limit);
+        } else {
+            int capacity = codec.resultCapacity(payload, limit);
+            if (capacity == JsonBytes.OVERSIZE) return null;
+            if (capacity == JsonBytes.FALLBACK) return text(codec.encode(frame), limit);
+            return ResultOutput.encode(codec, frame, Unpooled.buffer(capacity, limit));
+        }
         if (minimum > limit) return null;
         // Use the same UTF-8 conversion for label and envelope surrogates.
         if (payload instanceof Frame.Audio audio && surrogate(audio.streamId())

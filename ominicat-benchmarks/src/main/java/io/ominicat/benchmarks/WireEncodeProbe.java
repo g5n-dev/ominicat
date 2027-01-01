@@ -32,7 +32,10 @@ public class WireEncodeProbe {
             "start", "turn-end", "end", "interrupt", "interrupt-envelope", "speech-started",
             "transcript-mixed", "transcript-envelope", "transcript-cjk", "transcript-ascii", "transcript-escape",
             "transcript-emoji", "reject-transcript", "transcript-long-id", "transcript-260", "transcript-2080",
-            "transcript-digits", "transcript-last", "transcript-tail-emoji", "transcript-cjk-exact"})
+            "transcript-digits", "transcript-last", "transcript-tail-emoji", "transcript-cjk-exact",
+            "result-step", "result-small", "result-sparse", "result-wide", "result-wrapped", "result-chinese",
+            "result-emoji", "result-dense", "result-dense-zh", "result-reject", "result-reject-zh", "result-tight-zh",
+            "result-mixed", "result-foreign", "result-text", "result-speech"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
     private Frame frame;
@@ -58,14 +61,23 @@ public class WireEncodeProbe {
         content = lookup.findVirtual(websocket, "content", MethodType.methodType(buffer))
                 .asType(MethodType.methodType(Object.class, Object.class));
         legacy = mode.equals("legacy");
+        boolean result = scenario.startsWith("result-");
         if (!legacy) {
+            if (result) {
+                // Leave the reference bound to the public codec, including plugin number normalization.
+                Class<?> bundled = Class.forName("io.ominicat.server.BundledFrames");
+                DeploymentProbe.verify(WireEncodeProbe.class, bundled);
+                DeploymentProbe.verify(WireEncodeProbe.class, io.ominicat.conversation.EvaluationFrame.class);
+                instance = MethodHandles.privateLookupIn(bundled, MethodHandles.lookup())
+                        .findStatic(bundled, "codec", MethodType.methodType(codec)).invoke();
+            }
             Class<?> encoder = Class.forName("io.ominicat.server.OutboundFrames");
             DeploymentProbe.verify(WireEncodeProbe.class, encoder);
             encode = MethodHandles.privateLookupIn(encoder, MethodHandles.lookup())
                     .findStatic(encoder, "encode", MethodType.methodType(websocket, codec, Frame.class, int.class))
                     .bindTo(instance).asType(MethodType.methodType(Object.class, Frame.class, int.class));
         }
-        frame = switch (scenario) {
+        frame = result ? ResultEncodingProbe.wireFixture(scenario.substring("result-".length())) : switch (scenario) {
             case "transcript" -> new Frame.Transcript("A short message", "agent", 0, 1, true, 1.0);
             case "transcript-mixed" -> transcript("请问这台充电器什么时候到货？今天是6月1号。");
             case "transcript-envelope" -> new FrameEnvelope(transcript("A short message"),
@@ -132,7 +144,9 @@ public class WireEncodeProbe {
             case "transcript-mixed", "transcript-envelope", "transcript-cjk", "transcript-ascii",
                     "transcript-escape", "transcript-emoji", "transcript-long-id", "transcript-260",
                     "transcript-2080", "transcript-digits", "transcript-last", "transcript-tail-emoji" -> 1_048_576;
-            default -> scenario.startsWith("reject-") ? 1024 : size;
+            case "result-tight-zh" -> size - 1;
+            case "result-reject", "result-reject-zh" -> 1024;
+            default -> result ? 1_048_576 : scenario.startsWith("reject-") ? 1024 : size;
         };
         expected = size > limit ? null : (Object) create.invokeExact(baseline);
         message();
