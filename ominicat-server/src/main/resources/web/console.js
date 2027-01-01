@@ -6,10 +6,11 @@
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
     playbackSeconds: 15, playbackSources: 32, captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
+    drainMs: 120000, drainGraceMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const state = { socket: null, handshakeTimer: 0, sessionEpoch: 0, mediaEpoch: 0,
-    sessionId: '', connectedAt: 0, finishing: false, runtime: null, runtimeState: 'loading',
+  const state = { socket: null, sessionEpoch: 0, mediaEpoch: 0,
+    sessionId: '', connectedAt: 0, runtime: null, runtimeState: 'loading',
     sent: 0, received: 0, bytes: 0, lastRtt: null, pending: responseTimings(clientMetrics), samples: [],
     selected: 'client-input', nodes: [], edges: [], topologyKey: '', graphWidth: 800,
     graphHeight: 250, zoom: 1, panX: 0, panY: 0, particles: [], motion: !reducedMotion.matches,
@@ -29,6 +30,14 @@
   let animationId = 0, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
   const playback = createPlayback();
+  const handshake = socketDeadline(() => {
+    disconnect('连接超时 · 可重试');
+    log('LOCAL', 'connection', 'WebSocket 握手超时，已断开，可尝试重新连接。', 'err');
+  });
+  const drain = socketDeadline(() => {
+    disconnect('等待排空超时 · 已断开，请核实处理结果');
+    log('LOCAL', 'end', '未能按时确认服务端关闭。已释放本地资源，不会自动重发。', 'err');
+  });
   const interrupts = interruptReplies(() => disconnect('中断确认超时 · 已断开，请重新连接'));
   const short = (value, max = LIMIT.preview) => String(value ?? '').slice(0, max);
   const known = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -65,7 +74,7 @@
   function metric(id, value, unit) {
     const node = $(id); node.replaceChildren(document.createTextNode(String(value) + ' '), element('small', '', unit));
   }
-  function isOpen() { return state.socket?.readyState === WebSocket.OPEN && !state.finishing; }
+  function isOpen() { return state.socket?.readyState === WebSocket.OPEN && !drain.waiting; }
   function controls() {
     const open = isOpen();
     $('send').disabled = !open;
@@ -82,7 +91,7 @@
       element('span', 'button-arrow', state.socket ? '×' : '↗'));
     $('dot').classList.toggle('live', open);
     $('timeline-dot').classList.toggle('live', open);
-    text('session-badge', state.finishing ? '排空中' : open ? '已连接' : connecting ? '连接中' : '未连接');
+    text('session-badge', drain.waiting ? '排空中' : open ? '已连接' : connecting ? '连接中' : '未连接');
   }
   function clientMetrics() {
     metric('sent-total', number(state.sent), 'frames');
@@ -175,6 +184,7 @@
   function sendControl(type) { return transmit({type}, false); }
   function sendTurn(frame) { return transmit(frame, true); }
   function transmit(frame, turn) {
+    if (interrupts.expireIfDue() || drain.expireIfDue()) return false;
     if (!isOpen()) { toast('请先连接运行时', true); return false; }
     const socket = state.socket, started = now(), context = requestContext();
     const nanos = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(started * 1000000));
@@ -210,6 +220,11 @@
       return false;
     }
     if (frame.type === 'interrupt') interrupts.sent(packets[0].wire);
+    if (frame.type === 'end') {
+      const seconds = state.runtime?.config?.drainTimeoutSeconds;
+      const server = Number.isInteger(seconds) && seconds > 0 && seconds <= 86400 ? seconds * 1000 : 0;
+      drain.startAt(now() + Math.max(LIMIT.drainMs, server + LIMIT.drainGraceMs));
+    }
     if (turn) {
       state.lastRtt = null;
       if (context.envelope) state.pending.track(context.correlationId, started);
@@ -484,21 +499,47 @@
       if (state.pendingCapture === capture) { state.pendingCapture = null; controls(); }
     }
   }
+  // One monotonic wait per socket phase. A cleared timer may already be
+  // queued. A delayed timer must not authorize a late message or a new send.
+  function socketDeadline(onTimeout) {
+    let ticket = null;
+    function clear() {
+      if (ticket) clearTimeout(ticket.timer);
+      ticket = null;
+    }
+    function expireIfDue() {
+      if (!ticket || now() < ticket.deadline) return false;
+      clear();
+      onTimeout();
+      return true;
+    }
+    function startAt(deadline) {
+      clear();
+      const next = {deadline};
+      ticket = next;
+      function arm() {
+        next.timer = setTimeout(() => {
+          if (ticket === next && !expireIfDue()) arm();
+        }, Math.max(0, Math.ceil(deadline - now())));
+      }
+      arm();
+    }
+    return {startAt, clear, expireIfDue, get waiting() { return ticket !== null; }};
+  }
+
   // A queued reply can still arrive after local stop. The server orders its
   // interrupt acknowledgment after every such write. Hold no PCM or command list.
   function interruptReplies(onTimeout) {
+    const wait = socketDeadline(onTimeout);
     let pending = null;
     function clear() {
-      if (pending) clearTimeout(pending.timer);
+      wait.clear();
       pending = null;
     }
     function sent(wire) {
       if (!pending) {
-        const wait = {deadline: now() + LIMIT.interruptAckMs, envelope: null, raw: 0};
-        wait.timer = setTimeout(() => {
-          if (pending === wait) onTimeout();
-        }, LIMIT.interruptAckMs);
-        pending = wait;
+        wait.startAt(now() + LIMIT.interruptAckMs);
+        pending = {envelope: null, raw: 0};
       }
       if (wire.type === 'envelope') {
         // This echoed ID also covers every command before it on the socket.
@@ -508,7 +549,6 @@
     }
     function observe(wire, frame) {
       if (!pending) return;
-      if (now() >= pending.deadline) { onTimeout(); return; }
       if (frame.type !== 'interrupt') return;
       if (pending.envelope !== null) {
         if (wire.type !== 'envelope' || wire.id !== pending.envelope) return;
@@ -516,7 +556,7 @@
       } else if (wire.type === 'interrupt') pending.raw--;
       if (pending.envelope === null && !pending.raw) clear();
     }
-    return {sent, observe, clear, get waiting() { return pending !== null; }};
+    return {sent, observe, clear, expireIfDue: wait.expireIfDue, get waiting() { return pending !== null; }};
   }
   function requestInterrupt() {
     if (!sendControl('interrupt')) {
@@ -529,21 +569,18 @@
     return true;
   }
 
-  function clearHandshake() {
-    clearTimeout(state.handshakeTimer);
-    state.handshakeTimer = 0;
-  }
   function disconnect(reason = '会话已断开') {
     const socket = state.socket;
-    clearHandshake();
+    handshake.clear();
+    drain.clear();
     interrupts.clear();
-    state.socket = null; state.sessionEpoch++; state.finishing = false; state.connectedAt = 0;
+    state.socket = null; state.sessionEpoch++; state.connectedAt = 0;
     state.pending.clear(); cancelMedia(); controls(); clientMetrics(); text('status', reason);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client closed');
   }
   function connect() {
     if (state.socket) { disconnect(); log('LOCAL', 'disconnect', '已主动关闭当前会话并释放本地音频。', 'system'); return; }
-    state.sessionEpoch++; state.sessionId = unique(); state.finishing = false;
+    state.sessionEpoch++; state.sessionId = unique();
     state.sent = 0; state.received = 0; state.bytes = 0; state.lastRtt = null; state.pending.clear();
     text('session-id', state.sessionId.slice(0, 8)); $('session-id').title = state.sessionId;
     const protocols = ['ominicat'];
@@ -554,16 +591,11 @@
     try { socket = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws' + (activity.observeSocket ? '?observe=1' : ''), protocols); }
     catch (_) { toast('无法创建 WebSocket 连接，请检查当前地址', true); return; }
     state.socket = socket; controls(); clientMetrics(); text('status', '正在建立同源连接…');
-    function expireHandshake() {
-      if (state.socket !== socket || !state.handshakeTimer) return;
-      disconnect('连接超时 · 可重试');
-      log('LOCAL', 'connection', 'WebSocket 握手超时，已断开，可尝试重新连接。', 'err');
-    }
-    state.handshakeTimer = setTimeout(expireHandshake, Math.max(0, deadline - now()));
+    handshake.startAt(deadline);
     socket.onopen = () => {
       if (state.socket !== socket) { socket.close(); return; }
-      if (now() >= deadline) { expireHandshake(); return; }
-      clearHandshake();
+      if (handshake.expireIfDue()) return;
+      handshake.clear();
       state.connectedAt = now(); text('status', '已连接 · /ws'); controls();
       log('LOCAL', 'connected', '会话已建立。配置处理器与节点示意见中央画布。', 'system');
       sendControl('start'); refreshSoon(); refreshActivity();
@@ -575,19 +607,16 @@
     };
     socket.onerror = () => { if (state.socket === socket) { toast('连接失败，请检查令牌与运行时', true); log('LOCAL', 'connection', 'WebSocket 连接失败；不会显示令牌。', 'err'); } };
     socket.onmessage = event => {
-      if (state.socket !== socket) return;
+      if (state.socket !== socket || drain.expireIfDue() || interrupts.expireIfDue()) return;
       try {
         if (typeof event.data !== 'string' || event.data.length > LIMIT.frameBytes * 2) throw new Error('返回帧超出本页大小限制');
         const wire = JSON.parse(event.data), frame = wire.type === 'envelope' ? wire.frame : wire;
         if (!frame || typeof frame.type !== 'string') throw new Error('返回帧缺少类型');
-        if (interrupts.waiting) {
-          interrupts.observe(wire, frame);
-          if (state.socket !== socket) return;
-        }
+        if (interrupts.waiting) interrupts.observe(wire, frame);
         state.received++; text('last-frame', short(frame.type, 25));
-        if (state.finishing && frame.type === 'error' && frame.code === 'overloaded'
+        if (drain.waiting && frame.type === 'error' && frame.code === 'overloaded'
             && typeof frame.message === 'string' && frame.message.includes('retry end after draining')) {
-          state.finishing = false; controls(); text('status', 'END 未被接收 · 可等待后重试');
+          drain.clear(); controls(); text('status', 'END 未被接收 · 可等待后重试');
           toast('入口拥塞，END 未被接收；可等待排空后重试或中断', true);
         }
         if (wire.type === 'envelope' && typeof wire.correlationId === 'string' && state.pending.size) {
@@ -1637,7 +1666,7 @@
     log('LOCAL', 'interrupt', '已请求服务端中断，并停止本地录音和播放。', 'system');
   };
   $('finish').onclick = () => {
-    if (sendControl('end')) { state.finishing = true; cancelMedia(); controls(); text('status', '已发送 END，等待服务端排空后关闭'); }
+    if (sendControl('end')) { cancelMedia(); controls(); text('status', '已发送 END，等待服务端排空后关闭'); }
   };
   $('sound').onclick = () => {
     state.sound = !state.sound;

@@ -424,6 +424,18 @@ python3 scripts/verify_interrupt.py /path/to/chromium
 
 Java 17 覆盖率与 SBOM 通过 701 项测试和 512 个压力种子。Java 21 通过 42 项专项测试。已检查并发读取、独立释放和响应逐字节一致性。
 
+## Studio 最终排空与重连
+
+对端迟迟不关闭时，[Studio](studio.md) 原本会无限期等待。握手、打断确认和最终排空现在复用同一套单调时钟计时逻辑，生命周期相互独立。浏览器延迟执行回调时，收发两侧都会核对截止时间。
+
+macOS arm64 的 Google Chrome 159.0.8154.113 使用真实回环 WebSocket，发送 `end` 后 120.011 秒收到关闭事件。合成 HTTP 对端将 SSE 响应保持到超过浏览器上限。活跃会话、占用名额、流水线工作线程和待写字节都归零后，显式重连复用了唯一名额。对端仅收到一次聊天请求。新增六项 Node 测试在旧版上失败，现有 67 项全过，覆盖迟到事件、宽限期、明确拒收、媒体释放和过期回调。Java 17 覆盖率及 SBOM 验证通过 701 项测试，Java 21 定向通过 78 项。浏览器打断、整轮发送检查通过。服务端各阶段的期限仍独立生效。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_drain.py /path/to/chromium
+```
+
 ## 就绪队列
 
 ### 时间与注释语义

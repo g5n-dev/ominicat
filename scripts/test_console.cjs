@@ -1737,3 +1737,115 @@ test('a visible pending count expires even when every metadata retry times out',
   assert.equal(socket.readyState, 1);
   assert.equal(count(), 0);
 });
+
+test('a silent final drain releases playback and resets controls without replay after 120 seconds', async t => {
+  const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('finish').click();
+  await h.time.tick(119999);
+  assert.equal(socket.readyState, 1);
+  await playChunk(socket);
+  assert.equal(h.contexts[0].state, 'running');
+  await h.time.tick(1);
+  assert.equal(socket.readyState, 3);
+  assert.equal(h.contexts[0].state, 'closed');
+  assert.equal(h.element('observe-activity').disabled, false);
+  assert.match(h.element('status').textContent, /排空超时/);
+  const replacement = await connect(h);
+  assert.deepEqual(replacement.sent.map(payload).map(frame => frame.type), ['start']);
+  assert.equal(h.element('finish').disabled, false);
+});
+
+test('a known longer server drain gets grace and the browser deadline is fixed at send', async t => {
+  const data = runtime();
+  data.config.drainTimeoutSeconds = 150;
+  const h = await harness({runtime: () => data}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('finish').click();
+  data.config.drainTimeoutSeconds = 600;
+  await h.time.tick(164999);
+  assert.equal(socket.readyState, 1);
+  await socket.message({type: 'text', text: 'still sending'});
+  await h.time.tick(1);
+  assert.equal(socket.readyState, 3);
+  assert.equal(socket.sent.filter(w => payload(w).type === 'end').length, 1);
+});
+
+test('only a specific END rejection retires the drain wait, a retry gets an independent clock', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('finish').click();
+  const original = [...h.time.timers.values()].find(timer => timer.at === 120000);
+  assert.ok(original);
+  await h.time.tick(1000);
+  await socket.message({type: 'error', code: 'overloaded', message: 'Session input queue is full or closed'});
+  assert.ok([...h.time.timers.values()].includes(original));
+  await socket.message({type: 'error', code: 'overloaded', message: 'Session input queue is full or closed; retry end after draining'});
+  assert.ok(![...h.time.timers.values()].includes(original));
+  await h.element('finish').click();
+  await h.time.tick(119999);
+  original.callback();
+  assert.equal(socket.readyState, 1);
+  await h.time.tick(1);
+  assert.equal(socket.readyState, 3);
+});
+
+test('a delayed timer cannot admit a late drain rejection or audio', async t => {
+  for (const frame of [{type: 'error', code: 'overloaded', message: 'retry end after draining'},
+    {type: 'audio', data: 'AAA=', channels: 1, sampleRate: 24000}]) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    await h.element('finish').click();
+    h.time.now += 120000;
+    await socket.message(frame);
+    assert.equal(socket.readyState, 3);
+    assert.equal(h.contexts.length, 0);
+    assert.match(h.element('status').textContent, /排空超时/);
+  }
+});
+
+test('a completed drain and pagehide invalidate already selected timer callbacks', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const first = await connect(h);
+  const alarm = () => [...h.time.timers.values()].find(timer => timer.at === h.time.now + 120000);
+  await h.element('finish').click();
+  const prior = alarm();
+  assert.ok(prior);
+  await first.close();
+  assert.equal(alarm(), undefined);
+  const retry = await connect(h);
+  h.time.now += 120001;
+  prior.callback();
+  assert.equal(retry.readyState, 1);
+  await h.element('finish').click();
+  const current = alarm();
+  assert.ok(current);
+  await h.window.emit('pagehide');
+  h.time.now += 120001;
+  current.callback();
+  assert.equal(alarm(), undefined);
+  assert.doesNotMatch(h.element('status').textContent, /排空超时/);
+});
+
+test('a late send cannot bypass an expired interrupt deadline', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('interrupt').click();
+  h.time.now += 15000;
+  await submit(h, 'late content');
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(socket.sent.map(payload).map(f => f.type), ['start', 'interrupt']);
+  assert.equal(h.element('message').value, 'late content');
+});
+
+test('local refusal of END cannot start a final drain', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  socket.bufferedAmount = 2 * 1024 * 1024;
+  await h.element('finish').click();
+  assert.equal(h.element('finish').disabled, false);
+  assert.equal([...h.time.timers.values()].filter(timer => timer.at === 120000).length, 0);
+  await h.time.tick(120001);
+  assert.equal(socket.readyState, 1);
+  assert.deepEqual(socket.sent.map(payload).map(f => f.type), ['start']);
+});

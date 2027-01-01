@@ -15,12 +15,16 @@ import time
 from paired_studio import FLAGS, PAGE, ROOT
 
 
+ECHO = 'host: 127.0.0.1\nport: 0\nstages:\n  - type: echo\n'
+JAVA_ARGS = ['-Xms512m', '-Xmx512m']
+
+
 @contextmanager
-def echo(folder):
+def launch(folder, yaml, root):
     config = folder / 'runtime.yaml'
-    config.write_text('host: 127.0.0.1\nport: 0\nstages:\n  - type: echo\n')
-    jar = ROOT / 'ominicat-server/target/ominicat-server.jar'
-    cmd = ['java', '-cp', os.pathsep.join(map(str, [folder, jar])),
+    config.write_text(yaml)
+    jar = root / 'ominicat-server/target/ominicat-server.jar'
+    cmd = ['java', *JAVA_ARGS, '-cp', os.pathsep.join(map(str, [folder, jar])),
            'io.ominicat.server.OminiCat', '--config', str(config)]
     log = folder / 'startup.log'
     with log.open('w') as out, subprocess.Popen(cmd, stdout=out) as server:
@@ -42,14 +46,17 @@ def echo(folder):
                 server.kill()
 
 
-def run(browser, driver, modes):
+AUDIO_FLAGS = ['--mute-audio', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required']
+
+
+def run(browser, driver, modes, *, root=ROOT, yaml=ECHO, timeout=12):
     # Keep the load event open until real network and audio events have fired.
     done = Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == '/wait':
-                done.wait(12)
+                done.wait(timeout)
             elif self.path == '/done':
                 done.set()
             self.send_response(204)
@@ -63,19 +70,19 @@ def run(browser, driver, modes):
         web = folder / 'web'
         web.mkdir()
         image = f'<img hidden id="waiting" src="http://127.0.0.1:{wait.server_port}/wait">'
-        (web / 'index.html').write_text((ROOT / PAGE[0]).read_text().replace('</body>', image + '</body>'))
+        (web / 'index.html').write_text((root / PAGE[0]).read_text().replace('</body>', image + '</body>'))
         script = (ROOT / 'validation/studio' / (driver + '.js')).read_text()
-        (web / 'console.js').write_text(script + '\n' + (ROOT / PAGE[2]).read_text())
+        (web / 'console.js').write_text(script + '\n' + (root / PAGE[2]).read_text())
         thread = Thread(target=wait.serve_forever, daemon=True)
         thread.start()
         rows = []
         try:
-            with echo(folder) as origin:
+            with launch(folder, yaml, root) as origin:
                 for mode in modes:
                     done.clear()
-                    cmd = [browser, *FLAGS, '--mute-audio', '--autoplay-policy=no-user-gesture-required',
+                    cmd = [browser, *FLAGS, *AUDIO_FLAGS,
                            '--user-data-dir=' + str(folder / mode), origin + '/?' + mode]
-                    dom = subprocess.check_output(cmd, text=True, timeout=35, stderr=subprocess.DEVNULL)
+                    dom = subprocess.check_output(cmd, text=True, timeout=timeout + 23, stderr=subprocess.DEVNULL)
                     match = re.search(rf'<pre id="{driver}-result">([^<]*)</pre>', dom)
                     if not match:
                         raise ValueError('missing Studio result', driver, mode)
