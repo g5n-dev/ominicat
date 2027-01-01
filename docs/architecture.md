@@ -126,6 +126,10 @@ Transport lifetime is separate. A raw TCP connection slot returns on channel clo
 
 `ServerCapacity` holds the live connection, worker and write reservations separately from cumulative metrics. A failed upgrade can release its session on disconnect without waiting for a worker that never started. The per-session monitor only updates ownership and counts. Timers, processor callbacks and network writes stay outside it. A late write completion returns bytes to its own session even after another session has taken the slot.
 
+`WebSocketWrites` hands reserved replies to the channel loop in FIFO order. Its monitor protects the current append point and the 256-frame, 16 KiB limits. A task handles at most 32 frames. Once the task detaches, it calls Netty outside the monitor. Interrupt acknowledgements seal the handoff, so a newer turn cannot slip into an earlier task.
+
+`WriteDeadline` runs on the channel loop. Each flush can leave up to eight grouped promises waiting on one alarm. It checks the timer on every completion and the promises when the alarm fires. A completion clears only its own reference, and the last one cancels the alarm. Each delivery still owns its own success, failure and release of bytes. See [slow reader checks](performance-audit.md#one-alarm-per-pending-flush).
+
 ### HTTP adapters and response ownership
 
 The built-in `openai-chat`, `openai-transcribe` and `openai-speech` factories create synchronous `Processor` instances. The session worker performs the HTTP request and reads the response. JDK Flow callbacks deliver one demanded `List<ByteBuffer>` batch to [PublisherInputStream](../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java). Terminal state is independent so earlier bytes precede EOF or failure. Callbacks do not use `AsyncEmitter` or execute downstream stages. The batch and terminal state share one lock without per-batch queue entries or a dedicated reader thread. The raw response-byte budget applies separately.

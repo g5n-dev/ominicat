@@ -126,6 +126,10 @@ WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时�
 
 `ServerCapacity` 管理当前连接、工作线程与待写字节，与累计计数分开。升级失败的连接断开时即可释放其会话，无需等待从未启动的工作线程。每会话的锁只保护归属与计数，计时器、处理器回调和网络写入均在锁外操作。即使槽位已分给新会话，迟到的写入完成通知仍只归还原会话的字节。
 
+`WebSocketWrites` 按先进先出顺序将已预留额度的回复交给通道事件循环。监视器保护当前可追加位置以及 256 帧、16 KiB 两项限制。每个任务最多处理 32 帧，取走任务后在锁外调用 Netty。打断确认会封住交接队列，防止新轮次插入旧任务。
+
+`WriteDeadline` 在通道事件循环上运行。每次刷出时，最多八个尚未完成的分组写入共用一个定时器。每次完成时检查计时器，到期时检查各条写入。一次完成仅清除对应的引用，最后一次完成取消定时器。每条回复仍独立处理成功、失败和字节归还。见[慢读端检查](performance-audit.md#每次刷出共用一个写入定时器)。
+
 ### HTTP 适配器与响应所有权
 
 内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。

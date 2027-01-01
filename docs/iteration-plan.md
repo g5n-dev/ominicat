@@ -719,6 +719,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [Checks between stages](performance-audit.md#deadlines-between-processor-calls) stop the next processor or hook after drain or reset expiry even with a delayed timer. Five regressions now cover stage entry, callbacks and reconnect. Java 17 coverage and SBOM passed 858 tests with 512 stress seeds. Java 21 passed 195 focused tests. Across 180 fresh JVMs, 18432 new connections, 245760 interrupt exchanges and 49152 text bursts, sixteen-stage reset completion took 61.08 → 61.21 µs. This cannot revoke plugin work that already started.
 
+## One alarm per pending flush
+
+[Write alarms](performance-audit.md#one-alarm-per-pending-flush) share one timer among pending writes from the same flush. A stopped reader with a 1 MiB write and 256 queued replies held 42 scheduled tasks instead of 258. Only the idle timer remained after reading. In 300 fresh Java 17 JVMs, the synthetic 512-write cycle used 81920.01 → 33792.01 B. Check the separate TCP controls for latency costs. Java 17 coverage and SBOM passed 863 tests, Java 21 passed 150 focused tests. The write limit and force-close interval are unchanged.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
