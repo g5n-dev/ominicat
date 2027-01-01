@@ -27,6 +27,9 @@ ARCHIVES = {
     'burst-writes': 'burst-writes-2027-01-01',
     'burst-timed': 'burst-timed-2027-01-01',
     'burst-reset': 'burst-reset-2027-01-01',
+    'reply-cost': 'reply-cost-2027-01-01',
+    'reply-timed': 'reply-timed-2027-01-01',
+    'reply-reset': 'reply-reset-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -104,6 +107,27 @@ class TransportEvidenceTest(unittest.TestCase):
                 self.assertEqual(trial.WORKLOADS['flush']['cases'], spec['cases'])
             else:
                 self.assertEqual(trial.WORKLOADS['control-reset']['cases'], spec['cases'])
+
+    def test_write_completion_keeps_grouping_and_direct_controls_comparable(self):
+        for old, new, combined in [('burst-writes', 'reply-cost', 'reply-combined-2027-01-01'),
+                                   ('burst-timed', 'reply-timed', 'reply-both-2027-01-01'),
+                                   ('burst-reset', 'reply-reset', None)]:
+            previous = self.matrix_metadata(old)
+            latest = self.matrix_metadata(new)
+            a, b = (latest['hashes'][side] for side in 'AB')
+            self.assertEqual(previous['hashes']['B'], a)
+            self.assertEqual(set(a), set(b))
+            self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WebSocketWrites.java'},
+                             {k for k in a if a[k] != b[k]})
+            self.assertEqual(previous['compiled'], latest['compiled'])
+            for key in ('cases', 'flags', 'warmup', 'samples'):
+                self.assertEqual(trial.WORKLOADS[old][key], trial.WORKLOADS[new][key])
+            if combined:
+                direct = self.matrix_metadata(old, combined)
+                self.assertEqual(previous['hashes']['A'], direct['hashes']['A'])
+                self.assertEqual(b, direct['hashes']['B'])
+                self.assertEqual(latest['compiled'], direct['compiled'])
+                self.assertEqual(latest['hashes']['fixture'], direct['hashes']['fixture'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')
