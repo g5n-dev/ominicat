@@ -368,6 +368,12 @@ WORKLOADS['content-timeout'] = dict(
     shared=[BODY + name + '.java' for name in ('CompatibleClient', 'BodyDeadline', 'PublisherInputStream',
                                               'ChatDelta', 'SseLines', 'ChatRequest', 'SpeechFactory', 'Options')],
     extra=BODY + 'ResponseBudget.java')
+WORKLOADS['timer-close'] = dict(
+    fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario', worker_teardown=True,
+    scenarios=WORKLOADS['content-timeout']['scenarios'], variants={'A': 'content', 'B': 'content'},
+    source=BODY + 'PublisherInputStream.java',
+    shared=[BODY + name + '.java' for name in ('CompatibleClient', 'BodyDeadline', 'ResponseBudget', 'ChatFactory',
+                                              'ChatDelta', 'SseLines', 'ChatRequest', 'SpeechFactory', 'SpeechPcm', 'Options')])
 WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
                            shared=[BODY + name + '.java' for name in ('SseLines', 'CompatibleClient', 'BodyDeadline')])
 # Repeat the original HTTP comparison from before independent deadline enforcement.
