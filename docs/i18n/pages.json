@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "ae8418ada56fdbc366e5b46ae97a7849e95d2a366c1a4399bc9f24b4fe04467b"
+      "source_sha256": "2aec21e4c7d327b736864fee59cfef3ffb5271018342aeac0c7b03de7950220e"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "afa40601ccad3ce51d4368bde2d3f8621abe28a55d70b4516697c0a434a5e3fe"
+      "source_sha256": "f82c6075c2f3bc17a885b88b12a4a13efecbf8e4252a21ce4e5e6bf34e28e5c4"
     },
     {
       "source": "docs/performance.md",
@@ -119,7 +119,7 @@
     {
       "source": "docs/studio.md",
       "translation": "docs/zh-CN/studio.md",
-      "source_sha256": "0a590d1c1fd61e4b8abbf0dd4a9c720e3d529fb39e62261640faa9296fe9cdae"
+      "source_sha256": "dee571fd57a81b38418af6c3ca055b2b4606e059bccbde156fa27f5f810ba437"
     },
     {
       "source": "docs/temporal-annotations.md",

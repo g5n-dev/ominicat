@@ -14,7 +14,8 @@ class TransportEvidenceTest(unittest.TestCase):
                     'wildcard': 'wildcard-port-2026-12-30',
                     'startup': 'session-initialization-2026-12-30',
                     'assets': 'studio-assets-2026-12-30', 'flush': 'transport-flush-2027-01-01',
-                    'speech-pcm': 'synthesis-frames-2027-01-01'}
+                    'speech-pcm': 'synthesis-frames-2027-01-01',
+                    'runtime-view': 'runtime-snapshot-2027-01-01'}
         for workload, label in archives.items():
             path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'
             data = trial.parse_json(label, trial.privacy_check(label, path.read_bytes()))
@@ -75,5 +76,16 @@ class TransportEvidenceTest(unittest.TestCase):
             row = next(r for r in variant['rows'] if r['scenario'] == 'paced-3s' and r['side'] == 'B')
             self.assertNotEqual(value, row[field])
             row[field] = value
+            with self.assertRaises(ValueError):
+                trial.summarize(variant)
+
+    def test_runtime_view_checks_different_render_and_http_sample_counts(self):
+        path = trial.ROOT / 'reports/performance-audit/runtime-snapshot-2027-01-01/paired.json'
+        data = trial.parse_json(path.name, trial.privacy_check(path.name, path.read_bytes()))
+        for case, count in [('render-1', 512), ('http-64', 8192)]:
+            variant = copy.deepcopy(data)
+            row = next(r for r in variant['rows'] if r['scenario'] == case)
+            self.assertNotEqual(count, row['samples'])
+            row['samples'] = count
             with self.assertRaises(ValueError):
                 trial.summarize(variant)

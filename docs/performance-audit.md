@@ -2251,6 +2251,30 @@ python3 scripts/paired_media.py reports/local/studio-capture.json --profile capt
 python3 scripts/paired_media.py reports/performance-audit/studio-capture-2027-01-01/browser.json
 ```
 
+## Runtime status snapshots
+
+On `b38054c` (A) each poll cloned every stage node and looked up the management beans. B keeps a private template with the allowlisted pipeline encoded once by Jackson, and looks up JVM handles on first observation. Each poll still builds a fresh root and reads live resource, counter, thread and memory values. Options are excluded before encoding. The four-reader test interleaves snapshots from two differently configured instances and checks distinct counters on every call.
+
+[Process summaries and artifact hashes](../reports/performance-audit/runtime-snapshot-2027-01-01/paired.json) cover two builds and a shared `RuntimeView` fixture. The number in each case counts pipeline stages. `render` varies the counters, checks the current value on every call and parses a full response every 1024 calls. `http` opens a new loopback connection for each GET, verifies status, headers and body length, parses the payload and checks every stage. The client and server share one JVM. Neither case measures browser paint or frame delivery.
+
+On Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 with a fixed 512 MiB heap, each case uses 12 fresh JVMs (ABBA, BAAB, ABBA). Each renderer runs 4096 warmups and 8192 measured calls. Each HTTP client runs 256 warmups and 512 measured GETs. Times and CPU are µs per operation. A and B give the mean and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics. Allocation covers all threads. First is the first warmup in ms after construction.
+
+| Case | A µs | B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | First ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `render-1` | 7.22 [7.04–7.54] | 3.76 [3.65–3.84] | 1.92 [1.87–1.97] | 6.86 → 3.17 | 13.01 → 8.42 | 27.40 → 14.16 | 10.95 → 4.61 | 13.65 → 8.10 |
+| `render-8` | 8.37 [8.16–8.58] | 3.90 [3.85–4.00] | 2.15 [2.13–2.16] | 8.05 → 3.26 | 14.10 → 8.68 | 32.03 → 13.29 | 13.25 → 4.89 | 13.62 → 8.18 |
+| `render-64` | 17.61 [17.04–18.17] | 5.19 [4.91–5.99] | 3.40 [3.16–3.54] | 17.15 → 4.02 | 29.67 → 14.69 | 46.82 → 17.82 | 32.02 → 7.25 | 14.80 → 8.77 |
+| `http-1` | 404.94 [370.45–475.96] | 364.65 [323.24–418.76] | 1.12 [0.99–1.24] | 377.18 → 340.66 | 927.58 → 858.69 | 1222.72 → 1094.32 | 85.96 → 79.50 | 43.08 → 38.81 |
+| `http-64` | 399.62 [392.16–405.25] | 353.07 [346.83–360.81] | 1.13 [1.13–1.14] | 392.76 → 343.36 | 618.34 → 579.05 | 1172.58 → 1124.06 | 153.74 → 129.08 | 42.09 → 37.36 |
+
+```sh
+git worktree add --detach reports/local/view-base b38054cb957daf40adeb6f3afba00043c15a2493
+(cd reports/local/view-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/view.json --base reports/local/view-base --collect runtime-view
+python3 scripts/paired_transport.py reports/performance-audit/runtime-snapshot-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

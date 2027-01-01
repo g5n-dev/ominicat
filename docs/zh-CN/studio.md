@@ -75,6 +75,8 @@ Studio 最多记录 64 条尚未收到关联响应的请求，共用一个跟随
 
 ## 只读运行时 API
 
+服务端在轮询之间复用公开的阶段描述，每次请求都重新读取计数器和 JVM 指标。响应保留 `Cache-Control: no-store`。见[运行状态快照](performance-audit.md#运行状态快照)。
+
 `GET /api/runtime` 返回 schema 版本 1：
 
 | 字段 | 内容 |

@@ -2251,6 +2251,30 @@ python3 scripts/paired_media.py reports/local/studio-capture.json --profile capt
 python3 scripts/paired_media.py reports/performance-audit/studio-capture-2027-01-01/browser.json
 ```
 
+## 运行状态快照
+
+基线 `b38054c`（A）每次轮询都复制全部阶段节点并查找管理对象。B 使用私有模板，由 Jackson 一次性编码允许公开的流水线信息，首次观测时取得 JVM 管理对象。每次请求仍创建独立根节点，现场读取资源、计数器、线程与内存数值。配置选项在编码前就已排除。四个并发读取者交替访问两份配置不同的实例，逐次检查各自的计数。
+
+[进程摘要与制品指纹](../../reports/performance-audit/runtime-snapshot-2027-01-01/paired.json)覆盖两次构建和同一份 `RuntimeView` 夹具。场景名中的数字表示阶段数。`render` 每次更新并检查计数器，每 1024 次完整解析一次响应。`http` 每次 GET 新建回环连接，验证状态、响应头和正文长度，解析内容并核对每个阶段。客户端和服务端运行于同一 JVM。两组均未测量浏览器绘制或帧交付。
+
+Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定 512 MiB 堆，每项 12 个独立 JVM（ABBA、BAAB、ABBA）。生成快照预热 4096 次、测量 8192 次。HTTP 预热 256 次、测量 512 次 GET。每次操作耗时与 CPU 单位为微秒。A、B 列为六个进程均值的平均值及范围，A/B 列为三个区组比值的均值及范围。箭头比较进程统计量的平均值。分配含所有线程。首次为构造完成后第一次预热的毫秒数。
+
+| 场景 | A 微秒 | B 微秒 | A/B | P50 微秒 | P99 微秒 | CPU 微秒 | KiB/op | 首次毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `render-1` | 7.22 [7.04–7.54] | 3.76 [3.65–3.84] | 1.92 [1.87–1.97] | 6.86 → 3.17 | 13.01 → 8.42 | 27.40 → 14.16 | 10.95 → 4.61 | 13.65 → 8.10 |
+| `render-8` | 8.37 [8.16–8.58] | 3.90 [3.85–4.00] | 2.15 [2.13–2.16] | 8.05 → 3.26 | 14.10 → 8.68 | 32.03 → 13.29 | 13.25 → 4.89 | 13.62 → 8.18 |
+| `render-64` | 17.61 [17.04–18.17] | 5.19 [4.91–5.99] | 3.40 [3.16–3.54] | 17.15 → 4.02 | 29.67 → 14.69 | 46.82 → 17.82 | 32.02 → 7.25 | 14.80 → 8.77 |
+| `http-1` | 404.94 [370.45–475.96] | 364.65 [323.24–418.76] | 1.12 [0.99–1.24] | 377.18 → 340.66 | 927.58 → 858.69 | 1222.72 → 1094.32 | 85.96 → 79.50 | 43.08 → 38.81 |
+| `http-64` | 399.62 [392.16–405.25] | 353.07 [346.83–360.81] | 1.13 [1.13–1.14] | 392.76 → 343.36 | 618.34 → 579.05 | 1172.58 → 1124.06 | 153.74 → 129.08 | 42.09 → 37.36 |
+
+```sh
+git worktree add --detach reports/local/view-base b38054cb957daf40adeb6f3afba00043c15a2493
+(cd reports/local/view-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/view.json --base reports/local/view-base --collect runtime-view
+python3 scripts/paired_transport.py reports/performance-audit/runtime-snapshot-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。
