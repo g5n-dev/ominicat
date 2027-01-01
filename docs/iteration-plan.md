@@ -707,6 +707,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [Channel thread sharing](performance-audit.md#sharing-a-channel-thread-during-long-bursts) keeps the 32-frame task boundary and 16 KiB handoff limit while allowing up to eight tasks. `BurstOrderTest` interleaves markers between groups, verifies the fallback past 256, then interrupt, replacement, disconnect, reservation release and reconnect. The old implementation flushed individually after 32. Across 324 Java 17 JVMs and 786432 measured exchanges, completion for 256 text frames was 638.01 → 256.20 µs and a short request sharing that loop took 492.92 → 187.01 µs. The comparison includes stalled readers, independent loops, PCM and reset. A further 204 JVMs repeat all text and competing socket cases. Java 17 coverage and SBOM verification passed 853 tests and Java 21 passed 140 targeted tests. Recheck tail costs under the deployment mix.
 
+## Socket timing at comparable request rates
+
+[Socket request rate](performance-audit.md#socket-timing-at-comparable-request-rates) compares two send policies across 168 fresh JVMs and 344064 measured exchanges, holding both server artifacts fixed. With 128 replies on another loop, short P99 was 104.90 → 155.72 µs with no pacing and 468.60 → 463.91 µs with at least 1.5 ms between starts. Compare tails at the intended rate, including a stopped reader.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

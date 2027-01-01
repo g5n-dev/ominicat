@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.LockSupport;
 
 /** Time one short request immediately after a second connection receives the start of a burst. */
 public final class SharedLoopRoundTrip implements ProcessorFactory {
@@ -21,11 +22,13 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
     private static final int SAMPLES = 2048;
     private static final int STALL_BYTES = 1024 * 1024;
     private final Frame.Text[] replies;
+    private final long spacingNanos;
     private final FrameCodec codec = new FrameCodec();
     private final byte[] expected;
     private final byte[] buffer;
 
-    private SharedLoopRoundTrip(int count) throws Exception {
+    private SharedLoopRoundTrip(int count, long spacingNanos) throws Exception {
+        this.spacingNanos = spacingNanos;
         replies = new Frame.Text[count];
         var output = new ByteArrayOutputStream();
         for (int i = 0; i < count; i++) {
@@ -56,7 +59,8 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) throw new IllegalArgumentException("expected one scenario");
+        boolean spaced = args.length == 2 && args[1].equals("spaced");
+        if (!spaced && args.length != 1) throw new IllegalArgumentException("unexpected scenario options");
         int count = switch (args[0]) {
             case "alone", "same-stalled", "other-stalled" -> 0;
             case "same-64", "other-64" -> 64;
@@ -64,7 +68,7 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
             case "same-256", "other-256" -> 256;
             default -> throw new IllegalArgumentException("unknown scenario");
         };
-        new SharedLoopRoundTrip(count).exercise(args[0]);
+        new SharedLoopRoundTrip(count, spaced ? 1_500_000L : 0).exercise(args[0]);
     }
 
     private void exercise(String scenario) throws Exception {
@@ -128,7 +132,20 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
         }
         var input = bulk.socket.getInputStream();
         TransportTrial.run(scenario, replies.length + 1, WARMUP, SAMPLES, new TransportTrial.Exchange() {
-            @Override public void prepare(int i) throws IOException {
+            private long lastStart;
+
+            @Override public void prepare(int i) throws IOException, InterruptedException {
+                // No catch-up bursts. A slow exchange delays the entire next pair.
+                if (spacingNanos != 0) {
+                    if (i > 0) {
+                        long remaining;
+                        while ((remaining = spacingNanos - (System.nanoTime() - lastStart)) > 0) {
+                            LockSupport.parkNanos(remaining);
+                            if (Thread.interrupted()) throw new InterruptedException();
+                        }
+                    }
+                    lastStart = System.nanoTime();
+                }
                 if (replies.length > 0) echo(bulk, requests[i]);
             }
 

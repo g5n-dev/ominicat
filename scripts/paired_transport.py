@@ -168,6 +168,12 @@ WORKLOADS['shared-loop'] = dict(
     classes=['SharedLoopRoundTrip$1.class', 'RawWebSocketClient.class', 'RawWebSocketClient$Message.class'],
     cases={'alone': 1, 'same-64': 65, 'other-64': 65, 'same-128': 129, 'other-128': 129,
            'same-256': 257, 'other-256': 257, 'same-stalled': 1, 'other-stalled': 1})
+# Collect the elapsed series time as well as per-request latency. Waiting
+# for the next pair is outside the latency sample and inside the rate.
+WORKLOADS['free-loop'] = dict(
+    WORKLOADS['shared-loop'], spacing_ns=0,
+    cases={k: v for k, v in WORKLOADS['shared-loop']['cases'].items() if not k.endswith('-64')})
+WORKLOADS['rate-loop'] = dict(WORKLOADS['free-loop'], flags=['spaced'], spacing_ns=1_500_000)
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -241,6 +247,11 @@ def summarize(data):
         if (row['responses'] != replies or row['samples'] != samples or row['warmup'] != warmup
                 or not all(positive(row[k]) for k in ('allocatedBytes', 'cpuNs', 'coldNs'))):
             raise ValueError('wrong workload or counters')
+        if 'spacing_ns' in spec:
+            elapsed = row.get('elapsedNs')
+            if (not positive(elapsed) or elapsed < row['complete']['totalNs']
+                    or elapsed < (samples - 1) * spec['spacing_ns']):
+                raise ValueError('invalid elapsed time for socket comparison')
         for key in ('first', 'complete'):
             timing = row[key]
             if (not all(positive(timing[k]) for k in ('totalNs', 'p50Ns', 'p99Ns', 'maxNs'))
