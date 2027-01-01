@@ -261,6 +261,20 @@ WORKLOADS['voice-chunks'] = dict(
     cases={'burst': {'A': 5, 'B': 54}, 'paced-1s': {'A': 5, 'B': 54},
            'paced-5s': {'A': 5, 'B': 254}, 'delayed-5s': {'A': 5, 'B': 254}},
     iterations={'paced-1s': (2, 5), 'paced-5s': (2, 5), 'delayed-5s': (2, 5)})
+SPEECH_FACTORY = BODY + 'SpeechFactory.java'
+SPEECH_QUEUE = BODY + 'QueuedProvider.java'
+SPEECH_DEPENDENCIES = [
+    *VOICE_SOURCES, *VOICE_ADDITIONS, CORE + 'WorkerThreads.java', CORE + 'EnvelopeProcessor.java',
+    CORE + 'AsyncEmitter.java', BODY + 'Options.java', TRANSPORT + 'ActivitySession.java']
+WORKLOADS['speech-queue-off'] = dict(
+    VOICE, cases={'burst': 54}, flags=['B'],
+    shared=[path for path in SPEECH_DEPENDENCIES if path != SPEECH_FACTORY],
+    changed=[SPEECH_FACTORY], added=[SPEECH_QUEUE])
+WORKLOADS['speech-overlap'] = dict(
+    VOICE, modes=('A', 'B'), shared=[*SPEECH_DEPENDENCIES, SPEECH_QUEUE],
+    cases={'single-burst': 54, 'single-paced-1s': 54, 'pair-burst': 108,
+           'pair-paced-1s': 108, 'pair-paced-5s': 508, 'pair-delayed-5s': 508},
+    iterations={key: (2, 5) for key in ('single-paced-1s', 'pair-paced-1s', 'pair-paced-5s', 'pair-delayed-5s')})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

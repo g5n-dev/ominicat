@@ -4619,6 +4619,55 @@ python3 scripts/paired_transport.py reports/performance-audit/voice-chain-2027-0
 python3 scripts/paired_transport.py reports/performance-audit/voice-chunks-2027-01-01/paired.json
 ```
 
+## Processing the next utterance during speech synthesis
+
+`VoiceRoundTrip` uses the [five-stage loopback fixture](#voice-from-microphone-packets-to-synthesized-pcm) with 20 ms speech frames throughout. The [revision control](../reports/performance-audit/speech-queue-off-2027-01-01/paired.json) keeps the speech queue off on both `4b989d9` and the candidate. All [other rows](../reports/performance-audit/speech-overlap-2027-01-01/paired.json) use one candidate artifact. A keeps existing scheduling. B opts into `providerQueueCapacity: "16"`. For single turns and the revision row, the milestone remains receipt and verification of the first audio frame. The burst fixture returns 1 second of PCM immediately.
+
+For each pair, the client sends a second utterance as soon as it verifies the first audio from the first utterance. The milestone clock starts at the first microphone packet of the first utterance and stops when the transcription peer has verified the **entire second upload**. It measures how soon the next recognition can begin. The full interval includes validation of both replies, all PCM positions and samples, and four turn boundaries. The second reply must follow the first. The test fails on missing or extra provider calls, incorrect WAV, prompts or speech input, wrong output order, unsuccessful close or retained session resources. Three loopback HTTP workers allow concurrent requests. The synthetic speech peer sends 960 bytes every 20 ms in paced cases. Delayed trials add 120 ms before recognition and 180 ms before chat on each turn.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each row has 12 fresh JVMs in ABBA, BAAB and ABBA order. Each process warms up 48 immediate exchanges and measures 128, or warms up 2 paced exchanges and measures 5. Each exchange is one single or one pair. Times show means and ranges of six process means per side. Ratios use three paired blocks. Cold measures the entire first exchange on an established socket. CPU and allocation cover the whole process including peers. Separate JFR runs for the immediate pair recorded 6 → 6 collections and 17.01 → 15.5 ms of pauses. Byte arrays led sampled allocation in both.
+
+| Case | Milestone A ms | Milestone B ms | Milestone A/B | Full A ms | Full B ms | Full A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision | 2.20 [2.11–2.23] | 2.21 [2.16–2.28] | 0.99× [0.97–1.01] | 2.55 [2.47–2.58] | 2.57 [2.51–2.66] | 0.99× [0.97–1.01] |
+| single-burst | 2.20 [2.18–2.22] | 2.24 [2.23–2.26] | 0.98× [0.97–0.99] | 2.56 [2.53–2.59] | 2.59 [2.57–2.62] | 0.99× [0.98–0.99] |
+| single-paced-1s | 38.28 [36.35–40.36] | 38.03 [34.72–39.97] | 1.01× [0.99–1.03] | 1017.28 [1016.22–1019.65] | 1016.74 [1014.95–1017.98] | 1.00× [1.00–1.00] |
+| pair-burst | 2.65 [2.43–3.31] | 2.63 [2.46–2.78] | 1.01× [0.91–1.15] | 4.00 [3.67–5.09] | 3.95 [3.72–4.19] | 1.02× [0.91–1.16] |
+| pair-paced-1s | 1018.55 [1017.20–1020.18] | 43.82 [41.42–45.94] | 23.24× [23.17–23.32] | 2029.60 [2027.16–2030.67] | 2025.03 [2022.54–2027.54] | 1.00× [1.00–1.00] |
+| pair-paced-5s | 5019.38 [5017.71–5021.34] | 40.98 [39.53–42.60] | 122.53× [120.49–126.05] | 10030.89 [10029.43–10033.15] | 10024.31 [10022.78–10025.45] | 1.00× [1.00–1.00] |
+| pair-delayed-5s | 5337.95 [5331.41–5343.14] | 362.15 [357.62–365.76] | 14.74× [14.60–14.84] | 10665.80 [10657.56–10670.72] | 10343.73 [10340.41–10346.39] | 1.03× [1.03–1.03] |
+
+| Case | Process CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: |
+| revision | 12473.91 → 12574.28 | 1121.16 → 1121.27 | 64.79 → 64.03 |
+| single-burst | 12517.49 → 12711.71 | 1121.09 → 1122.55 | 63.44 → 66.44 |
+| single-paced-1s | 187084.67 → 190696.43 | 1189.74 → 1193.92 | 1062.40 → 1059.94 |
+| pair-burst | 18720.21 → 18908.17 | 2232.43 → 2235.89 | 75.67 → 80.58 |
+| pair-paced-1s | 280179.60 → 288836.73 | 2389.59 → 2427.47 | 2078.61 → 2065.06 |
+| pair-paced-5s | 758247.63 → 788872.63 | 8396.93 → 8547.68 | 10076.69 → 10070.59 |
+| pair-delayed-5s | 779440.93 → 813178.60 | 8399.10 → 8543.03 | 10722.90 → 10403.90 |
+
+When each reply contains five seconds of paced PCM, the transcription peer validates the next upload after 40.98 ms with queued speech and 5019.38 ms with synchronous speech. The paired ratio is 122.53× [120.49–126.05]. Both replies still take about 10 s. Combined CPU rises 4% and allocation rises 1.8%. Simulated upstream delays reduce the milestone ratio to 14.74× and full turnaround improves 1.03×.
+
+Keeping the queue disabled leaves the revision ratio near 1. Enabling it adds about 0.03 ms for an immediate single reply. An earlier upload does not guarantee continuous playback. Synchronous transcription and chat for the next turn can occupy the session worker that delivers previous PCM callbacks. Measure this gap before selecting a queue layout.
+
+Separate JFR recordings cover startup, 48 warmups and 128 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `pair-burst` | A | `Random.nextBytes` (6) | `byte[]` | 6 | 17.01 |
+| `pair-burst` | B | `Random.nextBytes` (6) | `byte[]` | 6 | 15.50 |
+
+```sh
+git worktree add --detach reports/local/queue-off 4b989d96ff30d667e98dfd7ce53fdff707b0a4b2
+(cd reports/local/queue-off && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/queue-off.json --base reports/local/queue-off --collect speech-queue-off
+python3 scripts/paired_transport.py reports/local/overlap.json --collect speech-overlap
+python3 scripts/paired_transport.py reports/performance-audit/speech-queue-off-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/speech-overlap-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

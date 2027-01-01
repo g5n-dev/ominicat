@@ -119,7 +119,15 @@ For example, `pcmChunkMillis: "200"` delivers 9600 bytes per full block regardle
 
 The read idle limit renews on byte progress. Chunks share the hard body deadline and `maxResponseBytes`. Empty audio, odd final bytes, overflow, interruption and failed writes end that request without a successful boundary. Earlier output may already have been consumed. No audio is replayed. Use whole-response delivery when validation must precede every audible sample.
 
-The same worker sends each immutable chunk synchronously. A slow sink delays further reads. This mode introduces no independent playback queue or request concurrency. Check downstream frame count and byte limits before enabling it.
+By default the session worker sends each immutable chunk synchronously. A slow sink delays further reads. Chunk size alone introduces no request concurrency.
+
+### Ordered background speech
+
+`providerQueueCapacity` is `0` by default. Setting it to `1`–`1024` selects an `AsyncProcessor` requiring a session. For example, put `providerQueueCapacity: "16"` and `pcmChunkMillis: "20"` under the speech stage options to allow one synthesis operation and up to 16 waiting frames. The frame count includes text fragments, passthrough data and controls. Each active processor owns one additional worker until reset or close. Keep this stage last when speech must retain its output order.
+
+The session worker can start the next transcription while the previous audio is arriving. All output of the speech stage still follows one FIFO. A new text fragment cannot overtake earlier audio. The session worker must also deliver the audio callbacks. A long upstream operation can therefore delay playout. In particular, pending text deltas wait for the synchronous chat reader to yield. Each input uses a live async handle until processed. Each output reenters the existing bounded session queue. Check those limits against microphone bursts, chat deltas and PCM chunks. Exhausting either queue or the handle limit fails the session. No frame is silently skipped or retried.
+
+Interruption cancels queued calls and interrupts in-flight I/O. Reset waits for the old speech worker to retire before clearing text and accepting another turn. A graceful finish drains accepted work. HTTP limits start at the corresponding request or response and do not include the preceding queue wait. Configure reset and drain deadlines independently. Direct dispatch requires the default synchronous mode.
 
 ## Energy transitions
 

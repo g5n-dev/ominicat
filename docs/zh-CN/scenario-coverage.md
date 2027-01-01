@@ -60,6 +60,8 @@ java -jar ominicat-server/target/ominicat-server.jar --config config/voice.yaml
 
 语音示例仍在文本边界处发起一次合成请求并输出完整的 24 kHz 单声道 PCM16 音频。默认 `Audio` 使用默认 `streamId` 和未知 `startSample`。可选[合成输出参数](ominicat-providers/README.md#语音合成) `pcmChunkMillis` 可以在 HTTP EOF 前交付带采样位置的音频，每个会话重新计时。仍需先等文本边界，工作线程依次读取和发送。下游失败或打断无法撤回先前的分块。
 
+启用[后台语音合成](ominicat-providers/README.md#有序后台语音合成)后，上一轮合成返回前，下一句完整语音便可进入转写和聊天。合成仍按顺序执行。识别仍需语句边界，长时间的上游处理可能推迟回调。
+
 Studio 待播放与已调度的缓冲区合计上限为 32 个，最多容纳 15 秒音频。一次性送达 3 秒音频，20 毫秒分块共 150 条消息。在[带采样位置的 PCM 测试](performance-audit.md#连续-pcm-播放)中，播放运行时这些消息共用 19 个缓冲区。缺少采样位置或不连续的分块仍可能先用完缓冲区名额。超过任一上限会停止本地播放，无法撤回远程处理。请同时核对 WebSocket 消息、base64 和播放预算。[首段耗时测量](performance-audit.md#在响应结束前交付合成音频)截至客户端校验第一段 PCM。
 
 ### 会话状态与取消

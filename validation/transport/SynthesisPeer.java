@@ -6,6 +6,7 @@ import io.ominicat.core.Frame;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Random;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
@@ -60,6 +61,10 @@ final class SynthesisPeer {
     int frames() { return chunkBytes == 0 ? 1 : (audio[0].length + chunkBytes - 1) / chunkBytes; }
 
     long receive(RawWebSocketClient client, int index) throws Exception {
+        return receive(client, index, null);
+    }
+
+    long receive(RawWebSocketClient client, int index, Callable<Void> afterFirst) throws Exception {
         byte[] expected = audio[index % audio.length];
         long first = 0;
         for (int offset = 0; offset < expected.length; ) {
@@ -72,7 +77,10 @@ final class SynthesisPeer {
                     || !received.data().equals(ByteBuffer.wrap(expected, offset, size))) {
                 throw new AssertionError("incorrect samples, format or clock");
             }
-            if (offset == 0) first = System.nanoTime();
+            if (offset == 0) {
+                first = System.nanoTime();
+                if (afterFirst != null) afterFirst.call();
+            }
             offset += size;
         }
         if (!client.read().text().equals(TURN_END)) throw new AssertionError("missing boundary");
