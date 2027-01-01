@@ -120,6 +120,8 @@ The worker checks the same monotonic drain deadline before reserving processor o
 
 Transport lifetime is separate. A raw TCP connection slot returns on channel close. An admitted WebSocket session slot returns once, only after both socket inactivity and worker cleanup have been reported. Closing a socket alone does not free that session capacity. A Netty write future returning payload-byte reservations also does not prove that the peer consumed the message.
 
+`ServerCapacity` holds the live connection, worker and write reservations separately from cumulative metrics. A failed upgrade can release its session on disconnect without waiting for a worker that never started. The per-session monitor only updates ownership and counts. Timers, processor callbacks and network writes stay outside it. A late write completion returns bytes to its own session even after another session has taken the slot.
+
 ### HTTP adapters and response ownership
 
 The built-in `openai-chat`, `openai-transcribe` and `openai-speech` factories create synchronous `Processor` instances. The session worker performs the HTTP request and reads the response. JDK Flow callbacks deliver one demanded `List<ByteBuffer>` batch to [PublisherInputStream](../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java). Terminal state is independent so earlier bytes precede EOF or failure. Callbacks do not use `AsyncEmitter` or execute downstream stages. The batch and terminal state share one lock without per-batch queue entries or a dedicated reader thread. The raw response-byte budget applies separately.
