@@ -90,6 +90,8 @@ final class RollingEvaluation {
     private final class Matches {
         private final PolicyRules.Indexed rule;
         private final BitSet hits = new BitSet();
+        private int noHitCount = -1;
+        private RuleResult noHitResult;
 
         private Matches(PolicyRules.Indexed rule) { this.rule = rule; }
 
@@ -102,7 +104,15 @@ final class RollingEvaluation {
                 Turn turn = window.turn(i);
                 hits.set(slot, turn.speaker().equals(target) && scan.applyAsInt(turn.text()) >= 0);
             }
-            if (hits.isEmpty()) return rule.result(selected, 0, List.of());
+            if (hits.isEmpty()) {
+                // No excerpts or turn references. Equal inputs to this built-in
+                // produce the same immutable result even across moving windows.
+                if (noHitCount != selected) {
+                    noHitResult = rule.result(selected, 0, List.of());
+                    noHitCount = selected;
+                }
+                return noHitResult;
+            }
             List<Evidence> evidence = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
             collect(head, capacity, scan, evidence);
             collect(0, head, scan, evidence);

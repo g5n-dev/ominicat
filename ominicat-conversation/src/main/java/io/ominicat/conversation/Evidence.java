@@ -16,8 +16,8 @@ public record Evidence(String speaker, long startMillis, long endMillis, String 
                 && Character.isLowSurrogate(text.charAt(start))) start++;
         if (end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))
                 && Character.isLowSurrogate(text.charAt(end))) end--;
-        String excerpt = (start > 0 ? "…" : "") + text.substring(start, end)
-                + (end < text.length() ? "…" : "");
+        String excerpt = start == 0 && end == text.length() ? text
+                : (start > 0 ? "…" : "") + text.substring(start, end) + (end < text.length() ? "…" : "");
         return new Evidence(turn.speaker(), turn.startMillis(), turn.endMillis(), excerpt, turn.segmentId(), turn.role());
     }
 }

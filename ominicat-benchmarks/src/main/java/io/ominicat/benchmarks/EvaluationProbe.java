@@ -31,7 +31,8 @@ public class EvaluationProbe implements FrameSink {
     private static final String QUESTION = "Hello, can I check the order and confirm pickup today?";
     private static final String STATEMENT = "Hello, I can check the order and confirm pickup today.";
     private static final String OTHER = "This is a secret customer request.";
-    @Param({"early", "late", "absent", "missing", "ratio", "turn-256", "turn-10000", "dense-10000", "repeat-10000"})
+    @Param({"early", "late", "absent", "missing", "ratio", "turn-256", "turn-10000", "dense-10000", "repeat-10000",
+            "wide-256", "wide-10000", "repeat-wide-256", "repeat-wide-10000"})
     public String scenario;
 
     private ConversationEvaluatorProcessor processor;
@@ -40,17 +41,18 @@ public class EvaluationProbe implements FrameSink {
     private Frame.Transcript[] ring;
     private long next;
     private boolean dense, repeat, late, missing;
+    private String[] wideRuleIds;
     private Frame expected;
     private EvaluationFrame evaluation;
 
     @Setup(Level.Trial) public void open() throws Exception {
         DeploymentProbe.verify(EvaluationProbe.class, ConversationEvaluatorProcessor.class);
-        int n = scenario.equals("turn-256") ? 256 : 10_000;
+        int n = scenario.endsWith("-256") ? 256 : 10_000;
         ring = new Frame.Transcript[n];
         dense = scenario.equals("dense-10000");
         late = scenario.equals("late");
         missing = scenario.equals("missing");
-        repeat = scenario.equals("repeat-10000");
+        repeat = scenario.startsWith("repeat-");
         List<PolicyRule> rules = new ArrayList<>();
         rules.add(PolicyRules.requiredPhrase("order", "ORDER"));
         if (dense) {
@@ -58,7 +60,15 @@ public class EvaluationProbe implements FrameSink {
                 rules.add(PolicyRules.requiredPhrase(word, word));
             }
         } else {
-            rules.add(PolicyRules.prohibitedPhrase("secret", "secret"));
+            if (scenario.contains("wide-")) {
+                wideRuleIds = new String[66];
+                wideRuleIds[0] = "order";
+                for (int i = 1; i <= 64; i++) {
+                    wideRuleIds[i] = "secret-" + i;
+                    rules.add(PolicyRules.prohibitedPhrase(wideRuleIds[i], "absent-" + i));
+                }
+                wideRuleIds[65] = "questions";
+            } else rules.add(PolicyRules.prohibitedPhrase("secret", "secret"));
             rules.add(PolicyRules.minimumQuestionRatio("questions", 0.5));
         }
         rule = switch (scenario) {
@@ -99,7 +109,7 @@ public class EvaluationProbe implements FrameSink {
         evaluation = null;
         processor.process(END, this);
         if (evaluation == null || expected != null || evaluation.score() != 1.0
-                || evaluation.results().size() != (dense ? 8 : 3)
+                || evaluation.results().size() != (dense ? 8 : wideRuleIds == null ? 3 : wideRuleIds.length)
                 || evaluation.retainedTurns() != ring.length || evaluation.evictedTurns() != next - ring.length) {
             throw new IllegalStateException("wrong boundary result");
         }
@@ -110,12 +120,18 @@ public class EvaluationProbe implements FrameSink {
                 || metrics.speakerSpeechMillis().get("caller") != ring.length * 4L) {
             throw new IllegalStateException("incorrect intervals");
         }
-        for (RuleResult result : evaluation.results()) check(result);
+        int index = 0;
+        for (RuleResult result : evaluation.results()) {
+            if (wideRuleIds != null && !wideRuleIds[index++].equals(result.ruleId())) {
+                throw new IllegalStateException("incorrect policy order");
+            }
+            check(result);
+        }
         return evaluation;
     }
 
     private void check(RuleResult result) {
-        int count = result.ruleId().equals("secret") ? 0 : late ? 1 : 8;
+        int count = result.ruleId().startsWith("secret") ? 0 : late ? 1 : 8;
         if (result.status() != RuleResult.Status.PASS || result.score() != 1.0 || result.evidence().size() != count) {
             throw new IllegalStateException("wrong rule outcome");
         }

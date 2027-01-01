@@ -17,6 +17,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
     private final boolean indexable;
     private boolean evaluated;
     private RollingEvaluation rolling;
+    private EvaluationFrame cachedReport;
 
     public ConversationEvaluatorProcessor(String targetSpeaker, List<PolicyRule> rules, int maxTurns,
                                            int maxTextChars, boolean evaluateOnTurnEnd, String policyVersion) {
@@ -46,7 +47,10 @@ public final class ConversationEvaluatorProcessor implements Processor {
     @Override
     public void process(Frame frame, FrameSink next) throws Exception {
         if (frame instanceof Frame.Transcript transcript) {
-            if (window.add(transcript) && rolling != null) rolling.advance();
+            if (window.add(transcript)) {
+                cachedReport = null;
+                if (rolling != null) rolling.advance();
+            }
         } else if (frame instanceof Frame.Control control
                 && (control.signal() == Frame.Signal.END
                 || evaluateOnTurnEnd && control.signal() == Frame.Signal.TURN_END)) {
@@ -56,6 +60,9 @@ public final class ConversationEvaluatorProcessor implements Processor {
     }
 
     public EvaluationFrame evaluate() throws Exception {
+        // Only the bounded, pure built-ins can share an immutable report. A custom
+        // rule still runs on every request, including two identical boundaries.
+        if (cachedReport != null) return cachedReport;
         // Pay no indexing cost for a one-shot evaluation.
         if (indexable && evaluated) {
             if (rolling == null) {
@@ -81,8 +88,10 @@ public final class ConversationEvaluatorProcessor implements Processor {
                 applicable++;
             }
         }
-        return new EvaluationFrame(policyVersion, targetSpeaker, applicable == 0 ? null : scoreSum / applicable,
+        var frame = new EvaluationFrame(policyVersion, targetSpeaker, applicable == 0 ? null : scoreSum / applicable,
                 results, metrics, retained, evicted);
+        if (indexable) cachedReport = frame;
+        return frame;
     }
 
     public ConversationSnapshot snapshot() {
@@ -92,6 +101,13 @@ public final class ConversationEvaluatorProcessor implements Processor {
     /** Restore a snapshot before processing resumes; callers must serialize access. */
     public void restore(ConversationSnapshot snapshot) {
         window.restore(snapshot);
+        discardIndex();
+    }
+
+    @Override public void close() { discardIndex(); }
+
+    private void discardIndex() {
+        cachedReport = null;
         rolling = null;
         evaluated = false;
     }
