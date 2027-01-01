@@ -1,40 +1,44 @@
 package io.ominicat.conversation;
 
 import java.util.ArrayList;
-import java.util.BitSet;
 import java.util.List;
 import java.util.function.ToIntFunction;
 
 /**
  * Session-local projection of committed turns for repeated built-in policy evaluations.
  * The window owns validation, deduplication and turn order. The index tracks rule
- * membership independently and remembers only the turn due to expire on the next commit.
+ * progress and remembers the turn due to expire on the next commit.
  */
 final class RollingEvaluation {
-    // At most 129 bit sets (the two 64-phrase configuration limits and one ratio).
+    // At most 129 cursors (the two 64-phrase configuration limits and one ratio).
     // Java callers may supply more rules. They keep the full evaluation contract.
     private static final int MAX_INDEXED_RULES = 129;
     private final String target;
     private final ConversationWindow window;
     private final int capacity;
     private Turn expiring;
-    private final List<Matches> rules;
-    private int head;
+    private final Matches[] rules;
+    private int removed;
     private int pending;
     private int selected;
     private int inversions;
     private OrderedIntervals intervals;
 
     static boolean supports(List<PolicyRule> rules) {
-        return !rules.isEmpty() && rules.size() <= MAX_INDEXED_RULES
-                && rules.stream().allMatch(PolicyRules.Indexed.class::isInstance);
+        if (rules.isEmpty() || rules.size() > MAX_INDEXED_RULES) return false;
+        for (PolicyRule rule : rules) {
+            if (!(rule instanceof PolicyRules.Indexed)) return false;
+        }
+        return true;
     }
 
     RollingEvaluation(String target, List<PolicyRule> rules, ConversationWindow window) {
         this.target = target;
         this.window = window;
         this.capacity = window.capacity();
-        this.rules = rules.stream().map(rule -> new Matches((PolicyRules.Indexed) rule)).toList();
+        this.rules = new Matches[rules.size()];
+        for (int i = 0; i < rules.size(); i++) this.rules[i] = new Matches((PolicyRules.Indexed) rules.get(i));
+        if (window.size() > 0) intervals = new OrderedIntervals();
         for (int i = 0; i < window.size(); i++) include(i);
         pending = window.size();
         if (window.size() == capacity) expiring = window.turn(0);
@@ -45,11 +49,11 @@ final class RollingEvaluation {
         if (expiring != null) {
             if (expiring.speaker().equals(target)) {
                 selected--;
-                for (Matches matches : rules) matches.expire(expiring.segmentId());
+                for (Matches matches : rules) matches.expire(expiring);
             }
             if (window.size() > 1 && !OrderedIntervals.follows(expiring, window.turn(0))) inversions--;
             if (intervals != null) intervals.remove(expiring);
-            if (++head == capacity) head = 0;
+            removed = Math.min(capacity, removed + 1);
         }
         include(window.size() - 1);
         if (window.size() == capacity) expiring = window.turn(0);
@@ -67,9 +71,10 @@ final class RollingEvaluation {
     }
 
     List<RuleResult> evaluate() {
-        List<RuleResult> results = new ArrayList<>(rules.size());
+        List<RuleResult> results = new ArrayList<>(rules.length);
         for (Matches matches : rules) results.add(matches.evaluate());
         pending = 0;
+        removed = 0;
         return results;
     }
 
@@ -84,35 +89,48 @@ final class RollingEvaluation {
         return intervals.metrics(window.turn(0).startMillis());
     }
 
-    // Only bit positions rotate here. Logical turn indices always start at zero.
-    private int slot(int relative) {
-        int slot = head + relative;
-        return slot < capacity ? slot : slot - capacity;
-    }
-
     private final class Matches {
         private final PolicyRules.Indexed rule;
-        private final BitSet hits = new BitSet();
+        private final boolean countAll;
         private List<Evidence> excerpts;
-        private int lastCited;
+        // The length of the prefix searched for evidence at the last evaluation.
+        // It stops at the eighth hit even when the window has thousands of turns.
+        private int searched;
+        private int hits;
         private int lastSelected;
         private int lastCount;
         private RuleResult cached;
 
-        private Matches(PolicyRules.Indexed rule) { this.rule = rule; }
+        private Matches(PolicyRules.Indexed rule) {
+            this.rule = rule;
+            countAll = rule.needsAllMatches();
+        }
 
         private RuleResult evaluate() {
             ToIntFunction<String> scan = rule.scanner();
             int size = window.size();
-            // Unobserved appends can wrap more than once. Refresh only surviving slots.
-            for (int i = size - pending; i < size; i++) {
-                int slot = slot(i);
-                Turn turn = window.turn(i);
-                hits.set(slot, turn.speaker().equals(target) && scan.applyAsInt(turn.text()) >= 0);
+            searched = Math.max(0, searched - removed);
+            int firstNew = size - pending;
+            while (searched < size && (excerpts == null || excerpts.size() < PolicyRules.MAX_EVIDENCE)) {
+                Turn turn = window.turn(searched++);
+                if (!turn.speaker().equals(target)) continue;
+                int position = scan.applyAsInt(turn.text());
+                if (position < 0) continue;
+                if (countAll && searched > firstNew) hits++;
+                if (excerpts == null) excerpts = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
+                excerpts.add(Evidence.around(turn, position));
+                cached = null;
             }
-            if (!hits.isEmpty()) fill(scan);
+            // Questions beyond the evidence limit still affect the ratio.
+            // The loop above already counted new turns before the cursor.
+            if (countAll) {
+                for (int i = Math.max(searched, firstNew); i < size; i++) {
+                    Turn turn = window.turn(i);
+                    if (turn.speaker().equals(target) && scan.applyAsInt(turn.text()) >= 0) hits++;
+                }
+            }
             List<Evidence> evidence = excerpts == null ? List.of() : excerpts;
-            int count = rule.needsAllMatches() ? hits.cardinality() : evidence.size();
+            int count = countAll ? hits : evidence.size();
             if (cached == null || lastSelected != selected || lastCount != count) {
                 cached = rule.result(selected, count, evidence);
                 lastSelected = selected;
@@ -121,37 +139,13 @@ final class RollingEvaluation {
             return cached;
         }
 
-        // Evidence is always a prefix of the matches in commit order. Only its
-        // first item can leave on a single eviction. Drop it even between reports.
-        private void expire(String segmentId) {
-            if (excerpts != null && !excerpts.isEmpty() && excerpts.get(0).segmentId().equals(segmentId)) {
+        // Once the entire window is pending, even the oldest turn is uncounted.
+        // Drop expired excerpts immediately even if no new report is requested.
+        private void expire(Turn turn) {
+            if (countAll && pending < capacity && hits > 0 && rule.scanner().applyAsInt(turn.text()) >= 0) hits--;
+            if (excerpts != null && !excerpts.isEmpty() && excerpts.get(0).segmentId().equals(turn.segmentId())) {
                 excerpts.remove(0);
                 cached = null;
-            }
-        }
-
-        private void fill(ToIntFunction<String> scan) {
-            if (excerpts == null) excerpts = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
-            if (excerpts.size() == PolicyRules.MAX_EVIDENCE) return;
-            // Continue after the last surviving excerpt. A wrapped second range
-            // before head contains the newest commits, in ascending slot order.
-            boolean first = excerpts.isEmpty();
-            int start = first ? head : lastCited + 1;
-            if (first || lastCited >= head) {
-                collect(start, capacity, scan);
-                start = 0;
-            }
-            collect(start, head, scan);
-        }
-
-        private void collect(int start, int end, ToIntFunction<String> scan) {
-            if (start == end || excerpts.size() == PolicyRules.MAX_EVIDENCE) return;
-            for (int i = hits.nextSetBit(start); i >= 0 && i < end; i = hits.nextSetBit(i + 1)) {
-                Turn turn = window.turn(i >= head ? i - head : i + capacity - head);
-                excerpts.add(Evidence.around(turn, scan.applyAsInt(turn.text())));
-                lastCited = i;
-                cached = null;
-                if (excerpts.size() == PolicyRules.MAX_EVIDENCE) return;
             }
         }
     }

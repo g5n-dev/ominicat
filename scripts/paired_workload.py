@@ -284,6 +284,10 @@ WORKLOADS['inbox'] = dict(WORKLOADS['routing'], scenarios=WORKLOADS['routing']['
                           shared=[CORE + name + '.java' for name in (
                               'Pipeline', 'EnvelopeProcessor', 'Frame', 'WorkerThreads', 'SynchronousSink')])
 # Hold the FIFO implementation fixed for the incremental release and callback comparisons.
+WORKLOADS['policy-start'] = dict(WORKLOADS['excerpts'],
+    scenarios=['one-live-256', 'one-turn-256', 'one-turn-10000', 'one-dense-10000', 'one-wide-10000', 'one-excerpt-10000',
+               'two-live-256', 'two-turn-256', 'two-turn-10000', 'two-dense-10000', 'two-wide-10000', 'two-excerpt-10000'])
+WORKLOADS['policy-next'] = dict(WORKLOADS['excerpts'])
 WORKLOADS['release'] = dict(WORKLOADS['cancel-cycle'],
                             shared=[*WORKLOADS['cancel-cycle']['shared'], CORE + 'SessionQueue.java'])
 WORKLOADS['callback'] = dict(WORKLOADS['inbox'], scenarios=['raw-session-4', 'raw-async-4', 'envelope-async-4'],

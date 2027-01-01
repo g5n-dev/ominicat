@@ -2967,6 +2967,63 @@ python3 scripts/paired_workload.py reports/local/excerpts.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/moving-excerpts-2027-01-01/paired.json
 ```
 
+## First and later policy evaluations
+
+With `evaluateOnTurnEnd` and only the supported built-in rules, the evaluator can stop each search after eight excerpts. It remembers the length of the examined prefix and moves it back by the number of evictions since the last report, capped at the window size. A separate question count covers every retained turn by the target, including matches beyond those eight. Old excerpts leave at eviction. Each rule needs fixed state plus the bounded excerpts. Eligible sessions use this path on the first report. Custom rules continue to receive full snapshots.
+
+Baseline `0c4c6f4` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/first-boundaries-2027-01-01/paired.json) and [second fixture](../reports/performance-audit/later-boundaries-2027-01-01/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one-live-256` | 454.26 [446.60–460.38] | 428.72 [409.13–446.90] | 1.06× [1.03–1.09] | 2240.01 → 2160.01 |
+| `one-turn-256` | 22849.02 [20354.74–32322.45] | 20742.07 [20199.70–21908.66] | 1.10× [1.00–1.28] | 64438.91 → 62464.24 |
+| `one-turn-10000` | 847318.51 [822825.56–858130.54] | 855959.70 [789187.61–889601.13] | 0.99× [0.95–1.02] | 2400027.49 → 2320040.94 |
+| `one-dense-10000` | 639124.60 [596010.46–728599.38] | 647173.67 [592250.04–685133.48] | 0.99× [0.92–1.06] | 2403888.42 → 2324351.41 |
+| `one-wide-10000` | 7589551.96 [7558706.65–7617834.90] | 8261249.20 [8237199.94–8297335.76] | 0.92× [0.92–0.92] | 2413472.95 → 2334232.54 |
+| `one-excerpt-10000` | 636620.79 [630278.91–647718.27] | 717841.31 [633895.69–854738.62] | 0.89× [0.84–0.98] | 2426543.53 → 2347016.36 |
+| `two-live-256` | 1073.99 [981.39–1171.87] | 650.95 [643.04–661.65] | 1.65× [1.56–1.72] | 4589.35 → 2849.34 |
+| `two-turn-256` | 33964.73 [33395.92–35072.08] | 20463.44 [20065.41–20637.92] | 1.66× [1.63–1.68] | 67960.40 → 63088.24 |
+| `two-turn-10000` | 1279678.50 [1238788.83–1308783.20] | 908590.42 [843453.67–979194.08] | 1.41× [1.35–1.47] | 2411829.66 → 2320633.31 |
+| `two-dense-10000` | 1779073.73 [1724299.68–1804567.75] | 642137.75 [606573.77–709245.27] | 2.77× [2.64–2.85] | 2445668.79 → 2324999.55 |
+| `two-wide-10000` | 15928204.77 [15839695.13–16008589.91] | 8261319.99 [8193975.76–8322685.92] | 1.93× [1.92–1.94] | 2442561.80 → 2335680.36 |
+| `two-excerpt-10000` | 16962020.86 [16676643.01–17164949.44] | 746720.66 [618535.27–856374.68] | 22.96× [20.06–25.84] | 2491424.47 → 2347666.94 |
+
+`EvaluationProbe` runs on a warmed JVM. Each `one` or `two` operation includes a fresh evaluator, all commits, the first one or two reports with a new transcript per report, the output checks and close. Rules are prebuilt. `live` starts empty with capacity 256. Other cases also fill the entire window before adding new turns. `turn` has a required phrase, a prohibited phrase and a question ratio. `wide` has 64 absent prohibited phrases. `dense` and `excerpt` have eight frequent required phrases. The latter adds 4096 prefix characters to every target utterance. A single fresh turn measured 1.06× [1.03–1.09] with 2240 → 2160 B/op, and two measured 1.65× [1.56–1.72]. Two reports including prefill measured 1.93× [1.92–1.94] for the wide policy and 22.96× [20.06–25.84] for longer transcripts with 2433 → 2293 KiB/op. The largest mean increase was 12.8% in `one-excerpt-10000`. The next table measures steady operation after prefill.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `turn-256` | 440.91 [410.55–478.26] | 394.89 [377.42–441.29] | 1.12× [1.08–1.15] | 898.01 → 887.34 |
+| `turn-10000` | 540.47 [483.13–583.39] | 464.89 [447.15–481.71] | 1.16× [1.10–1.27] | 931.01 → 914.01 |
+| `dense-256` | 1172.62 [1135.00–1194.46] | 885.40 [862.96–925.94] | 1.32× [1.30–1.35] | 1973.35 → 1957.34 |
+| `dense-10000` | 1155.28 [1082.51–1280.28] | 980.27 [939.02–1077.98] | 1.18× [1.10–1.25] | 1978.68 → 1962.68 |
+| `wide-256` | 2245.80 [2118.40–2435.37] | 2105.69 [2027.07–2391.25] | 1.07× [1.02–1.12] | 1649.95 → 1634.44 |
+| `wide-10000` | 2277.00 [2246.74–2316.75] | 2108.61 [2061.07–2224.51] | 1.08× [1.06–1.10] | 1623.25 → 1637.84 |
+| `excerpt-256` | 5433.55 [5371.06–5633.95] | 3527.34 [3505.06–3554.40] | 1.54× [1.53–1.56] | 3386.39 → 3388.80 |
+| `excerpt-10000` | 5591.52 [5300.43–6602.20] | 3613.98 [3575.46–3658.60] | 1.55× [1.48–1.66] | 3360.07 → 3361.35 |
+| `repeat-wide-256` | 455.20 [454.32–456.17] | 455.63 [453.87–461.19] | 1.00× [0.99–1.00] | 0.01 → 0.01 |
+
+The steady cases include one new transcript and eviction per operation except `repeat-wide-256`, which repeats an unchanged boundary. The ordinary 256-turn case measured 1.12× [1.08–1.15], the 10000-turn wide case 1.08× [1.06–1.10] and long excerpts at 10000 turns 1.55× [1.48–1.66]. The largest mean increase was 0.1% in `repeat-wide-256`. Both groups exclude WebSocket transport and model calls.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `two-excerpt-10000` | A | `LiteralSearch$Ascii.applyAsInt` (356) | `Frame$Transcript` | 4 | 6.61 |
+| `two-excerpt-10000` | B | `ConversationWindow.add` (137) | `HashMap$Node` | 43 | 54.17 |
+| `wide-10000` | A | `String.startsWith` (96) | `Object[]` | 13 | 23.74 |
+| `wide-10000` | B | `RollingEvaluation$Matches.evaluate` (102) | `Object[]` | 13 | 24.64 |
+
+```sh
+git worktree add --detach reports/local/policy-start-base 0c4c6f448b1d5b6dcbd1b0498205c6156e930f71
+(cd reports/local/policy-start-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in policy-start policy-next; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/policy-start-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/first-boundaries-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/later-boundaries-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
