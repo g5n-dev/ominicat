@@ -13,6 +13,46 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class UnorderedIntervalsTest {
+    @Test void allWindowEndpointsCanCoincideAtTheMaximumTimestamp() {
+        int capacity = ConversationWindow.MAX_TURNS;
+        assertTrue(capacity <= Short.MAX_VALUE / 2);
+        var index = new IntervalCoverage();
+        var point = turn(0, "a", Long.MAX_VALUE, Long.MAX_VALUE);
+        for (int i = 0; i < capacity; i++) index.add(point);
+        assertEquals(0, index.speech());
+        assertEquals(0, index.duration());
+        for (int i = 0; i < capacity - 1; i++) index.remove(point);
+        assertFalse(index.isEmpty());
+        var full = turn(1, "a", 0, Long.MAX_VALUE);
+        for (int i = 0; i < capacity - 1; i++) index.add(full);
+        assertEquals(Long.MAX_VALUE, index.speech());
+        index.remove(point);
+        for (int i = 0; i < capacity - 1; i++) index.remove(full);
+        assertTrue(index.isEmpty());
+        assertEquals(0, index.speech());
+    }
+
+    @Test void oneSpeakerCanLeaveAndReturnWithMoreThanOneTurn() {
+        var index = new UnorderedIntervals();
+        var single = turn(1, "a", 4, 10);
+        var second = turn(2, "a", 2, 7);
+        var other = turn(3, "b", 6, 8);
+        index.add(other);
+        for (int i = 0; i < 16; i++) {
+            index.add(single);
+            check(index.metrics(), List.of(single, other), 0);
+            if (i % 2 == 0) {
+                index.add(second);
+                check(index.metrics(), List.of(single, second, other), 0);
+                index.remove(second);
+            }
+            index.remove(single);
+            check(index.metrics(), List.of(other), 0);
+        }
+        index.remove(other);
+        check(index.metrics(), List.of(), 0);
+    }
+
     @Test void additionsAndArbitraryDeletionsMatchIndependentMillisecondCoverage() {
         var rand = new Random(521037);
         for (long origin : List.of(0L, Long.MAX_VALUE - 1024)) {

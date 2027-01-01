@@ -633,6 +633,12 @@ In the first 108 JVMs, 9216 new connections and 245760 interrupt exchanges, a si
 
 Java 17 coverage and SBOM passed 833 tests with 512 stress seeds. Java 21 passed 57 focused tests. Checks cover independent millisecond occupancy, arbitrary removals, maximum timestamps, empty intervals, restore, ring wraps, partial backfill, tied starts, skipped reports and recovery of chronological order.
 
+## Space used by the duration index
+
+[Compact endpoint storage](performance-audit.md#space-used-by-the-duration-index) delays allocation for single-turn speakers and stores both counts together. After 64 reports on 10000 turns, extra live heap measured 1426584 → 1126416 B (−21.0%) for two speakers and 5338824 → 1348784 B (−74.7%) for one per turn. Moving evaluation in the latter measured 1.00× [0.94–1.04] with 521134 → 520734 B/op.
+
+Java 17 coverage and SBOM passed 835 tests and 512 stress seeds. Java 21 passed 59 focused tests. The maximum-size fixture puts all endpoints at the largest timestamp and removes them one by one. It also bounds both short fields against the configured window limit.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

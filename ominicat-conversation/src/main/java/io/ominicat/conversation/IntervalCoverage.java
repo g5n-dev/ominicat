@@ -12,17 +12,37 @@ import java.util.Arrays;
 final class IntervalCoverage {
     private Node root;
 
-    void add(Turn turn) { change(turn, 1); }
-    void remove(Turn turn) { change(turn, -1); }
+    // Keep the immutable first turn until a second one requires a tree.
+    private Turn single;
+
+    void add(Turn turn) {
+        if (root == null) {
+            if (single == null) {
+                single = turn;
+                return;
+            }
+            change(single, 1);
+            single = null;
+        }
+        change(turn, 1);
+    }
+
+    void remove(Turn turn) {
+        if (single != null) single = null;
+        else change(turn, -1);
+    }
 
     private void change(Turn turn, int direction) {
         root = update(root, turn.startMillis(), direction, direction);
         root = update(root, turn.endMillis(), -direction, direction);
     }
 
-    boolean isEmpty() { return root == null; }
-    long duration() { return root == null ? 0 : root.last - root.first; }
-    long speech() { return root == null ? 0 : duration() - root.minimumMillis; }
+    boolean isEmpty() { return root == null && single == null; }
+    long duration() {
+        if (single != null) return single.endMillis() - single.startMillis();
+        return root == null ? 0 : root.last - root.first;
+    }
+    long speech() { return root == null ? duration() : duration() - root.minimumMillis; }
 
     private static Node update(Node node, long time, int delta, int references) {
         if (node == null) return new Leaf().update(time, delta, references);
@@ -90,8 +110,9 @@ final class IntervalCoverage {
         static final int CAPACITY = 16;
         int size;
         final long[] times = new long[CAPACITY + 1];
-        final int[] deltas = new int[CAPACITY + 1];
-        final int[] counts = new int[CAPACITY + 1];
+        // Each timestamp has a depth delta and a reference count. Even if
+        // the entire window has a single timestamp, both fit in signed shorts.
+        final short[] sweep = new short[2 * (CAPACITY + 1)];
 
         Node update(long time, int delta, int references) {
             int i = Arrays.binarySearch(times, 0, size, time);
@@ -100,14 +121,14 @@ final class IntervalCoverage {
                 copy(i, this, i + 1, size - i);
                 size++;
                 times[i] = time;
-                deltas[i] = delta;
-                counts[i] = references;
+                sweep[2 * i] = (short) delta;
+                sweep[2 * i + 1] = (short) references;
             } else {
-                deltas[i] += delta;
+                sweep[2 * i] += delta;
                 // Net zero does not imply absence. A tie or a zero-length turn
                 // can still set the first or last endpoint of the window.
-                counts[i] += references;
-                if (counts[i] == 0) {
+                sweep[2 * i + 1] += references;
+                if (sweep[2 * i + 1] == 0) {
                     if (--size == 0) return null;
                     copy(i + 1, this, i, size - i);
                 }
@@ -131,8 +152,7 @@ final class IntervalCoverage {
         void copy(int from, Leaf other, int to, int length) {
             if (length == 0) return;
             System.arraycopy(times, from, other.times, to, length);
-            System.arraycopy(deltas, from, other.deltas, to, length);
-            System.arraycopy(counts, from, other.counts, to, length);
+            System.arraycopy(sweep, 2 * from, other.sweep, 2 * to, 2 * length);
         }
 
         void refresh() {
@@ -141,7 +161,7 @@ final class IntervalCoverage {
             minimumMillis = minimum = sum = 0;
             for (int i = 0; i < size; i++) {
                 if (i > 0 && sum == minimum) minimumMillis += times[i] - times[i - 1];
-                sum += deltas[i];
+                sum += sweep[2 * i];
                 if (sum < minimum) {
                     minimum = sum;
                     minimumMillis = 0;
