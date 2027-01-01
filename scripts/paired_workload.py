@@ -240,6 +240,16 @@ WORKLOADS['delivery-asr'] = dict(fixture='TranscriptionUploadProbe', method='sub
                                  scenarios=['post-short', 'post-long'],
                                  shared=[*WORKLOADS['upload']['shared'], BODY + 'PcmUtterance.java',
                                          BODY + 'PublisherInputStream.java', BODY + 'BodyDeadline.java'])
+WORKLOADS['media-write'] = dict(
+    fixture='WireEncodeProbe', method='message', parameter='scenario',
+    scenarios=['text', 'transcript', 'audio-640', 'audio-960',
+               'audio-480', 'audio-1920', 'audio-3840', 'audio-4800', 'audio-7680',
+               'audio-32k', 'image-64k', 'image-studio',
+               'envelope', 'text-envelope', 'envelope-960', 'escaped-stream', 'reject-64k', 'reject-stream', 'reject-mime', 'reject-role',
+               'reject-both', 'reject-expanded'],
+    variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
+    shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'PlainText.java', CORE + 'Frame.java',
+            CORE + 'FrameEnvelope.java'], added=[TRANSPORT + 'MediaOutput.java', TRANSPORT + 'MediaBytes.java'])
 WORKLOADS['text-count'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario',
     scenarios=['text', 'bilingual', 'unicode', 'ascii-64k', 'cjk-64k', 'prose-64k', 'capital-64k',

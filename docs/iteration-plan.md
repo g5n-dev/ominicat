@@ -505,6 +505,12 @@ Java 17 coverage and SBOM passed 745 tests and 512 stress seeds. Java 21 passed 
 
 [WebSocket endpoint lifetime](performance-audit.md#websocket-endpoint-lifetime) confines upgraded channel callbacks to `WebSocketEndpoint`. A retired handler no longer keeps the closed HTTP listener alive in a weak-reference test. The 48 JVM control measured 0.96× and 1.00× for one and sixteen stages with a sixteen-stage P99 of 1464.11 → 1914.68 µs. Java 17 coverage and SBOM passed 746 tests with 512 stress seeds. Java 21 passed 138 targeted tests. The extended check over 49152 measured sessions recorded 325.20 → 327.17 µs on average and 572.01 → 591.70 µs at P99. Combining both orders gives 584.93 → 587.99 µs for the extended P99.
 
+## Bounded media output
+
+[Bounded media output](performance-audit.md#bounded-media-output) checks stream, MIME and transcript metadata before allocating payloads. Netty owns successful frames. The encoder releases partial buffers after overflow or failure. Across 264 JMH forks a 600000-byte image measured 4.15× [4.13–4.18] with 1455 → 783 KiB/op, and a 960-byte speech packet measured 2.43× [2.37–2.51]. The very large ratios for preflight rejection apply only to invalid output.
+
+Java 17 coverage and SBOM passed 750 tests with 512 stress seeds. Java 21 passed 100 focused tests. Controls cover exact and one-byte-short limits, block and padding edges, surrogate fallback, escaped labels, read-only snapshots, envelope order and socket cleanup.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

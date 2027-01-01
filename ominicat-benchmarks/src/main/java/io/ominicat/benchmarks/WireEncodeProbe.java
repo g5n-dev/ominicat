@@ -26,7 +26,9 @@ import org.openjdk.jmh.annotations.TearDown;
 public class WireEncodeProbe {
     @Param({"text", "bilingual", "unicode", "audio-640", "audio-32k", "image-64k", "envelope", "reject-64k", "transcript", "reject-text",
             "ascii-64k", "cjk-64k", "text-envelope", "reject-utf8", "prose-64k", "capital-64k", "latin-64k",
-            "mixed-64k", "emoji-64k", "escape-last"})
+            "mixed-64k", "emoji-64k", "escape-last", "audio-960",
+            "audio-480", "audio-1920", "audio-3840", "audio-4800", "audio-7680", "image-studio", "envelope-960",
+            "escaped-stream", "reject-stream", "reject-role", "reject-mime", "reject-expanded", "reject-both"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
     private Frame frame;
@@ -75,6 +77,20 @@ public class WireEncodeProbe {
             case "bilingual" -> new Frame.Text("Ready 准备好了 🌏");
             case "text" -> new Frame.Text("A short message");
             case "unicode" -> new Frame.Text("混合 😀\n café \"".repeat(64));
+            case "audio-480" -> new Frame.Audio(payload(480), 24000, 1, "speech", 240);
+            case "audio-1920" -> new Frame.Audio(payload(1920), 24000, 1, "speech", 240);
+            case "audio-3840" -> new Frame.Audio(payload(3840), 24000, 1, "speech", 240);
+            case "audio-4800" -> new Frame.Audio(payload(4800), 24000, 1, "speech", 240);
+            case "audio-7680" -> new Frame.Audio(payload(7680), 24000, 1, "speech", 240);
+            case "audio-960" -> speech("speech");
+            case "envelope-960" -> new FrameEnvelope(speech("speech"), "message", "s", "turn", "c", "cause", 10, 15, 20);
+            case "escaped-stream" -> speech("左右\n\\\"".repeat(200));
+            case "image-studio" -> new Frame.Image(payload(600_000), "image/jpeg");
+            case "reject-stream" -> new Frame.Audio(payload(640), 16000, 1, "s".repeat(65_536), 0);
+            case "reject-mime" -> new Frame.Image(payload(640), "image/" + "i".repeat(65_536));
+            case "reject-role" -> new Frame.Transcript("ok", "s", 10, 11, true, 0.8, "segment", 3, "a".repeat(65_536));
+            case "reject-expanded" -> new Frame.Audio(payload(640), 16000, 1, "声".repeat(130), 20);
+            case "reject-both" -> new Frame.Audio(payload(640), 16000, 1, "s".repeat(200), 0);
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
             case "audio-32k" -> new Frame.Audio(payload(32768), 48000, 2, "track", 128);
             case "image-64k", "reject-64k" -> new Frame.Image(payload(65536), "image/png");
@@ -83,9 +99,17 @@ public class WireEncodeProbe {
         };
         String baseline = (String) asString.invokeExact(frame);
         int size = (int) bytes.invokeExact((CharSequence) baseline);
-        limit = scenario.startsWith("reject-") ? 1024 : size;
+        limit = switch (scenario) {
+            case "audio-960", "audio-480", "audio-1920", "audio-3840", "audio-4800", "audio-7680",
+                    "envelope-960", "image-studio", "escaped-stream" -> 1_048_576;
+            default -> scenario.startsWith("reject-") ? 1024 : size;
+        };
         expected = size > limit ? null : (Object) create.invokeExact(baseline);
         message();
+    }
+
+    private static Frame.Audio speech(String id) {
+        return new Frame.Audio(payload(960), 24000, 1, id, 240);
     }
 
     private static ByteBuffer payload(int size) {
