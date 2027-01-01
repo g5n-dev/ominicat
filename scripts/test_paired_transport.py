@@ -17,6 +17,7 @@ ARCHIVES = {
     'speech-pcm': 'synthesis-frames-2027-01-01',
     'runtime-view': 'runtime-snapshot-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
+    'capacity': 'capacity-2027-01-01',
 }
 
 
@@ -56,6 +57,27 @@ class TransportEvidenceTest(unittest.TestCase):
         self.assertEqual({trial.TRANSPORT + 'ServerMetrics.java'}, set(b) - set(a))
         self.assertEqual({trial.SERVER, trial.TRANSPORT + 'OminiCatServer.java'},
                          {name for name in a if a[name] != b[name]})
+
+    def test_server_capacity_uses_existing_session_controls(self):
+        data = self.matrix_metadata('capacity')
+        a, b = (data['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.TRANSPORT + 'ServerCapacity.java'}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'OminiCatServer.java'},
+                         {name for name in a if a[name] != b[name]})
+
+    def test_capacity_tail_reuses_the_short_trial_artifacts(self):
+        short = self.matrix_metadata('capacity')
+        self.assertEqual(short, self.matrix_metadata('capacity', 'capacity-repeat-2027-01-01'))
+        same = self.matrix_metadata('idle-tail', 'capacity-tail-2027-01-01')
+        for label in ('capacity-steady2', 'capacity-steady3'):
+            self.assertEqual(same, self.matrix_metadata('idle-tail', f'{label}-2027-01-01'))
+        for field in ('host', 'javaArgs', 'compiled'):
+            self.assertEqual(short[field], same[field])
+        self.assertEqual(short['hashes']['fixture'], same['hashes']['fixture'])
+        for side in 'AB':
+            # The extended session workload pins a subset of the short trial sources.
+            for path, digest in same['hashes'][side].items():
+                self.assertEqual(short['hashes'][side][path], digest)
 
     def test_close_rechecks_hold_settings_and_all_artifacts_constant(self):
         for label in ('drain-completion', 'inbound-idle', 'inbound-idle-tail', 'ordered-idle', 'ordered-idle-tail'):

@@ -478,6 +478,15 @@ Java 17 coverage and SBOM passed 722 tests with 512 stress seeds. Java 21 passed
 
 [WebSocket timeout counters](performance-audit.md#websocket-timeout-counters) distinguish initialization, idle, reset and drain expiry. Only the winning close records an expiry. The listener counters share a single owner across Prometheus and Studio. The 48 JVM control measured 0.99× and 0.99× for one and sixteen stages with a sixteen-stage P99 of 1830.47 → 1516.06 µs. Java 17 coverage and SBOM passed 723 tests with 512 stress seeds. Java 21 passed 128 targeted tests.
 
+## WebSocket capacity ownership
+
+[WebSocket capacity ownership](performance-audit.md#websocket-capacity-ownership) keeps TCP, upgrade, worker and write accounting in `ServerCapacity`. One session slot is released after socket shutdown and cleanup, including abandoned handshakes. The 48 JVM control measured 0.98× and 0.99× for one and sixteen stages with a sixteen-stage P99 of 1542.85 → 1911.81 µs. Java 17 coverage and SBOM passed 727 tests with 512 stress seeds. Java 21 passed 132 targeted tests.
+
+The 48-JVM repeat and 12-JVM extended check used identical builds. With 4096 samples per process, sixteen-stage P99 measured 570.77 → 640.92 µs and total time measured 0.99×.
+
+Across all three extended runs (36 JVMs, nine paired blocks), mean time was 333.38 → 334.77 µs, P99 569.22 → 597.37 µs. The short tail regression remains recorded.
+
+
 ## Ready queue
 
 ### Temporal and annotation semantics

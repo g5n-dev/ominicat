@@ -2307,6 +2307,66 @@ python3 scripts/paired_transport.py reports/local/timeout-counts.json --base rep
 python3 scripts/paired_transport.py reports/performance-audit/timeout-counts-2027-01-01/paired.json
 ```
 
+## WebSocket capacity ownership
+
+The [48 process summaries and artifact fingerprints](../reports/performance-audit/capacity-2027-01-01/paired.json) compare `f02c9b2` (A) with the extracted connection and session reservations (B). Both run with `drainTimeoutSeconds: 10`. Each `SessionRoundTrip` operation opens one TCP connection, upgrades to WebSocket, verifies a ping and pong, text echo, `end`, close code `1000`, resource counters returning to zero and exactly one close per processor. The fixture waits 25 µs between resource polls. The numbered cases count pass-through stages. In `delay`, one factory sleeps for 5 ms. The first table covers complete calls, the second stops at the first verified pong. Both clocks include connection setup.
+
+These timings cover normal sessions. Separate tests close sockets before and after worker cleanup, race both events for 512 rounds, reject late worker starts and keep outstanding write credits separate across sessions. The reservation monitor never enters a processor, timer or transport callback.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server startup.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 784.01 [774.92–799.16] | 802.51 [782.56–833.13] | 0.98 [0.96–0.99] | 768.31 → 770.81 | 1423.49 → 1524.17 | 1985.61 → 2028.42 | 43.38 → 43.34 | 47.31 → 46.73 |
+| `four` | 797.21 [779.95–814.76] | 801.17 [786.65–818.96] | 1.00 [0.97–1.02] | 773.65 → 781.34 | 1487.83 → 1653.56 | 2038.43 → 2015.12 | 43.89 → 43.83 | 47.61 → 46.84 |
+| `sixteen` | 794.55 [763.11–817.40] | 806.54 [774.75–826.77] | 0.99 [0.96–1.00] | 781.38 → 772.19 | 1542.85 → 1911.81 | 2088.52 → 2131.58 | 46.06 → 45.99 | 46.98 → 46.60 |
+| `delay` | 9125.64 [8955.18–9300.85] | 9053.34 [8943.80–9128.14] | 1.01 [1.00–1.01] | 8788.83 → 8763.68 | 12280.81 → 12032.60 | 5019.45 → 5015.33 | 43.40 → 43.35 | 52.06 → 51.87 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 518.34 [507.64–532.50] | 536.60 [521.99–558.48] | 0.97 [0.95–0.98] | 934.17 → 1106.50 |
+| `four` | 534.34 [520.77–551.78] | 538.66 [525.45–550.54] | 0.99 [0.97–1.01] | 1026.02 → 1289.15 |
+| `sixteen` | 530.28 [506.44–548.01] | 537.17 [513.14–551.51] | 0.99 [0.95–1.01] | 1101.99 → 1104.62 |
+| `delay` | 1396.26 [1303.00–1478.23] | 1387.64 [1326.42–1453.08] | 1.01 [0.99–1.02] | 4118.56 → 4300.07 |
+
+Full calls measured 0.98× for one stage, 0.99× for sixteen, and 1.01× with the factory delay. At sixteen stages the mean of per-process P99 values changed from 1542.85 → 1911.81 µs. This comparison includes both peers. It does not time requests on a live network.
+
+```sh
+git worktree add --detach reports/local/capacity-base f02c9b24ee47f17c71ad356ddc2e97cb05cc0cf1
+(cd reports/local/capacity-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/capacity.json --base reports/local/capacity-base --collect capacity
+python3 scripts/paired_transport.py reports/performance-audit/capacity-2027-01-01/paired.json
+```
+
+The short sixteen-stage P99 increased in the first comparison. A [full repeat](../reports/performance-audit/capacity-repeat-2027-01-01/paired.json) kept every setting, followed by an [extended sixteen-stage run](../reports/performance-audit/capacity-tail-2027-01-01/paired.json) with 512 warmups and 4096 measured connections per JVM. The same artifacts and compiled client cover both checks. The extended workload uses the same 10 s drain clock. Only the warmup and sample counts change for the matched case. P99 values are means of per-process P99s. P99 ratios use three paired blocks.
+
+| Check | A µs | B µs | A/B | P99 µs | P99 A/B | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one-repeat` | 792.73 [777.70–801.48] | 796.91 [789.16–811.84] | 0.99 [0.98–1.01] | 1526.80 → 1563.62 | 0.98 [0.92–1.08] | 1026.84 → 1151.42 | 2027.09 → 2011.85 | 43.38 → 43.35 |
+| `four-repeat` | 827.91 [779.14–995.29] | 796.41 [776.18–835.84] | 1.04 [0.98–1.15] | 1655.82 → 1582.55 | 1.05 [0.88–1.32] | 1059.67 → 1112.51 | 2085.73 → 2046.08 | 43.90 → 43.89 |
+| `sixteen-repeat` | 781.63 [773.88–795.37] | 800.70 [781.08–819.42] | 0.98 [0.97–0.99] | 1419.58 → 1922.38 | 0.76 [0.60–0.97] | 947.31 → 1468.14 | 2038.09 → 2096.47 | 46.05 → 46.01 |
+| `delay-repeat` | 9030.89 [8846.29–9240.07] | 8995.83 [8702.36–9341.30] | 1.00 [0.99–1.02] | 12101.74 → 12472.44 | 0.97 [0.95–1.00] | 3679.43 → 3958.27 | 4903.28 → 4929.79 | 43.38 → 43.35 |
+| `sixteen-extended` | 326.77 [321.74–344.42] | 331.17 [313.16–373.97] | 0.99 [0.91–1.06] | 570.77 → 640.92 | 0.93 [0.68–1.15] | 379.12 → 430.94 | 991.47 → 949.06 | 45.57 → 45.51 |
+
+The short repeat also has a higher sixteen-stage P99 at pong, before text or end is sent. With 192 observations P99 is the second slowest exchange. The extended P99 ratios span both sides of one and the mean tail cost is still higher. Allow for that cost when choosing a session budget. These results do not establish a speedup or isolate lock time. Separate JFR runs sampled fewer than ten CPU leaves per side. Byte arrays led the allocation weights and two collections per side accounted for 3.78 and 3.32 ms of pauses. Those profiles include startup and the client.
+
+```sh
+python3 scripts/paired_transport.py reports/local/capacity-repeat.json --base reports/local/capacity-base --collect capacity
+python3 scripts/paired_transport.py reports/local/capacity-tail.json --base reports/local/capacity-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/capacity-repeat-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/capacity-tail-2027-01-01/paired.json
+```
+
+Two additional runs repeated the extended workload with the same sources, client classes and server artifacts. Across all three runs (36 JVMs, 147456 measured connections) the mean time was 333.38 → 334.77 µs. Nine paired blocks gave 1.00 [0.91–1.06] for total time and 0.97 [0.68–1.22] for P99. The average of 18 process P99s per side was 569.22 → 597.37 µs. The range describes block variation. Use the extended command above with a fresh output path for each repeat.
+
+| Run | A µs | B µs | A/B | P99 µs | P99 A/B | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [1](../reports/performance-audit/capacity-tail-2027-01-01/paired.json) | 326.77 [321.74–344.42] | 331.17 [313.16–373.97] | 0.99 [0.91–1.06] | 570.77 → 640.92 | 0.93 [0.68–1.15] | 379.12 → 430.94 | 991.47 → 949.06 | 45.57 → 45.51 |
+| [2](../reports/performance-audit/capacity-steady2-2027-01-01/paired.json) | 331.87 [314.05–346.48] | 330.11 [323.32–337.21] | 1.01 [0.98–1.03] | 544.95 → 571.21 | 0.95 [0.93–0.97] | 372.72 → 386.15 | 943.95 → 921.99 | 45.63 → 45.57 |
+| [3](../reports/performance-audit/capacity-steady3-2027-01-01/paired.json) | 341.50 [327.67–370.75] | 343.04 [323.34–363.44] | 1.00 [0.94–1.06] | 591.92 → 579.99 | 1.02 [0.88–1.22] | 394.62 → 387.10 | 857.72 → 858.24 | 45.64 → 45.59 |
+
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
