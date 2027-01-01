@@ -1,7 +1,6 @@
 package io.ominicat.conversation;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 
 /** The window owns arrival order. This projection computes durations in timestamp order. */
 final class WindowIntervals {
@@ -88,7 +87,7 @@ final class WindowIntervals {
                 var merged = ConversationMetrics.mergeTracks(fresh.turns);
                 if (merged != null) return merged;
             }
-            fresh.turns.sort(Scan.ORDER);
+            fresh.turns.sort(ConversationMetrics.BY_START);
             scan = fresh;
         }
         return scan.metrics();
@@ -96,7 +95,6 @@ final class WindowIntervals {
 
     /** Reuse timestamp order only between consecutive reports during backfill. */
     private static final class Scan {
-        private static final Comparator<Turn> ORDER = Comparator.comparingLong(Turn::startMillis);
         private final ArrayList<Turn> turns;
         private int changes;
 

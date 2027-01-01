@@ -3840,6 +3840,45 @@ python3 scripts/paired_workload.py reports/local/adjacent.json --base reports/lo
 python3 scripts/paired_workload.py reports/performance-audit/adjacent-2027-01-01/paired.json
 ```
 
+## Comparing start times during setup
+
+The first report over a restored shuffled window can sort twice. Restore validates the supplied metrics from the retained turns, then the report sorts the window after one new turn. Both phases now use the same direct `Long.compare` comparator. The order stays stable on ties.
+
+Baseline `eff5b79` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/first-duration-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-256` | 8888.96 [8084.78–9685.62] | 8706.84 [7996.48–9194.83] | 1.02× [1.00–1.03] | 14232.10 → 14232.10 |
+| `8-256` | 27420.19 [26612.54–27872.36] | 26216.33 [24614.39–27193.13] | 1.05× [1.02–1.08] | 22141.66 → 22141.64 |
+| `1-10000` | 309782.03 [297955.98–324292.39] | 309533.21 [304308.58–329525.41] | 1.00× [0.98–1.04] | 467500.23 → 467499.65 |
+| `8-10000` | 904363.47 [893900.25–927087.22] | 901644.77 [895240.48–911053.61] | 1.00× [0.99–1.01] | 515515.34 → 515515.10 |
+| `32-10000` | 4219731.14 [4130146.25–4296059.09] | 4202353.17 [4186242.37–4263032.31] | 1.00× [1.00–1.01] | 1384281.19 → 1384280.94 |
+| `mixed1-10000` | 529404.29 [514859.99–539268.27] | 498178.03 [492829.80–516558.76] | 1.06× [1.06–1.07] | 551296.77 → 551280.25 |
+| `mixed2-10000` | 593726.57 [581215.34–602360.92] | 562555.15 [557253.62–578091.95] | 1.06× [1.04–1.07] | 552387.14 → 552363.87 |
+| `mixed8-10000` | 945007.49 [936941.95–965497.31] | 920844.10 [912550.21–939769.40] | 1.03× [1.02–1.03] | 559160.09 → 559108.43 |
+| `mixed32-10000` | 4296280.53 [4265615.72–4331979.28] | 4306435.78 [4268577.22–4340502.16] | 1.00× [0.99–1.00] | 1434130.17 → 1434114.16 |
+| `mixed8-256` | 26372.29 [26132.37–26501.53] | 26284.76 [25879.35–27122.15] | 1.00× [1.00–1.01] | 26464.43 → 26448.39 |
+| `batch8-10000` | 986270.22 [953948.26–1004013.06] | 947836.91 [938817.00–960239.63] | 1.04× [1.04–1.05] | 570664.18 → 570640.26 |
+| `mixed-10000` | 858.97 [841.31–869.37] | 853.98 [842.75–866.33] | 1.01× [0.99–1.03] | 770.51 → 770.51 |
+| `skew-10000` | 742.06 [724.10–754.57] | 743.84 [732.27–750.85] | 1.00× [0.99–1.01] | 536.51 → 536.51 |
+
+The 156 processes repeat the [finite, batched and moving workloads](#out-of-order-speech-durations). A numeric count includes construction, restore, every report and close in one operation. The two rows without counts are warmed moving evaluations. For the first three-speaker report at 10000 turns, including restore, time changed from 529.40 to 498.18 µs, 1.06× [1.06–1.07] with 538 → 538 KiB/op. Two reports measured 1.06× [1.04–1.07] and eight 1.03× [1.02–1.03]. For 32 reports the ratio was 1.00× [0.99–1.00]. One report on skewed tracks measured 1.00× [0.98–1.04], eight shuffled reports on 256 turns measured 1.00× [1.00–1.01] and moving evaluations on 10000 shuffled turns measured 1.01× [0.99–1.03]. The largest mean increase was 0.2% for `skew-10000`.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `mixed1-10000` | A | `TimSort.binarySort` (73) | `HashMap$Node` | 17 | 24.87 |
+| `mixed1-10000` | B | `TimSort.binarySort` (46) | `HashMap$Node` | 17 | 24.42 |
+
+```sh
+git worktree add --detach reports/local/first-duration-base eff5b7983ed5c0da11c2686e5dc50664910a5d2e
+(cd reports/local/first-duration-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/first-duration.json --base reports/local/first-duration-base --collect first-duration
+python3 scripts/paired_workload.py reports/performance-audit/first-duration-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

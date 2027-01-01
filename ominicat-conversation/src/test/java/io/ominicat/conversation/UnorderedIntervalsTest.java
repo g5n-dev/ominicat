@@ -89,6 +89,18 @@ class UnorderedIntervalsTest {
         }
     }
 
+    @Test void fullSortOnAThirdSpeakerCannotReorderTheInput() {
+        long max = Long.MAX_VALUE;
+        var source = new ArrayList<>(List.of(turn(0, "a", max - 3, max), turn(1, "b", 0, 0),
+                turn(2, "c", 0, 7), turn(3, "a", 1, 3), turn(4, "c", max - 3, max)));
+        var original = List.copyOf(source);
+        var expected = new ConversationMetrics(max, 10, max - 10, Map.of("a", 5L, "b", 0L, "c", 10L));
+        assertEquals(expected, ConversationMetrics.from(source));
+        assertEquals(original, source);
+        assertEquals(expected, ConversationMetrics.from(original));
+        assertEquals(expected, ConversationMetrics.from(new java.util.LinkedList<>(source)));
+    }
+
     @Test void allWindowEndpointsCanCoincideAtTheMaximumTimestamp() {
         int capacity = ConversationWindow.MAX_TURNS;
         assertTrue(capacity <= Short.MAX_VALUE / 2);
