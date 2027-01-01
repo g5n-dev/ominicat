@@ -92,6 +92,8 @@ After upgrade an optional `initializationTimeoutSeconds` budget covers processor
 
 With `resetTimeoutSeconds` enabled, the first `interrupt` while open starts a clock that ends only after successful worker reset. An acknowledgment still confirms invalidation only. Repeated interrupts replace the pending turn without extending the clock. If it expires, expect a `1011` close with reason `Pipeline reset timed out`. Replacement input queued behind a late reset cannot start. Reconnect to continue.
 
+`writeTimeoutSeconds` defaults to `0` (disabled). After upgrade the event loop monitors unfinished writes separately, including pongs and interrupt acknowledgements. A later frame cannot refresh an earlier timer. If a write is still pending when its timer runs or the loop observes completion at or beyond the deadline before running its timer, the server requests `1011` with reason `WebSocket write timed out`. The close follows earlier writes. After two seconds the server forces disconnect even if the client cannot read the reason. A busy event loop can delay timer execution. Local write completion does not acknowledge delivery at the client.
+
 The optional `drainTimeoutSeconds` applies only to an accepted `end`. Expiry requests cancellation and a WebSocket `1011` close, even when pings keep the connection active. With the default `0`, the server sets no drain timer. Idle and output limits remain independent.
 
 Once this limit expires the server rejects new pipeline output. It preserves the order of writes already submitted before expiry. Delayed transport alone does not turn a timely completion into a drain failure.
@@ -141,7 +143,7 @@ Outgoing JSON messages are individually limited to `maxFrameBytes`. When convert
 | Completed pipeline or client closure | WebSocket `1000` |
 | Unsupported binary input | WebSocket `1003` |
 | Oversized/invalid WebSocket input or idle timeout | WebSocket `1009` |
-| Processor initialization/execution failure, output failure, reset timeout or drain timeout | WebSocket `1011` |
+| Processor initialization/execution failure, output failure, write timeout, reset timeout or drain timeout | WebSocket `1011` |
 | Output exceeds the message/pending-byte budget or channel is nonwritable | WebSocket `1013` |
 | Maximum active sessions reached | HTTP `503`, before upgrade |
 | Missing/invalid configured bearer token | HTTP `401` |
@@ -151,4 +153,4 @@ An inbound ping restarts the idle clock. Output alone cannot keep a session aliv
 
 Authentication is described in [configuration](configuration.md). `/health` returns `{"status":"up"}`. `/metrics` exports aggregate counters and gauges for raw connections, active sockets, retained admission, live pipeline workers and pending output payload bytes, without conversation content or per-session labels. The read-only [`/api/runtime`](studio.md) supplies the Studio overview/debugger with an allowlisted configuration blueprint and JVM/aggregate gauges; it introduces no new frame types. Optional `/ws?observe=1` connections expose bounded stage events through `/api/activity`; ordinary connections remain unobserved. This is an operator journal, not a task commit or durable delivery protocol. Admission is released only after the socket closes and the worker completes cleanup. There is no durable delivery, retransmission, session resumption or exactly-once guarantee in this transport.
 
-The `ominicat_websocket_timeouts_total` counter has four fixed `phase` values. `initialization` covers processor construction, `idle` covers a WebSocket read timeout, `reset` the wait for turn reset and `drain` covers the wait after accepted `end`. Each winning timeout also increments `ominicat_session_failures_total` once. Check the phase before changing a budget. Heartbeats renew only the socket idle timer. A timer that loses a race to another close, a pre-upgrade HTTP timeout, a provider failure and an `interrupt` acknowledgment do not increment these four series.
+The `ominicat_websocket_timeouts_total` counter has five fixed `phase` values. `initialization` covers processor construction, `idle` covers a WebSocket read timeout, `reset` the wait for turn reset, `write` a pending write and `drain` covers the wait after accepted `end`. Each winning timeout also increments `ominicat_session_failures_total` once. Check the phase before changing a budget. Heartbeats renew only the socket idle timer. A timer that loses a race to another close, a pre-upgrade HTTP timeout, a provider failure and an `interrupt` acknowledgment do not increment these five series.

@@ -1017,7 +1017,7 @@
       lines.push('# 必须替换为原部署的鉴权环境变量名；此占位保持 fail-closed。', 'tokenEnv: REPLACE_WITH_EXISTING_TOKEN_ENV');
     }
     for (const name of ['queueCapacity', 'maxSessions', 'maxConnections', 'maxFrameBytes', 'idleTimeoutSeconds',
-      'initializationTimeoutSeconds', 'resetTimeoutSeconds', 'drainTimeoutSeconds']) {
+      'initializationTimeoutSeconds', 'resetTimeoutSeconds', 'drainTimeoutSeconds', 'writeTimeoutSeconds']) {
       if (known(config[name])) lines.push(name + ': ' + config[name]);
     }
     lines.push('stages:');

@@ -43,6 +43,7 @@ final class RuntimeSnapshot {
                 .put("drainTimeoutSeconds", config.drainTimeoutSeconds())
                 .put("initializationTimeoutSeconds", config.initializationTimeoutSeconds())
                 .put("resetTimeoutSeconds", config.resetTimeoutSeconds())
+                .put("writeTimeoutSeconds", config.writeTimeoutSeconds())
                 .put("maxPendingOutputBytes", 4L * config.maxFrameBytes());
         blueprint.putObject("security").put("bearerRequired", bearerRequired);
         blueprint.putObject("activity").put("supported", true).put("mode", "connection-opt-in");

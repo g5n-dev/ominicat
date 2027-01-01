@@ -95,6 +95,7 @@ idleTimeoutSeconds: 120
 # not extend an unfinished reset. An accepted end starts one drain deadline.
 initializationTimeoutSeconds: 10
 resetTimeoutSeconds: 10
+writeTimeoutSeconds: 10
 drainTimeoutSeconds: 90
 
 stages:
@@ -165,11 +166,12 @@ The mounted runtime file is not a Compose template: OminiCat does not expand `${
 | WebSocket idle | 120 s | Incoming activity including pings. The gateway has separate 150 s read and send limits. |
 | Session startup | 10 s | Starts once after upgrade. |
 | `interrupt` | 10 s | Covers the pending reset through cancellation and cleanup of the previous generation. Acknowledgement can arrive first. Repeated interrupts share the same budget until reset finishes. |
+| Pending WebSocket write | 10 s per write | Time starts after flush. Heartbeats cannot extend it. Local completion only confirms transport progress. |
 | Provider call | 30 s for the request and another 30 s for the response body | Neither clock restarts on progress. |
 | Waiting for response bytes | 10 s per blocking read | Bytes including SSE comments allow a fresh wait on the next read. Empty batches do not. |
 | `end` | 90 s | Starts once when accepted, spanning queued work, calls and pipeline shutdown. |
 
-These are independent example settings. A ping cannot extend a provider deadline. An uncaught provider timeout or a startup, reset or drain timeout closes the session with `1011`. Reconnect for a fresh session. Admission stays charged until the connection and pipeline release their resources. Tune drain for the *combined* workload and finish sessions before stopping the containers. Compose allows only 30 s for process termination.
+These are independent example settings. A ping cannot extend a provider deadline. An uncaught provider timeout or a startup, reset, write or drain timeout closes the session with `1011`. A stalled socket may disconnect before the close frame arrives. Reconnect for a fresh session. Admission stays charged until the connection and pipeline release their resources. Tune drain for the *combined* workload and finish sessions before stopping the containers. Compose allows only 30 s for process termination.
 
 For earlier playback, uncomment `pcmChunkMillis: "20"` when the TTS service delivers PCM incrementally. The request still waits for the text boundary. A timeout or interrupt can leave earlier audio audible. Use the [speech options](../ominicat-providers/README.md#speech-synthesis) to choose between complete validation and earlier delivery.
 

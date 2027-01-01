@@ -59,7 +59,7 @@
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "678bee9d42a4eee92c674da376830ede8167b4d55027dafec64a423ca8c3b0d0"
+      "source_sha256": "0abd500fa085b2008936b315a8699a327427ad97618739ff188ea45b3e79726e"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "ee2cc41cee631425ecc99a6d7549087b69a9a9d68964060bb513e3052430db67"
+      "source_sha256": "a3be2f5dd82eba9f3e58d6de18e6cafb5fb905ee56cf835093ef0733a73a05ff"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "ad17938891dbd379f1171b887ea3985a4a1e6e6bee01e261e8aa679815805683"
+      "source_sha256": "3fa6ee611583f16a29d491b6b0f88e253c655e308733b057bf6b5c23fc203c5d"
     },
     {
       "source": "docs/performance.md",
@@ -109,7 +109,7 @@
     {
       "source": "docs/protocol.md",
       "translation": "docs/zh-CN/protocol.md",
-      "source_sha256": "e4ac1b60cca938d1a14a7a75ff67b3e28ba0554b42415f64a459cf1968d64257"
+      "source_sha256": "8a2c216a73101e104ad4391590b897347ba289315de2dde2c309f29f2653726d"
     },
     {
       "source": "docs/scenario-coverage.md",
@@ -129,7 +129,7 @@
     {
       "source": "docs/voice-service-deployment.md",
       "translation": "docs/zh-CN/voice-service-deployment.md",
-      "source_sha256": "f2bbc54703aa5e48276da1109caa9421ed93cf8dbca03c014e103690874658e8"
+      "source_sha256": "d975806a7531b65895b65a0b8b507ccb1055ca83b5d425c91a85bda5efb1ae7d"
     },
     {
       "source": "examples/README.md",

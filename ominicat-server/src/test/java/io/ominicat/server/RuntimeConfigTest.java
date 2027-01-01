@@ -38,6 +38,15 @@ class RuntimeConfigTest {
         assertThrows(IllegalArgumentException.class, () -> load("resetTimeoutSeconds: 86401\n"));
     }
 
+    @Test void writeBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
+        assertEquals(0, RuntimeConfig.defaults().writeTimeoutSeconds());
+        assertEquals(0, load("port: 0\n").writeTimeoutSeconds());
+        assertEquals(0, load("writeTimeoutSeconds: 0\n").writeTimeoutSeconds());
+        assertEquals(86400, load("writeTimeoutSeconds: 86400\n").writeTimeoutSeconds());
+        assertThrows(IllegalArgumentException.class, () -> load("writeTimeoutSeconds: -1\n"));
+        assertThrows(IllegalArgumentException.class, () -> load("writeTimeoutSeconds: 86401\n"));
+    }
+
     @Test void drainBudgetIsIndependentAndDefaultsToDisabled() throws Exception {
         assertEquals(0, RuntimeConfig.defaults().drainTimeoutSeconds());
         assertEquals(0, load("port: 0\n").drainTimeoutSeconds());

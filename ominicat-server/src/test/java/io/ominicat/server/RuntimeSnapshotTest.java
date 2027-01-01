@@ -37,6 +37,7 @@ class RuntimeSnapshotTest {
                         assertFalse(payload.contains("unpublished"));
                         var snapshot = JSON.readTree(payload);
                         assertEquals(23, snapshot.at("/config/resetTimeoutSeconds").asInt(-1));
+                        assertEquals(37, snapshot.at("/config/writeTimeoutSeconds").asInt(-1));
                         assertEquals(secured, snapshot.at("/security/bearerRequired").asBoolean(!secured));
                         var stage = snapshot.at("/pipeline/stages/0");
                         assertEquals(3, stage.size());
@@ -60,6 +61,6 @@ class RuntimeSnapshotTest {
 
     private RuntimeSnapshot view(String name, boolean secured) {
         var stage = new RuntimeConfig.Stage(name, Map.of("model", "unpublished"));
-        return new RuntimeSnapshot(new RuntimeConfig("127.0.0.1", 0, 64, 12, 4096, 60, null, List.of(stage), 48, 0, 0, 23), secured);
+        return new RuntimeSnapshot(new RuntimeConfig("127.0.0.1", 0, 64, 12, 4096, 60, null, List.of(stage), 48, 0, 0, 23, 37), secured);
     }
 }
