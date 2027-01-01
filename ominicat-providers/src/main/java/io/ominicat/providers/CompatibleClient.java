@@ -90,7 +90,7 @@ final class CompatibleClient {
         // The scheduled close also releases the HTTP exchange while downstream
         // is busy. Readers enforce the same clock even if this task runs late.
         ScheduledFuture<?> deadline = DEADLINES.schedule(() -> {
-            try { stream.close(); } catch (IOException ignored) { /* best effort deadline */ }
+            try { stream.expire(); } catch (IOException ignored) { /* best effort deadline */ }
         }, budget.hardRemaining(System.nanoTime()), TimeUnit.NANOSECONDS);
         return new Response(stream, deadline, maxBytes, budget, lengthHint(response));
     }

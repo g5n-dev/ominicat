@@ -579,6 +579,12 @@ Java 17 coverage and SBOM passed 796 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 799 tests and 512 stress seeds. Java 21 passed 46 focused tests.
 
+## Body timer and reader ordering
+
+[Body timer and reader ordering](performance-audit.md#body-timer-and-reader-ordering) preserves deadline classification when the scheduled close precedes the next read. The original version reported an ordinary close in both the hard deadline and earlier progress cases. Across 72 JMH forks, 128 chat deltas with comments measured 1.00× [0.99–1.02] on successful calls.
+
+Java 17 coverage and SBOM passed 801 tests and 512 stress seeds. Java 21 passed 108 targeted tests, including buffered PCM and text, held body reads, close, replacement and fresh requests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -23,7 +23,7 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
     private final long idleNanos;
     private final BodyDeadline deadline;
     private Flow.Subscription subscription;
-    private boolean outstanding, terminal, closed;
+    private boolean outstanding, terminal, closed, deadlineClosed;
     private List<ByteBuffer> pending;
     private Iterator<ByteBuffer> remaining;
     private ByteBuffer current;
@@ -119,13 +119,15 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
                 Flow.Subscription active;
                 stateLock.lockInterruptibly();
                 try {
-                    if (closed) throw new IOException("provider response closed");
+                    // The fixed alarm can close the subscription while the
+                    // consumer is busy. Preserve the earliest applicable clock.
+                    if (closed && !deadlineClosed) throw new IOException("provider response closed");
                     if (Thread.interrupted()) throw new InterruptedException();
                     long now = waiting || deadline != null ? System.nanoTime() : 0;
                     long bodyLeft = deadline == null ? Long.MAX_VALUE : deadline.remaining(now);
                     long idleLeft = idleNanos == 0 ? Long.MAX_VALUE : idleNanos - (waiting ? now - started : 0);
                     long budget = Math.min(bodyLeft, idleLeft);
-                    if (budget <= 0) {
+                    if (closed || budget <= 0) {
                         bodyExpired = bodyLeft <= idleLeft;
                         break;
                     }
@@ -206,12 +208,18 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
         return reason;
     }
 
-    @Override public void close() throws IOException {
+    /** Only the fixed body timer uses this path. Reader clocks remain reader-owned. */
+    void expire() throws IOException { close(true); }
+
+    @Override public void close() throws IOException { close(false); }
+
+    private void close(boolean expired) throws IOException {
         Flow.Subscription cancel;
         stateLock.lock();
         try {
             if (closed) return;
             closed = true;
+            deadlineClosed = expired;
             outstanding = false;
             cancel = subscription;
             subscription = null;

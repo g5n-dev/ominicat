@@ -3082,6 +3082,42 @@ python3 scripts/paired_workload.py reports/performance-audit/wide-policy-start-2
 python3 scripts/paired_workload.py reports/performance-audit/wide-policy-next-2027-01-01/paired.json
 ```
 
+## 响应体定时器和读取顺序
+
+即使消费者处于两次读取之间，固定时限到期也会关闭订阅。过去下一次读取可能只看到流已关闭。现在首次关闭会记录是否由定时器触发。如果是，读取方检查各项时钟并报告最先到期的原因。正常关闭保持原义。调度线程不读取会变化的内容时钟，无需增加定时器。
+
+`TimerRaceTest` 在本地回环 HTTP 响应上等待两个真实定时器到期。一个请求只有一秒的响应体时限，另一个还有 200 毫秒的聊天内容时限。基线中前者丢失到期原因，后者丢失 `HttpTimeoutException` 类型。测试也检查显式关闭和下一份响应的首字节。
+
+下表覆盖成功的 `ProviderDeadlineProbe` 请求并计入合成 HTTP 对端。逐项校验增量、PCM 和轮次边界。聊天启用 5 秒内容时限。空闲场景另有 5 秒响应体读取空闲时限。包含收尾的第六轮单独归档。计时排除超时等待、WebSocket 传输及模型调用。
+
+基线 `d985547`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/timer-close-2027-01-01/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 129779.53 [124595.78–136920.79] | 128729.63 [123641.87–134691.65] | 1.01× [0.99–1.03] | 80897.76 → 80754.03 |
+| `chat-128` | 177667.95 [174831.04–180841.22] | 176972.26 [170695.07–180899.39] | 1.00× [0.98–1.02] | 191522.16 → 191357.14 |
+| `chat-128-idle` | 176691.88 [169515.46–179945.51] | 175876.72 [171803.45–177857.95] | 1.00× [0.99–1.01] | 191362.59 → 191484.17 |
+| `chat-128-comments` | 225453.84 [222690.67–235259.59] | 225417.81 [222733.28–228970.72] | 1.00× [0.99–1.02] | 292664.26 → 292593.45 |
+| `chat-1024` | 582333.24 [573869.25–592946.24] | 580510.09 [572274.66–586945.84] | 1.00× [1.00–1.01] | 979896.96 → 979872.59 |
+| `speech-640` | 128949.86 [126902.64–131402.03] | 124430.35 [120587.26–129945.63] | 1.04× [1.02–1.05] | 51200.28 → 51016.32 |
+
+1、128 和 1024 个增量的比值分别为 1.01× [0.99–1.03]、1.00× [0.98–1.02] 和 1.00× [1.00–1.01]。在 128 个有效增量前各加一次心跳和一个空增量，测得 1.00× [0.99–1.02]，分配量为 286 → 286 KiB/op。640 字节的语音为 1.04× [1.02–1.05]。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `chat-128-comments` | A | `ParserMinimalBase._updateToken` (9) | `JsonReadContext` | 20 | 39.65 |
+| `chat-128-comments` | B | `UTF_8$Decoder.decodeArrayLoop` (9) | `JsonReadContext` | 19 | 40.36 |
+
+```sh
+git worktree add --detach reports/local/timer-close-base d9855471f5e39c26c0f487588c5ac1263fbf5e4e
+(cd reports/local/timer-close-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/timer-close.json --base reports/local/timer-close-base --collect timer-close
+python3 scripts/paired_workload.py reports/performance-audit/timer-close-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。

@@ -3082,6 +3082,42 @@ python3 scripts/paired_workload.py reports/performance-audit/wide-policy-start-2
 python3 scripts/paired_workload.py reports/performance-audit/wide-policy-next-2027-01-01/paired.json
 ```
 
+## Body timer and reader ordering
+
+A fixed deadline closes the subscription even if the consumer is between reads. Previously a later read could only see a closed stream. The first close now records whether the alarm fired. When it did, the reader checks its own clocks and reports the earliest applicable expiry. An ordinary close remains closed. The scheduler never reads the mutable content clock, and no extra timer is scheduled.
+
+`TimerRaceTest` waits for two real deadlines against loopback HTTP replies. One request only has a one-second body limit. Another has a 200 ms chat content limit as well. On the baseline the former lost the deadline reason and the latter lost its `HttpTimeoutException`. Tests also check an explicit close and the first byte of the next response.
+
+The table covers successful `ProviderDeadlineProbe` exchanges including the synthetic HTTP peer. It checks each delta, PCM and turn boundary. Chat enables a 5 s content limit. The idle case also enables a 5 s body idle limit. A sixth iteration with teardown is archived separately. These timings exclude the timeout wait, WebSocket transport and model calls.
+
+Baseline `d985547` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/timer-close-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 129779.53 [124595.78–136920.79] | 128729.63 [123641.87–134691.65] | 1.01× [0.99–1.03] | 80897.76 → 80754.03 |
+| `chat-128` | 177667.95 [174831.04–180841.22] | 176972.26 [170695.07–180899.39] | 1.00× [0.98–1.02] | 191522.16 → 191357.14 |
+| `chat-128-idle` | 176691.88 [169515.46–179945.51] | 175876.72 [171803.45–177857.95] | 1.00× [0.99–1.01] | 191362.59 → 191484.17 |
+| `chat-128-comments` | 225453.84 [222690.67–235259.59] | 225417.81 [222733.28–228970.72] | 1.00× [0.99–1.02] | 292664.26 → 292593.45 |
+| `chat-1024` | 582333.24 [573869.25–592946.24] | 580510.09 [572274.66–586945.84] | 1.00× [1.00–1.01] | 979896.96 → 979872.59 |
+| `speech-640` | 128949.86 [126902.64–131402.03] | 124430.35 [120587.26–129945.63] | 1.04× [1.02–1.05] | 51200.28 → 51016.32 |
+
+With 1, 128 and 1024 deltas the ratios were 1.01× [0.99–1.03], 1.00× [0.98–1.02] and 1.00× [1.00–1.01]. Adding a heartbeat and an empty delta before each of 128 real deltas measured 1.00× [0.99–1.02], allocating 286 → 286 KiB/op. Speech at 640 bytes measured 1.04× [1.02–1.05].
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `chat-128-comments` | A | `ParserMinimalBase._updateToken` (9) | `JsonReadContext` | 20 | 39.65 |
+| `chat-128-comments` | B | `UTF_8$Decoder.decodeArrayLoop` (9) | `JsonReadContext` | 19 | 40.36 |
+
+```sh
+git worktree add --detach reports/local/timer-close-base d9855471f5e39c26c0f487588c5ac1263fbf5e4e
+(cd reports/local/timer-close-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/timer-close.json --base reports/local/timer-close-base --collect timer-close
+python3 scripts/paired_workload.py reports/performance-audit/timer-close-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
