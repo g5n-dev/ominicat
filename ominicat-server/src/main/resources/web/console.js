@@ -6,7 +6,7 @@
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
     playbackSeconds: 15, playbackSources: 32, playbackParts: 100,
-    captureSeconds: 15, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
+    captureSeconds: 15, captureBlock: 4096, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
     drainMs: 120000, drainGraceMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -416,13 +416,85 @@
       else capture.stream = stream;
     });
   }
+  // Runs in the audio worklet. Enforce the same sample cap even if the UI
+  // thread cannot service its stop timer or receive a single message.
+  function installMicrophone() {
+    class Capture extends AudioWorkletProcessor {
+      constructor(options) {
+        super();
+        this.remaining = options.processorOptions.maxSamples;
+        this.blockLimit = options.processorOptions.blockLimit;
+      }
+      process(inputs) {
+        if (!this.remaining) return false;
+        const data = inputs[0]?.[0];
+        if (!data?.length) return true;
+        if (data.length > this.blockLimit) {
+          this.remaining = 0;
+          this.port.postMessage(null);
+          return false;
+        }
+        // Web Audio owns its input. Only the bounded copy can be transferred.
+        const block = data.slice(0, this.remaining);
+        this.remaining -= block.length;
+        this.port.postMessage(block, [block.buffer]);
+        return this.remaining > 0;
+      }
+    }
+    registerProcessor('ominicat-capture', Capture);
+  }
+
+  // Keep only the PCM payload and the unconsumed tail. Absolute indices keep
+  // the averaging boundaries identical at non-integral rates and across blocks.
+  function microphonePcm(rate, limit) {
+    const outputRate = 16000, maxBytes = 2 * Math.floor(limit * outputRate / rate);
+    const input = new Float32Array(LIMIT.captureBlock + Math.ceil(rate / outputRate));
+    let length = 0, written = 0;
+    let output = new Uint8Array(0), view;
+    function append(block) {
+      const count = Math.min(block.length, limit - length);
+      if (!count) return null;
+      const first = Math.floor(written * rate / outputRate);
+      const tail = length - first;
+      let energy = 0;
+      for (let i = 0; i < count; ++i) {
+        const value = block[i];
+        input[tail + i] = value;
+        energy += value * value;
+      }
+      length += count;
+      const samples = Math.floor(length * outputRate / rate);
+      if (2 * samples > output.length) {
+        const bytes = Math.max(8192, 2 * samples, 2 * output.length);
+        const next = new Uint8Array(Math.min(bytes, maxBytes));
+        next.set(output); output = next; view = new DataView(output.buffer);
+      }
+      let cursor = 0;
+      while (written < samples) {
+        const boundary = Math.floor((written + 1) * rate / outputRate) - first;
+        const end = Math.max(cursor + 1, boundary);
+        let sum = 0;
+        for (let i = cursor; i < end; ++i) sum += input[i];
+        const value = Math.max(-1, Math.min(1, sum / (end - cursor)));
+        view.setInt16(written++ * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+        cursor = boundary;
+      }
+      input.copyWithin(0, cursor, tail + count);
+      return Math.sqrt(energy / count);
+    }
+    return {append, get length() { return length; }, bytes: () => output.subarray(0, 2 * written)};
+  }
+
   function disposeCapture(capture) {
     if (!capture || capture.disposed) return;
     capture.disposed = true;
     capture.setup?.finish();
     clearTimeout(capture.timer);
     if (capture.moduleUrl) { URL.revokeObjectURL(capture.moduleUrl); capture.moduleUrl = null; }
-    if (capture.worklet) capture.worklet.port.onmessage = null;
+    if (capture.worklet) {
+      capture.worklet.port.onmessage = null;
+      capture.worklet.port.close();
+    }
     for (const node of [capture.source, capture.worklet, capture.mute]) { try { node?.disconnect(); } catch (_) {} }
     capture.stream?.getTracks().forEach(track => track.stop());
     if (capture.context) Promise.resolve(capture.context.close()).catch(() => {});
@@ -435,22 +507,13 @@
     if (!capture) { controls(); return; }
     disposeCapture(capture);
     if (transmit && current(capture.owner)) {
-      const input = new Float32Array(capture.length);
-      let offset = 0; for (const chunk of capture.chunks) { input.set(chunk, offset); offset += chunk.length; }
-      const count = Math.floor(input.length * 16000 / capture.rate), data = new Uint8Array(count * 2), view = new DataView(data.buffer);
-      for (let index = 0; index < count; index++) {
-        const from = Math.floor(index * capture.rate / 16000);
-        const to = Math.min(input.length, Math.max(from + 1, Math.floor((index + 1) * capture.rate / 16000)));
-        let value = 0; for (let cursor = from; cursor < to; cursor++) value += input[cursor];
-        value = Math.max(-1, Math.min(1, value / Math.max(1, to - from)));
-        view.setInt16(index * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
-      }
+      const data = capture.pcm.bytes();
       if (data.length) {
         sendTurn({ type: 'audio', data: base64(data), sampleRate: 16000, channels: 1,
           streamId: 'microphone', startSample: -1 });
       } else toast('未采集到音频，请重试', true);
     }
-    capture.chunks.length = 0; controls();
+    capture.pcm = null; controls();
   }
   function cancelImage() {
     state.imageOperation?.finish();
@@ -489,7 +552,7 @@
     if (!isOpen() || state.pendingCapture || state.view !== 'debug') return;
     if (!navigator.mediaDevices?.getUserMedia) { toast('录音需要 localhost / HTTPS 与麦克风权限', true); return; }
     const owner = operation(), setup = mediaSetup();
-    const capture = {setup, chunks: [], length: 0};
+    const capture = {setup};
     const pending = () => state.pendingCapture === capture && current(owner);
     state.pendingCapture = capture;
     controls(); text('record', '等待麦克风权限…');
@@ -498,40 +561,49 @@
       if (!pending()) { disposeCapture(capture); return; }
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) throw new Error('浏览器不支持 Web Audio');
-      const context = new Audio(); capture.context = context; capture.rate = context.sampleRate;
+      const context = new Audio(); capture.context = context;
       if (!context.audioWorklet || typeof AudioWorkletNode !== 'function') throw new Error('浏览器不支持 AudioWorklet');
-      const module = URL.createObjectURL(new Blob(["class OminiCapture extends AudioWorkletProcessor{process(inputs){const data=inputs[0]&&inputs[0][0];if(data)this.port.postMessage(data.slice());return true;}}registerProcessor('ominicat-capture',OminiCapture);"], { type: 'text/javascript' }));
+      const source = '(' + installMicrophone.toString() + ')();';
+      const module = URL.createObjectURL(new Blob([source], {type: 'text/javascript'}));
       capture.moduleUrl = module;
       try { await setup.wait(context.audioWorklet.addModule(module)); } finally {
         if (capture.moduleUrl) { URL.revokeObjectURL(capture.moduleUrl); capture.moduleUrl = null; }
       }
       if (!pending()) { disposeCapture(capture); return; }
       capture.source = context.createMediaStreamSource(capture.stream);
-      capture.worklet = new AudioWorkletNode(context, 'ominicat-capture');
+      const rate = context.sampleRate, maxSamples = Math.floor(rate * LIMIT.captureSeconds);
+      const pcm = microphonePcm(rate, maxSamples);
+      capture.pcm = pcm;
+      capture.worklet = new AudioWorkletNode(context, 'ominicat-capture', {
+        processorOptions: {maxSamples, blockLimit: LIMIT.captureBlock}
+      });
       capture.mute = context.createGain(); capture.mute.gain.value = 0;
+      let displayed = 0;
       capture.worklet.port.onmessage = event => {
         if (state.recording !== capture || !current(owner)) return;
         const data = event.data;
-        if (!(data instanceof Float32Array) || data.length > 4096) { stopRecording(false); toast('录音块格式或长度无效', true); return; }
-        const remaining = Math.floor(capture.rate * LIMIT.captureSeconds) - capture.length;
-        const chunk = data.slice(0, Math.max(0, remaining));
-        if (chunk.length) {
-          capture.chunks.push(chunk); capture.length += chunk.length;
-          let energy = 0; for (const value of chunk) energy += value * value;
-          const rms = Math.sqrt(energy / chunk.length);
+        if (!(data instanceof Float32Array) || data.length > LIMIT.captureBlock) { stopRecording(false); toast('录音块格式或长度无效', true); return; }
+        const rms = pcm.append(data);
+        if (rms !== null) {
           $('capture-level').style.width = Math.min(100, rms * 400) + '%';
-          text('capture-time', '00:' + String(Math.floor(capture.length / capture.rate)).padStart(2, '0'));
+          const seconds = Math.floor(pcm.length / rate);
+          if (seconds !== displayed) {
+            displayed = seconds;
+            text('capture-time', '00:' + String(seconds).padStart(2, '0'));
+          }
           considerBargeIn(rms);
         }
-        if (capture.length >= capture.rate * LIMIT.captureSeconds) stopRecording(true);
+        if (pcm.length >= maxSamples) stopRecording(true);
       };
-      capture.source.connect(capture.worklet); capture.worklet.connect(capture.mute); capture.mute.connect(context.destination);
       if (context.state === 'suspended') await setup.wait(context.resume());
       if (!pending()) { disposeCapture(capture); return; }
+      // A resumed context can already render on the audio thread. Connect
+      // only after setup succeeds so no input precedes the active receiver.
+      capture.source.connect(capture.worklet); capture.worklet.connect(capture.mute); capture.mute.connect(context.destination);
       capture.owner = owner; state.recording = capture;
       capture.timer = setTimeout(() => { if (state.recording === capture) stopRecording(true); }, LIMIT.captureSeconds * 1000);
       text('record', '停止录音并发送 ■'); $('record').classList.add('recording');
-      log('LOCAL', 'microphone', '正在采集单声道音频，停止后转换为 16 kHz PCM16。', 'system');
+      log('LOCAL', 'microphone', '正在录制 16 kHz 单声道 PCM16，停止后发送。', 'system');
     } catch (error) {
       disposeCapture(capture);
       if (pending()) {

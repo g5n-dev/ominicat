@@ -202,13 +202,15 @@ async function harness(options = {}) {
     message(value) { return this.emit('message', {data: typeof value === 'string' ? value : JSON.stringify(value)}); }
   }
   class AudioContext extends Events {
-    constructor() { super(); this.state = options.resume ? 'suspended' : 'running'; this.sampleRate = 48000; this.destination = {}; this.nodes = []; contexts.push(this);
+    constructor() { super(); this.state = options.resume ? 'suspended' : 'running'; this.sampleRate = options.captureRate ?? 48000; this.destination = {}; this.nodes = []; contexts.push(this);
       this.audioWorklet = {addModule: () => { const operation = deferred(); modules.push(operation); if (!options.delayModule) operation.resolve(); return operation.promise; }}; }
     get currentTime() { return time.now / 1000; }
     resume() { this.resumeCalls = (this.resumeCalls || 0) + 1; return options.resume?.promise ?? Promise.resolve(); }
     close() { this.state = 'closed'; return Promise.resolve(); }
     node(extra = {}) { const node = {connect() {}, disconnect() { this.disconnected = true; }, ...extra}; this.nodes.push(node); return node; }
-    createMediaStreamSource(stream) { return this.node({mediaStream: stream}); }
+    createMediaStreamSource(stream) {
+      return this.node({mediaStream: stream, connections: 0, connect() { this.connections++; }});
+    }
     createGain() { return this.node({gain: {value: 1}}); }
     createBuffer(channels, length, rate) {
       const planes = Array.from({length: channels}, () => new Float32Array(length));
@@ -217,7 +219,8 @@ async function harness(options = {}) {
     createBufferSource() { return this.node({start(when) { this.started = true; this.when = when; }, stop() { this.stopped = true; this.onended?.(); }}); }
   }
   class Worklet extends Events {
-    constructor(context) { super(); this.context = context; this.port = new Events(); this.port.start = () => {}; this.port.postMessage = () => {}; this.port.close = () => { this.port.closed = true; }; worklets.push(this); }
+    constructor(context, name, config) {
+      super(); this.context = context; this.config = config; this.port = new Events(); this.port.start = () => {}; this.port.postMessage = () => {}; this.port.close = () => { this.port.closed = true; }; worklets.push(this); }
     connect() {} disconnect() { this.disconnected = true; }
   }
   const media = {getUserMedia: () => { const operation = deferred(); captures.push(operation); return operation.promise; }};
@@ -237,7 +240,8 @@ async function harness(options = {}) {
   };
   const window = new Events(), motion = new Events(); motion.matches = false; motion.addListener = callback => motion.addEventListener('change', callback);
   const storage = () => { const values = new Map(); return {values, getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key)}; };
-  class BrowserURL extends URL { static createObjectURL() { return 'blob:synthetic-capture'; } static revokeObjectURL() {} }
+  const blobs = [];
+  class BrowserURL extends URL { static createObjectURL(blob) { blobs.push(blob); return 'blob:synthetic-capture'; } static revokeObjectURL() {} }
   let hash = '';
   const location = {protocol: 'http:', host: '127.0.0.1:8080', port: '8080', origin: 'http://127.0.0.1:8080',
     get href() { return this.origin + '/' + hash; }, get hash() { return hash; },
@@ -258,7 +262,7 @@ async function harness(options = {}) {
   const context = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(web, 'console.js'), 'utf8'), context, {filename: 'console.js'});
   await document.emit('DOMContentLoaded'); await settle();
-  return {document, time, sockets, contexts, worklets, captures, modules, fetches, stream, motion, window, sandbox,
+  return {document, time, sockets, contexts, worklets, blobs, captures, modules, fetches, stream, motion, window, sandbox,
     element(id) { const value = document.getElementById(id); assert.ok(value, 'missing public control #' + id); return value; },
     async hide() { document.hidden = true; document.visibilityState = 'hidden'; await document.emit('visibilitychange'); await settle(); },
     async dispose() { await window.emit('pagehide'); await settle(); for (const socket of sockets) await socket.close(); await settle(); assert.deepEqual(time.errors, []); }};
@@ -826,6 +830,8 @@ test('an unresolved audio resume releases tracks, context and worklet at the set
   const pending = h.element('record').click(); await settle();
   const stream = h.stream(); h.captures[0].resolve(stream); await settle();
   assert.equal(h.worklets.length, 1);
+  const source = h.contexts[0].nodes.find(node => node.mediaStream);
+  assert.equal(source.connections, 0, 'suspended setup cannot spend the producer sample budget');
   await h.time.tick(30000);
   assert.equal(stream.track.stops, 1);
   assert.equal(h.contexts[0].state, 'closed');
@@ -833,8 +839,28 @@ test('an unresolved audio resume releases tracks, context and worklet at the set
   assert.equal(h.worklets[0].port.onmessage, null);
   assert.equal(h.element('record').disabled, false);
   resume.resolve(); await pending; await settle();
+  assert.equal(source.connections, 0);
   assert.equal(socket.sent.length, 1);
   assert.equal(h.element('record').classList.contains('recording'), false);
+});
+
+test('capture attaches its live source only when the receiver can consume the first block', async t => {
+  const resume = deferred();
+  const h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const pending = h.element('record').click(); await settle();
+  const stream = h.stream(); h.captures[0].resolve(stream); await settle();
+  const source = h.contexts[0].nodes.find(node => node.mediaStream);
+  assert.equal(source.connections, 0);
+  h.contexts[0].state = 'running';
+  resume.resolve(); await pending;
+  assert.equal(source.connections, 1);
+  await h.worklets[0].port.emit('message', {data: new Float32Array(6).fill(0.5)});
+  await h.element('record').click();
+  assert.equal(socket.sent.length, 3);
+  const frame = socket.sent[1].frame ?? socket.sent[1];
+  assert.deepEqual(Buffer.from(frame.data, 'base64'), Buffer.from([0, 64, 0, 64]));
+  assert.equal(stream.track.stops, 1);
 });
 
 test('image read timeout cannot transmit late bytes or release a replacement read', async t => {
@@ -2010,5 +2036,120 @@ for (const native of [true, false]) {
     await h.element('file').emit('change');
     assert.equal(socket.sent.length, before);
     assert.equal(calls, native ? lengths.length : 0);
+  });
+}
+
+async function microphone(t, rate) {
+  const h = await harness({captureRate: rate}); t.after(() => h.dispose());
+  const socket = await connect(h); await mode(h, 'audio');
+  const pending = h.element('record').click(); await settle();
+  const media = h.stream(); h.captures[0].resolve(media); await pending;
+  let Processor;
+  const posted = [], transfers = [];
+  class AudioWorkletProcessor {
+    constructor() {
+      this.port = {postMessage(value, transfer = []) {
+        posted.push(structuredClone(value, {transfer}));
+        transfers.push(transfer.length === 1 && value.byteLength === 0);
+      }};
+    }
+  }
+  vm.runInNewContext(await h.blobs[0].text(), {
+    AudioWorkletProcessor, sampleRate: rate,
+    registerProcessor(name, implementation) {
+      assert.equal(name, 'ominicat-capture');
+      Processor = implementation;
+    }
+  });
+  const node = h.worklets[0], producer = new Processor(node.config);
+  return {h, socket, node, producer, media, posted, transfers};
+}
+
+test('the worklet caps queued input while the entire receiver and its timer are stalled', async t => {
+  const rate = 44100;
+  const {h, socket, node, producer, posted, transfers, media} = await microphone(t, rate);
+  const source = new Float32Array(128).fill(0.25);
+  assert.equal(producer.process([[]]), true);
+  for (let i = 0; i < 8000; ++i) producer.process([[source]]);
+  assert.equal(posted.reduce((n, block) => n + block.length, 0), rate * 15);
+  assert.equal(posted.length, Math.ceil(rate * 15 / 128));
+  assert.equal(posted.at(-1).length, (rate * 15) % 128);
+  assert.equal(producer.process([[source]]), false);
+  assert.ok(transfers.every(Boolean));
+  assert.equal(source.length, 128, 'worklet must leave Web Audio input attached');
+  assert.equal(socket.sent.length, 1);
+  const receive = node.port.onmessage;
+  for (const data of posted) receive({data});
+  assert.equal(node.port.closed, true);
+  assert.equal(media.track.readyState, 'ended');
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'audio', 'turn_end']);
+  const pcm = Buffer.from(payload(socket.sent[1]).data, 'base64');
+  assert.equal(pcm.length, 480000);
+  assert.ok(pcm.equals(Buffer.alloc(pcm.length, Buffer.from([0, 32]))));
+  receive({data: source});
+  await h.time.tick(15001);
+  assert.equal(socket.sent.length, 3, 'late blocks or the old timer sent a second utterance');
+});
+
+test('cancelled recording and stale timer cannot append to a replacement capture', async t => {
+  const {h, socket, node, media} = await microphone(t, 48000);
+  const old = node.port.onmessage;
+  old({data: new Float32Array(128).fill(0.75)});
+  await h.time.tick(1000);
+  await h.element('interrupt').click();
+  await socket.message(socket.sent.at(-1));
+  assert.equal(media.track.readyState, 'ended');
+  assert.equal(node.port.closed, true);
+  const pending = h.element('record').click(); await settle();
+  h.captures[1].resolve(h.stream()); await pending;
+  old({data: new Float32Array(128).fill(0.5)});
+  h.worklets[1].port.onmessage({data: new Float32Array(60).fill(-1)});
+  await h.time.tick(14001);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'interrupt']);
+  await h.time.tick(1000);
+  assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'interrupt', 'audio', 'turn_end']);
+  assert.ok(Buffer.from(payload(socket.sent[2]).data, 'base64').equals(Buffer.alloc(40, Buffer.from([0, 128]))));
+});
+
+test('invalid worklet blocks stop capture without queuing or publishing their contents', async t => {
+  const {socket, node, producer, media, posted} = await microphone(t, 48000);
+  assert.equal(producer.process([[new Float32Array(4097)]]), false);
+  assert.deepEqual(posted, [null]);
+  node.port.onmessage({data: posted[0]});
+  assert.equal(media.track.readyState, 'ended');
+  assert.equal(socket.sent.length, 1);
+});
+
+function referencePcm(data, rate) {
+  const count = Math.floor(data.length * 16000 / rate);
+  const pcm = Buffer.alloc(2 * count);
+  for (let n = 0; n < count; ++n) {
+    const begin = Math.floor(n * rate / 16000);
+    const end = Math.min(data.length, Math.max(begin + 1, Math.floor((n + 1) * rate / 16000)));
+    let sum = 0;
+    for (let i = begin; i < end; ++i) sum += data[i];
+    const mean = Math.max(-1, Math.min(1, sum / (end - begin)));
+    pcm.writeInt16LE(Math.round(mean * (mean < 0 ? 32768 : 32767)), 2 * n);
+  }
+  return pcm;
+}
+
+for (const rate of [8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000]) {
+  test('recording matches whole-buffer averaging across uneven blocks at ' + rate, async t => {
+    const {h, socket, node, producer, posted} = await microphone(t, rate);
+    const input = Float32Array.from({length: rate + 237}, (_, i) => ((i * 389) % 499 - 249) / 175);
+    const sizes = [1, 3, 4096, 127, 19, 128, 4095, 2];
+    let index = 0;
+    for (let start = 0; start < input.length; index++) {
+      const section = input.subarray(start, start + sizes[index % sizes.length]);
+      assert.equal(producer.process([[section]]), true);
+      node.port.onmessage({data: posted.at(-1)});
+      start += section.length;
+    }
+    assert.equal(h.element('capture-time').textContent, '00:01');
+    await h.element('record').click();
+    assert.deepEqual(socket.sent.map(payload).map(frame => frame.type), ['start', 'audio', 'turn_end']);
+    const actual = Buffer.from(payload(socket.sent[1]).data, 'base64');
+    assert.ok(actual.equals(referencePcm(input, rate)), 'PCM bytes differ at ' + rate);
   });
 }

@@ -33,3 +33,19 @@ class MediaMeasurementTest(unittest.TestCase):
             mutate(data)
             with self.assertRaises(ValueError), redirect_stdout(StringIO()):
                 media.summarize(data)
+
+    def test_capture_checks_the_complete_utterance_and_stop_times(self):
+        path = media.ROOT / 'reports/performance-audit/studio-capture-2027-01-01/browser.json'
+        original = media.parse_json(path.name, media.privacy_check(path.name, path.read_bytes()))
+        with redirect_stdout(StringIO()):
+            self.assertEqual(8, len(media.summarize(original)))
+        for mutate in [lambda d: d.update(profile='encoding'),
+                       lambda d: d['rows'][0]['results']['48k'].update(blocks=1),
+                       lambda d: d['rows'][0]['results']['44k']['stopMs'].pop(),
+                       lambda d: d['rows'][1]['results']['short']['stopMs'].__setitem__(0, 1e8),
+                       lambda d: d['rows'][0]['results']['96k'].update(arrays=0),
+                       lambda d: d['rows'][1]['results']['44k'].update(allocated=0)]:
+            data = copy.deepcopy(original)
+            mutate(data)
+            with self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                media.summarize(data)
