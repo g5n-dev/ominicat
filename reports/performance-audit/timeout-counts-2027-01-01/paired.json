@@ -1,0 +1,109 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "javaArgs": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "workload": "timeout-counts",
+  "hashes": {
+    "A": {
+      "ominicat-server/target/ominicat-server.jar": "987f8ad4b7ae4a0300b5f2051286106044df5dc76f22ba1ec038a672ecae31c9",
+      "ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java": "dbc0bbd90f72a2673ed0516a6ccd57d3d0c7716d81e56cad5a853b3788380618",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeConfig.java": "e3f09d9feda96a1ea160094b86690ebda38053fc02e3195475af477451b6a01f",
+      "ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java": "cd6115b7e29677351d743fe8b9d0cb70c85c555ecd38b922d817c2fa511c1cc9",
+      "ominicat-server/src/main/java/io/ominicat/server/PipelineAssembly.java": "fabdd6bd2ae1bcf9a5ef7f2824a44d6fba497fcad5ab7e409f0cdb4362c982bd",
+      "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "293269f32701c8b0099dd18ee09ffe9c4fb8d57dd4b151da92df3ce4412ae708",
+      "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+      "ominicat-server/src/main/java/io/ominicat/server/SessionDeadline.java": "d548dd99e452221b9c53928f089861fe22356dff48765400a8fc456814aed203",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeSnapshot.java": "ed0771b5f25376a0ceee6ee4209d9c455cad52d37b0243509d2a9a221cf1f9b6"
+    },
+    "B": {
+      "ominicat-server/target/ominicat-server.jar": "8ded1959180e3b75904b647b36a2b5081753ccd0a58f211f32b49697cb4d59e4",
+      "ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java": "d0dc31e22ec43f230aed1d667d339be38856924b182ad9cae00f5c876cc5828e",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeConfig.java": "e3f09d9feda96a1ea160094b86690ebda38053fc02e3195475af477451b6a01f",
+      "ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java": "cd6115b7e29677351d743fe8b9d0cb70c85c555ecd38b922d817c2fa511c1cc9",
+      "ominicat-server/src/main/java/io/ominicat/server/PipelineAssembly.java": "fabdd6bd2ae1bcf9a5ef7f2824a44d6fba497fcad5ab7e409f0cdb4362c982bd",
+      "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "293269f32701c8b0099dd18ee09ffe9c4fb8d57dd4b151da92df3ce4412ae708",
+      "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+      "ominicat-server/src/main/java/io/ominicat/server/SessionDeadline.java": "d548dd99e452221b9c53928f089861fe22356dff48765400a8fc456814aed203",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeSnapshot.java": "ed0771b5f25376a0ceee6ee4209d9c455cad52d37b0243509d2a9a221cf1f9b6",
+      "ominicat-server/src/main/java/io/ominicat/server/ServerMetrics.java": "1615506ec747ab1a81970b8fb9fe371429af609ee009586dfd8ab251d7949ae2"
+    },
+    "fixture": {
+      "validation/transport/TransportTrial.java": "af448539174e6575c160834b90c57aff314d98fac56f3c799dac8958b3894586",
+      "validation/transport/SessionRoundTrip.java": "08833edc960d2471a90aa4501be6e9c17229aea5da3ae5fcb5d1c974216a8bb3",
+      "ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java": "1edeb3e725b82c15384e47ce12ac141bd6632b9eadaa1eb75eb8a460f375d79c",
+      "scripts/paired_transport.py": "f31e8519dbd6f19bb00a96dfcb1978b4f332335c6f619760860aca6e114b7848",
+      "scripts/paired_workload.py": "e3eb9fd2aaf57a6d5e0d94efd4100eb376a02ff6c02fa106a48f37bff2bfc367"
+    }
+  },
+  "compiled": {
+    "RawWebSocketClient$Message.class": "90f5604830e54f5d1574daba1d724a29c8190d71480a2b521b669ee056a0d7d4",
+    "RawWebSocketClient.class": "bfe4421716af86bd61fa140ea35d4f6b66fdbc451f0fe17d0f8e78c25556f7a4",
+    "SessionRoundTrip$CountingFactory$1.class": "83378fa095832215663862a8f0fcd4838ff8096cfc25ab2b1e5450f4ce5cc832",
+    "SessionRoundTrip$CountingFactory.class": "5a7f8c689dc0047cfa5118883c793095a651b3116147bf259ddfb68c9648608a",
+    "SessionRoundTrip.class": "16a1a79e79305885399fb176ffb4f418030df9d7c4641154361bb670b1d5a0a2",
+    "TransportTrial$Exchange.class": "6da5463a9eb89761745fed9e8f68fa854263b4dfd039ea4de492e9b7579203ef",
+    "TransportTrial.class": "0c60f95e4b15709380890e7ef54e62647ae8aa054a94d8c43c124a43d2d6cd61"
+  },
+  "rows": [
+    {"side": "A", "block": 1, "complete": {"maxNs": 2475250, "totalNs": 153133668, "p50Ns": 784875, "p99Ns": 1473958}, "first": {"maxNs": 2250000, "totalNs": 102075543, "p50Ns": 518042, "p99Ns": 831167}, "coldNs": 47389875, "samples": 192, "cpuNs": 392204000, "allocatedBytes": 8525320, "responses": 4, "warmup": 64, "scenario": "one"},
+    {"side": "B", "block": 1, "allocatedBytes": 8531336, "cpuNs": 385976000, "samples": 192, "coldNs": 47386334, "first": {"p50Ns": 515833, "totalNs": 104657242, "maxNs": 2523375, "p99Ns": 1121583}, "complete": {"p50Ns": 764208, "totalNs": 155061533, "maxNs": 2830000, "p99Ns": 1538250}, "scenario": "one", "warmup": 64, "responses": 4},
+    {"side": "B", "block": 1, "first": {"p99Ns": 1164542, "p50Ns": 516209, "totalNs": 105868168, "maxNs": 2474500}, "complete": {"p99Ns": 1499333, "p50Ns": 775792, "totalNs": 157325207, "maxNs": 2749375}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8531256, "cpuNs": 410101000, "samples": 192, "coldNs": 47955750},
+    {"side": "A", "block": 1, "first": {"maxNs": 2098125, "p99Ns": 853916, "p50Ns": 533833, "totalNs": 106373338}, "complete": {"maxNs": 2411208, "p99Ns": 1454916, "p50Ns": 795792, "totalNs": 157644332}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8528720, "cpuNs": 394294000, "samples": 192, "coldNs": 48357209},
+    {"side": "B", "block": 2, "first": {"maxNs": 2420334, "p99Ns": 931000, "p50Ns": 518042, "totalNs": 105346213}, "complete": {"maxNs": 2686750, "p99Ns": 1339333, "p50Ns": 774542, "totalNs": 156502875}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8518104, "cpuNs": 384651000, "samples": 192, "coldNs": 46875709},
+    {"side": "A", "block": 2, "first": {"maxNs": 2141917, "p99Ns": 1124708, "p50Ns": 516667, "totalNs": 101636714}, "complete": {"maxNs": 2459542, "p99Ns": 1458833, "p50Ns": 771375, "totalNs": 152624711}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8530176, "cpuNs": 358997000, "samples": 192, "coldNs": 47552167},
+    {"side": "A", "block": 2, "first": {"maxNs": 2201834, "p99Ns": 857542, "p50Ns": 532000, "totalNs": 106337090}, "complete": {"maxNs": 2505334, "p99Ns": 1421125, "p50Ns": 791250, "totalNs": 157127794}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8518856, "cpuNs": 377352000, "samples": 192, "coldNs": 48213083},
+    {"side": "B", "block": 2, "samples": 192, "coldNs": 47126333, "first": {"p50Ns": 520458, "totalNs": 105209328, "maxNs": 2432042, "p99Ns": 784708}, "complete": {"p50Ns": 777917, "totalNs": 156827827, "maxNs": 2754709, "p99Ns": 1365291}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8528016, "cpuNs": 383316000},
+    {"side": "A", "block": 3, "complete": {"p99Ns": 1413208, "p50Ns": 755708, "totalNs": 150964827, "maxNs": 2359583}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8526320, "cpuNs": 361720000, "samples": 192, "coldNs": 47564709, "first": {"p99Ns": 1109000, "p50Ns": 505542, "totalNs": 101068285, "maxNs": 2084208}},
+    {"side": "B", "block": 3, "cpuNs": 394493000, "samples": 192, "coldNs": 48094416, "first": {"p50Ns": 527208, "totalNs": 106042529, "maxNs": 2504583, "p99Ns": 1144250}, "complete": {"p50Ns": 784834, "totalNs": 156444587, "maxNs": 2785083, "p99Ns": 1458625}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8526376},
+    {"side": "B", "block": 3, "complete": {"maxNs": 2809333, "totalNs": 156739921, "p50Ns": 775875, "p99Ns": 1496000}, "first": {"maxNs": 2486208, "totalNs": 107141744, "p50Ns": 526209, "p99Ns": 1129834}, "coldNs": 47348833, "samples": 192, "cpuNs": 397317000, "allocatedBytes": 8525728, "responses": 4, "warmup": 64, "scenario": "one"},
+    {"side": "A", "block": 3, "samples": 192, "coldNs": 47827666, "first": {"p50Ns": 524958, "totalNs": 107074501, "maxNs": 2263375, "p99Ns": 1556459}, "complete": {"p50Ns": 786417, "totalNs": 158470084, "maxNs": 2586250, "p99Ns": 1807584}, "scenario": "one", "warmup": 64, "responses": 4, "allocatedBytes": 8520304, "cpuNs": 405273000},
+    {"side": "A", "block": 1, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8627048, "cpuNs": 400457000, "samples": 192, "coldNs": 47760583, "first": {"p99Ns": 833958, "p50Ns": 528958, "totalNs": 105425334, "maxNs": 2275417}, "complete": {"p99Ns": 1495166, "p50Ns": 783709, "totalNs": 156694882, "maxNs": 2640500}},
+    {"side": "B", "block": 1, "complete": {"p99Ns": 1360500, "p50Ns": 775042, "totalNs": 151664334, "maxNs": 2881875}, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8624840, "cpuNs": 374517000, "samples": 192, "coldNs": 47415208, "first": {"p99Ns": 807416, "p50Ns": 509375, "totalNs": 100963168, "maxNs": 2566583}},
+    {"side": "B", "block": 1, "complete": {"p99Ns": 1305125, "p50Ns": 767250, "totalNs": 152534257, "maxNs": 2878083}, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8622032, "cpuNs": 390721000, "samples": 192, "coldNs": 46997166, "first": {"p99Ns": 808208, "p50Ns": 511042, "totalNs": 102471210, "maxNs": 2569708}},
+    {"side": "A", "block": 1, "allocatedBytes": 8627640, "responses": 4, "warmup": 64, "scenario": "four", "complete": {"p99Ns": 1439500, "maxNs": 2309708, "totalNs": 157871920, "p50Ns": 799500}, "first": {"p99Ns": 1184041, "maxNs": 2015958, "totalNs": 106985624, "p50Ns": 526291}, "coldNs": 47408417, "samples": 192, "cpuNs": 376563000},
+    {"side": "B", "block": 2, "complete": {"p99Ns": 1374792, "p50Ns": 764375, "totalNs": 154463626, "maxNs": 2939875}, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8632872, "cpuNs": 382652000, "samples": 192, "coldNs": 46703125, "first": {"p99Ns": 857417, "p50Ns": 516125, "totalNs": 105195674, "maxNs": 2641959}},
+    {"side": "A", "block": 2, "allocatedBytes": 8625320, "responses": 4, "warmup": 64, "scenario": "four", "complete": {"p99Ns": 1805500, "maxNs": 2189792, "totalNs": 156982710, "p50Ns": 781500}, "first": {"p99Ns": 1508000, "maxNs": 1902459, "totalNs": 106414001, "p50Ns": 526833}, "coldNs": 47981500, "samples": 192, "cpuNs": 386152000},
+    {"side": "A", "block": 2, "cpuNs": 394579000, "samples": 192, "coldNs": 47518583, "first": {"p50Ns": 531000, "totalNs": 104627003, "maxNs": 2049458, "p99Ns": 884792}, "complete": {"p50Ns": 778333, "totalNs": 155060122, "maxNs": 2361500, "p99Ns": 1461834}, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8630032},
+    {"side": "B", "block": 2, "cpuNs": 376743000, "samples": 192, "coldNs": 47307875, "first": {"p50Ns": 536125, "totalNs": 106434960, "maxNs": 2626542, "p99Ns": 1216791}, "complete": {"p50Ns": 801083, "totalNs": 158252624, "maxNs": 2925292, "p99Ns": 1514125}, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8633328},
+    {"side": "A", "block": 3, "first": {"p99Ns": 908292, "p50Ns": 520542, "totalNs": 104254665, "maxNs": 2319625}, "complete": {"p99Ns": 1465042, "p50Ns": 775167, "totalNs": 154986423, "maxNs": 2575083}, "scenario": "four", "warmup": 64, "responses": 4, "allocatedBytes": 8625048, "cpuNs": 401648000, "samples": 192, "coldNs": 47266334},
+    {"side": "B", "block": 3, "complete": {"maxNs": 2816583, "totalNs": 153043575, "p50Ns": 765750, "p99Ns": 1562666}, "first": {"maxNs": 2550458, "totalNs": 103558704, "p50Ns": 515750, "p99Ns": 1148417}, "coldNs": 47713208, "samples": 192, "cpuNs": 378435000, "allocatedBytes": 8627000, "responses": 4, "warmup": 64, "scenario": "four"},
+    {"side": "B", "block": 3, "warmup": 64, "responses": 4, "allocatedBytes": 8618400, "cpuNs": 402264000, "samples": 192, "coldNs": 47822333, "first": {"p99Ns": 1155875, "p50Ns": 544833, "totalNs": 108922832, "maxNs": 2525375}, "complete": {"p99Ns": 1406416, "p50Ns": 805875, "totalNs": 161144242, "maxNs": 2786708}, "scenario": "four"},
+    {"side": "A", "block": 3, "complete": {"maxNs": 2385833, "totalNs": 157089289, "p50Ns": 783916, "p99Ns": 2305000}, "first": {"maxNs": 2090250, "totalNs": 104651452, "p50Ns": 521750, "p99Ns": 873916}, "coldNs": 47162750, "samples": 192, "cpuNs": 390428000, "allocatedBytes": 8638856, "responses": 4, "warmup": 64, "scenario": "four"},
+    {"side": "A", "block": 1, "coldNs": 47658167, "samples": 192, "cpuNs": 384244000, "allocatedBytes": 9054536, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"totalNs": 154978293, "p50Ns": 772875, "p99Ns": 1406500, "maxNs": 2464208}, "first": {"totalNs": 104805502, "p50Ns": 527042, "p99Ns": 839958, "maxNs": 2188708}},
+    {"side": "B", "block": 1, "allocatedBytes": 9052912, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"p99Ns": 1443792, "maxNs": 3031250, "totalNs": 157984787, "p50Ns": 793292}, "first": {"p99Ns": 1172875, "maxNs": 2752875, "totalNs": 107826464, "p50Ns": 539041}, "coldNs": 46245750, "samples": 192, "cpuNs": 406887000},
+    {"side": "B", "block": 1, "complete": {"maxNs": 2955083, "totalNs": 157008994, "p50Ns": 779209, "p99Ns": 1662250}, "first": {"maxNs": 2622541, "totalNs": 106058880, "p50Ns": 521542, "p99Ns": 1239959}, "coldNs": 47318042, "samples": 192, "cpuNs": 403318000, "allocatedBytes": 9055448, "responses": 4, "warmup": 64, "scenario": "sixteen"},
+    {"side": "A", "block": 1, "samples": 192, "cpuNs": 391146000, "allocatedBytes": 9038552, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"p50Ns": 783791, "p99Ns": 1571042, "maxNs": 2562792, "totalNs": 154011747}, "first": {"p50Ns": 523542, "p99Ns": 1227541, "maxNs": 2256500, "totalNs": 104101664}, "coldNs": 47233875},
+    {"side": "B", "block": 2, "scenario": "sixteen", "warmup": 64, "responses": 4, "allocatedBytes": 9054088, "cpuNs": 412113000, "samples": 192, "coldNs": 47905708, "first": {"p99Ns": 876667, "p50Ns": 543625, "totalNs": 108091337, "maxNs": 2682916}, "complete": {"p99Ns": 1524333, "p50Ns": 797958, "totalNs": 159535668, "maxNs": 2933500}},
+    {"side": "A", "block": 2, "complete": {"maxNs": 3854250, "totalNs": 156380540, "p50Ns": 785041, "p99Ns": 2350291}, "first": {"maxNs": 2126500, "totalNs": 103163840, "p50Ns": 523542, "p99Ns": 896250}, "coldNs": 47866000, "samples": 192, "cpuNs": 395624000, "allocatedBytes": 9057800, "responses": 4, "warmup": 64, "scenario": "sixteen"},
+    {"side": "A", "block": 2, "warmup": 64, "scenario": "sixteen", "complete": {"maxNs": 2534209, "totalNs": 155390421, "p50Ns": 794667, "p99Ns": 1545709}, "first": {"maxNs": 2251917, "totalNs": 104524006, "p50Ns": 528500, "p99Ns": 878667}, "coldNs": 47468209, "samples": 192, "cpuNs": 408125000, "allocatedBytes": 9056104, "responses": 4},
+    {"side": "B", "block": 2, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"maxNs": 2776542, "totalNs": 156428993, "p50Ns": 779709, "p99Ns": 1492042}, "first": {"maxNs": 2559042, "totalNs": 105563956, "p50Ns": 527625, "p99Ns": 1181042}, "coldNs": 46313250, "samples": 192, "cpuNs": 401105000, "allocatedBytes": 9046376},
+    {"side": "A", "block": 3, "coldNs": 46688000, "samples": 192, "cpuNs": 402974000, "allocatedBytes": 9058512, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"totalNs": 157025708, "p50Ns": 781500, "p99Ns": 1709416, "maxNs": 2531208}, "first": {"totalNs": 106350669, "p50Ns": 530500, "p99Ns": 1082500, "maxNs": 2294542}},
+    {"side": "B", "block": 3, "allocatedBytes": 9045992, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"p99Ns": 1411875, "maxNs": 2911875, "totalNs": 157423990, "p50Ns": 783125}, "first": {"p99Ns": 851125, "maxNs": 2596291, "totalNs": 106800787, "p50Ns": 528750}, "coldNs": 47835875, "samples": 192, "cpuNs": 412697000},
+    {"side": "B", "block": 3, "allocatedBytes": 9058904, "responses": 4, "warmup": 64, "scenario": "sixteen", "complete": {"p99Ns": 1562042, "maxNs": 3029500, "totalNs": 156609999, "p50Ns": 802875}, "first": {"p99Ns": 1258833, "maxNs": 2769500, "totalNs": 105567793, "p50Ns": 534041}, "coldNs": 47988208, "samples": 192, "cpuNs": 408512000},
+    {"side": "A", "block": 3, "first": {"p99Ns": 945333, "p50Ns": 531375, "totalNs": 105922742, "maxNs": 2155167}, "complete": {"p99Ns": 2399875, "p50Ns": 793125, "totalNs": 159863742, "maxNs": 3895875}, "scenario": "sixteen", "warmup": 64, "responses": 4, "allocatedBytes": 9047096, "cpuNs": 381038000, "samples": 192, "coldNs": 47637375},
+    {"side": "A", "block": 1, "first": {"maxNs": 4523709, "totalNs": 254692421, "p50Ns": 1164916, "p99Ns": 3106500}, "coldNs": 52562875, "samples": 192, "cpuNs": 936947000, "allocatedBytes": 8531144, "responses": 4, "warmup": 64, "scenario": "delay", "complete": {"maxNs": 12097959, "totalNs": 1692626829, "p50Ns": 8698458, "p99Ns": 11151000}},
+    {"side": "B", "block": 1, "allocatedBytes": 8524352, "responses": 4, "warmup": 64, "scenario": "delay", "complete": {"p99Ns": 11359083, "maxNs": 13308125, "totalNs": 1719094580, "p50Ns": 8747166}, "first": {"p99Ns": 3070583, "maxNs": 5681208, "totalNs": 256310834, "p50Ns": 1135334}, "coldNs": 52668875, "samples": 192, "cpuNs": 924645000},
+    {"side": "B", "block": 1, "first": {"maxNs": 6238125, "p99Ns": 3088000, "p50Ns": 1185833, "totalNs": 271084705}, "complete": {"maxNs": 14532791, "p99Ns": 13779875, "p50Ns": 8729792, "totalNs": 1738215506}, "scenario": "delay", "warmup": 64, "responses": 4, "allocatedBytes": 8531960, "cpuNs": 967351000, "samples": 192, "coldNs": 51895334},
+    {"side": "A", "block": 1, "cpuNs": 911725000, "allocatedBytes": 8533920, "responses": 4, "warmup": 64, "scenario": "delay", "complete": {"p99Ns": 13046083, "maxNs": 15301000, "totalNs": 1737103043, "p50Ns": 8757041}, "first": {"p99Ns": 3718208, "maxNs": 7428542, "totalNs": 256002132, "p50Ns": 1088791}, "coldNs": 52486791, "samples": 192},
+    {"side": "B", "block": 2, "samples": 192, "cpuNs": 955347000, "allocatedBytes": 8528760, "responses": 4, "warmup": 64, "scenario": "delay", "complete": {"p50Ns": 8730375, "p99Ns": 14569833, "maxNs": 16594875, "totalNs": 1747456167}, "first": {"p50Ns": 1118417, "p99Ns": 5226708, "maxNs": 6245875, "totalNs": 270405949}, "coldNs": 51225000},
+    {"side": "A", "block": 2, "cpuNs": 936932000, "samples": 192, "coldNs": 51640458, "first": {"p50Ns": 1137417, "totalNs": 248118036, "maxNs": 3032250, "p99Ns": 2954375}, "complete": {"p50Ns": 8717541, "totalNs": 1699973622, "maxNs": 10959458, "p99Ns": 10942333}, "scenario": "delay", "warmup": 64, "responses": 4, "allocatedBytes": 8530000},
+    {"side": "A", "block": 2, "scenario": "delay", "warmup": 64, "responses": 4, "allocatedBytes": 8553336, "cpuNs": 981145000, "samples": 192, "coldNs": 52357958, "first": {"p99Ns": 3685291, "p50Ns": 1202500, "totalNs": 277745255, "maxNs": 5986459}, "complete": {"p99Ns": 12267458, "p50Ns": 8811041, "totalNs": 1742340663, "maxNs": 13725959}},
+    {"side": "B", "block": 2, "first": {"maxNs": 4842291, "p99Ns": 4623416, "p50Ns": 1115042, "totalNs": 251491832}, "complete": {"maxNs": 12344416, "p99Ns": 11371750, "p50Ns": 8634000, "totalNs": 1700866121}, "scenario": "delay", "warmup": 64, "responses": 4, "allocatedBytes": 8523392, "cpuNs": 894582000, "samples": 192, "coldNs": 52147292},
+    {"side": "A", "block": 3, "cpuNs": 909208000, "samples": 192, "coldNs": 53786292, "first": {"p50Ns": 1068042, "totalNs": 245664963, "maxNs": 4840500, "p99Ns": 3538708}, "complete": {"p50Ns": 8670166, "totalNs": 1711834751, "maxNs": 11338583, "p99Ns": 11225459}, "scenario": "delay", "warmup": 64, "responses": 4, "allocatedBytes": 8528296},
+    {"side": "B", "block": 3, "coldNs": 52645125, "samples": 192, "cpuNs": 833448000, "allocatedBytes": 8535784, "responses": 4, "warmup": 64, "scenario": "delay", "complete": {"totalNs": 1666764039, "p50Ns": 8523959, "p99Ns": 11105250, "maxNs": 12991667}, "first": {"totalNs": 232304491, "p50Ns": 988958, "p99Ns": 3440375, "maxNs": 5660625}},
+    {"side": "B", "block": 3, "complete": {"maxNs": 12470584, "totalNs": 1723872572, "p50Ns": 8757333, "p99Ns": 11667416}, "first": {"maxNs": 6060709, "totalNs": 253104162, "p50Ns": 1123958, "p99Ns": 3683250}, "coldNs": 52376042, "samples": 192, "cpuNs": 927113000, "allocatedBytes": 8522488, "responses": 4, "warmup": 64, "scenario": "delay"},
+    {"side": "A", "block": 3, "coldNs": 53115625, "samples": 192, "cpuNs": 954866000, "allocatedBytes": 8534648, "responses": 4, "warmup": 64, "scenario": "delay", "complete": {"totalNs": 1704759163, "p50Ns": 8779583, "p99Ns": 10925750, "maxNs": 12176416}, "first": {"totalNs": 259376544, "p50Ns": 1242417, "p99Ns": 3254584, "maxNs": 4556541}}
+  ]
+}

@@ -91,6 +91,10 @@ WORKLOADS = {
 
 def variants(spec):
     return spec.get('modes', ('A', 'B'))
+WORKLOADS['timeout-counts'] = dict(WORKLOADS['drain-late'], changed=[],
+                                  shared=[*WORKLOADS['drain-late']['shared'], TRANSPORT + 'SessionDeadline.java',
+                                          TRANSPORT + 'RuntimeSnapshot.java'],
+                                  added=[TRANSPORT + 'ServerMetrics.java'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

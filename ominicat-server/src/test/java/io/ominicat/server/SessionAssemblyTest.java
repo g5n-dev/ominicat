@@ -166,6 +166,7 @@ class SessionAssemblyTest {
             assertFalse(close.text().contains("private input"));
             await(() -> server.resources().equals(EMPTY));
             assertEquals(List.of(3, 2, 1, 5, 4), seen);
+            TimeoutMetrics.assertTotals(server, 1);
         }
     }
 
@@ -222,6 +223,7 @@ class SessionAssemblyTest {
             }
             await(() -> server.resources().equals(EMPTY));
             assertEquals(2, factory.closed.get());
+            TimeoutMetrics.assertTotals(server, 1, "initialization");
             try (var http = TestHttpClient.create()) {
                 var url = URI.create("http://127.0.0.1:" + server.port() + "/api/runtime");
                 var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(3)).GET().build();
@@ -232,6 +234,37 @@ class SessionAssemblyTest {
                 assertEquals(1, view.at("/metrics/failuresTotal").asInt(-1));
                 assertEquals(0, view.at("/metrics/admittedSessions").asInt(-1));
             }
+        }
+    }
+
+    @Test void overlappingBudgetsCountOnlyThePhaseThatClosedTheSocket() throws Exception {
+        var factory = new BlockedFactory();
+        var config = new RuntimeConfig("127.0.0.1", 0, 1, 1, 4096, 1, null,
+                List.of(new RuntimeConfig.Stage("adversarial-test", Map.of())), 8, 1, 1, 1);
+        try (var server = ServerAdversarialTest.server(config, factory).start()) {
+            String winner;
+            try (var socket = factory.open(server)) {
+                socket.text(INTERRUPT);
+                assertEquals(INTERRUPT, socket.read().text());
+                socket.text(END);
+                var close = socket.read();
+                assertEquals(8, close.opcode());
+                if (close.text().endsWith("Idle connection")) {
+                    assertEquals(1009, close.closeCode());
+                    winner = "idle";
+                } else {
+                    assertEquals(1011, close.closeCode());
+                    if (close.text().endsWith("Pipeline initialization timed out")) winner = "initialization";
+                    else if (close.text().endsWith("Pipeline reset timed out")) winner = "reset";
+                    else {
+                        assertTrue(close.text().endsWith("Pipeline drain timed out"));
+                        winner = "drain";
+                    }
+                }
+                assertHeld(server, factory);
+            } finally { factory.release.countDown(); }
+            assertReleased(server, factory);
+            TimeoutMetrics.assertTotals(server, 1, winner);
         }
     }
 
@@ -246,6 +279,7 @@ class SessionAssemblyTest {
                 assertHeld(server, factory);
             } finally { factory.release.countDown(); }
             assertReleased(server, factory);
+            TimeoutMetrics.assertTotals(server, 1, "drain");
         }
     }
 
@@ -260,6 +294,7 @@ class SessionAssemblyTest {
                 assertHeld(server, factory);
             } finally { factory.release.countDown(); }
             assertReleased(server, factory);
+            TimeoutMetrics.assertTotals(server, 1, "initialization");
         }
     }
 
@@ -278,6 +313,7 @@ class SessionAssemblyTest {
                 assertEquals(1000, socket.read().closeCode());
             } finally { factory.release.countDown(); }
             assertReleased(server, factory);
+            TimeoutMetrics.assertTotals(server, 0);
         }
     }
 

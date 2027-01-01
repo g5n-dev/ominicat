@@ -5,10 +5,6 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.Socket;
-import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -43,7 +39,7 @@ class InboundIdleTest {
                 assertEquals(1000, replacement.read().closeCode());
             }
             awaitRelease(server);
-            assertFailures(server, 1);
+            TimeoutMetrics.assertTotals(server, 1, "idle");
         }
     }
 
@@ -72,7 +68,7 @@ class InboundIdleTest {
                 assertTrue(cancelled.await(3, SECONDS));
             }
             awaitRelease(server);
-            assertFailures(server, 1);
+            TimeoutMetrics.assertTotals(server, 1, "idle");
         }
     }
 
@@ -83,7 +79,7 @@ class InboundIdleTest {
                 assertEquals(-1, socket.getInputStream().read());
             }
             awaitRelease(server);
-            assertFailures(server, 0);
+            TimeoutMetrics.assertTotals(server, 0);
         }
     }
 
@@ -97,15 +93,5 @@ class InboundIdleTest {
         long start = System.nanoTime();
         while (!EMPTY.equals(server.resources()) && System.nanoTime() - start < SECONDS.toNanos(3)) Thread.sleep(5);
         assertEquals(EMPTY, server.resources());
-    }
-
-    private static void assertFailures(OminiCatServer server, int count) throws Exception {
-        try (var peer = TestHttpClient.create()) {
-            var uri = URI.create("http://127.0.0.1:" + server.port() + "/metrics");
-            var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(3)).GET().build();
-            var response = peer.send(request, HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, response.statusCode());
-            assertTrue(response.body().lines().anyMatch(line -> line.equals("ominicat_session_failures_total " + count)));
-        }
     }
 }

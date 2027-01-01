@@ -11,10 +11,6 @@ import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
 import io.ominicat.core.WorkerThreads;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -91,14 +87,14 @@ class DrainDeadlineTest {
             assertFalse(active.get().tryEmit(new Frame.Text("late")));
             assertEquals(1, cancellations.get());
             assertEquals(0, server.resources().pipelineWorkers());
-            assertFailureCount(server, 1);
+            TimeoutMetrics.assertTotals(server, 1, "drain");
             try (var recovered = new RawWebSocketClient(server.port())) {
                 assertEquals(101, recovered.status);
                 recovered.text(END);
                 assertEquals(END, recovered.read().text());
                 assertEquals(1000, recovered.read().closeCode());
             }
-            assertFailureCount(server, 1);
+            TimeoutMetrics.assertTotals(server, 1, "drain");
         }
     }
 
@@ -124,7 +120,7 @@ class DrainDeadlineTest {
             socket.text(END);
             assertEquals(END, socket.read().text());
             assertEquals(1000, socket.read().closeCode());
-            assertFailureCount(server, 0);
+            TimeoutMetrics.assertTotals(server, 0);
         } finally { release.countDown(); }
     }
 
@@ -164,7 +160,7 @@ class DrainDeadlineTest {
             release.countDown();
             assertEquals(END, socket.read().text());
             assertEquals(1000, socket.read().closeCode());
-            assertFailureCount(server, 0);
+            TimeoutMetrics.assertTotals(server, 0);
         } finally { release.countDown(); }
     }
 
@@ -233,17 +229,8 @@ class DrainDeadlineTest {
             if (late) assertTrue(close.text().endsWith("Pipeline drain timed out"));
             await(() -> server.resources().admittedSessions() == 0);
             assertEquals(0, server.resources().pendingOutputBytes());
-            assertFailureCount(server, late ? 1 : 0);
-        }
-    }
-
-    private static void assertFailureCount(OminiCatServer server, int expected) throws Exception {
-        try (var peer = TestHttpClient.create()) {
-            var uri = URI.create("http://127.0.0.1:" + server.port() + "/metrics");
-            var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(3)).GET().build();
-            var metrics = peer.send(request, HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, metrics.statusCode());
-            assertTrue(metrics.body().lines().anyMatch(line -> line.equals("ominicat_session_failures_total " + expected)));
+            if (late) TimeoutMetrics.assertTotals(server, 1, "drain");
+            else TimeoutMetrics.assertTotals(server, 0);
         }
     }
 
