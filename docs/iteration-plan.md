@@ -731,6 +731,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 The [offline WebSocket matrix](performance-audit.md#offline-examples-over-websocket) compares unchanged example YAML files across 120 fresh JVMs and 466,944 measured exchanges. Image turnaround improved 2.22×. In the longer run, interruption through replacement PCM improved 1.08× and 256-turn evaluation improved 2.03×. The first transcript was 4.31 µs slower and evaluation used 12% more combined CPU. Isolate first-reply scheduling separately.
 
+## When the transcript reply arrives
+
+The [transcript timing check](performance-audit.md#when-the-transcript-reply-arrives) repeats the same three replies over 983,040 exchanges. With 4096 warmups, sending both messages before reading adds 4.78 µs to the first response in B compared with A. Waiting for the transcript first gives parity. With 16384 warmups both first replies improve 3% and full turnaround improves 2.27× and 1.80× respectively. Session CPU drops across all four comparisons. Keep process CPU and compilation time separate.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

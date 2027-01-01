@@ -5,6 +5,7 @@ import com.sun.management.OperatingSystemMXBean;
 import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -13,6 +14,10 @@ final class TransportTrial {
     @FunctionalInterface interface Exchange {
         /** Optional setup before each timed exchange. Included in process CPU and allocation. */
         default void prepare(int index) throws Exception { }
+
+        /** Optional diagnostics. Sample only at the edges of the measured window. */
+        default void beforeSamples() { }
+        default Map<String, Long> counters() { return Map.of(); }
 
         /** Number of scheduled starts skipped in the measured window, excluding warmup. */
         default long skippedSlots() { return 0; }
@@ -37,6 +42,7 @@ final class TransportTrial {
             exchange.prepare(i);
             exchange.run(i);
         }
+        exchange.beforeSamples();
         long bytes = (long) allocation.invoke(bean);
         long cpu = os.getProcessCpuTime();
         long wall = System.nanoTime();
@@ -51,11 +57,14 @@ final class TransportTrial {
         cpu = os.getProcessCpuTime() - cpu;
         bytes = (long) allocation.invoke(bean) - bytes;
         if (bytes <= 0 || cpu <= 0) throw new IllegalStateException("missing counters");
-        System.out.println(new ObjectMapper().writeValueAsString(Map.ofEntries(
+        Map<String, Long> counters = exchange.counters();
+        var result = new LinkedHashMap<String, Object>(Map.ofEntries(
                 Map.entry("scenario", scenario), Map.entry("warmup", warmup), Map.entry("samples", samples),
                 Map.entry("responses", responses), Map.entry("first", stats(first)), Map.entry("complete", stats(complete)),
                 Map.entry("cpuNs", cpu), Map.entry("allocatedBytes", bytes), Map.entry("coldNs", cold),
-                Map.entry("elapsedNs", wall), Map.entry("skippedSlots", exchange.skippedSlots()))));
+                Map.entry("elapsedNs", wall), Map.entry("skippedSlots", exchange.skippedSlots())));
+        if (!counters.isEmpty()) result.put("counters", counters);
+        System.out.println(new ObjectMapper().writeValueAsString(result));
     }
 
     private static Map<String, Long> stats(long[] values) {

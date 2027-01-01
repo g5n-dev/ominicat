@@ -233,6 +233,12 @@ WORKLOADS['owned-tail'] = dict(
 WORKLOADS['configured-long'] = dict(
     WORKLOADS['configured'], cases={'quiet': 1, 'voice': 1, 'interrupt': 3, 'conversation': 3},
     warmup=4096, samples=8192, flags=['long'])
+WORKLOADS['turn-timing'] = dict(
+    WORKLOADS['configured'], fixture='TurnTiming', counters=True, warmup=4096, samples=8192,
+    helpers=WORKLOADS['configured']['helpers'] + [PROBES + 'ConfiguredRoundTrip.java'],
+    classes=WORKLOADS['configured']['classes'] + ['ConfiguredRoundTrip.class'],
+    cases={'together': 3, 'wait': 3, 'together-long': 3, 'wait-long': 3},
+    iterations={'together-long': (16384, 32768), 'wait-long': (16384, 32768)})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -306,6 +312,13 @@ def summarize(data):
         if (row['responses'] != replies or row['samples'] != samples or row['warmup'] != warmup
                 or not all(positive(row[k]) for k in ('allocatedBytes', 'cpuNs', 'coldNs'))):
             raise ValueError('wrong workload or counters')
+        if spec.get('counters'):
+            counts = row.get('counters')
+            roles = {'clientNs', 'networkNs', 'workerNs'}
+            if (not isinstance(counts, dict) or set(counts) != roles | {'compilationMs'}
+                    or not all(positive(counts[name]) for name in roles)
+                    or type(counts['compilationMs']) is not int or not 0 <= counts['compilationMs'] < 2**63):
+                raise ValueError('invalid turn CPU counters')
         if 'spacing_ns' in spec:
             elapsed = row.get('elapsedNs')
             if (not positive(elapsed) or elapsed < row['complete']['totalNs']
