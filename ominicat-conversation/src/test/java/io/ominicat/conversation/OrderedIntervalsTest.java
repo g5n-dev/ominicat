@@ -130,6 +130,36 @@ class OrderedIntervalsTest {
         }
     }
 
+    @Test void speakerTotalsAreOwnedByTheReportAcrossEvictionAndNameReuse() {
+        var intervals = new OrderedIntervals();
+        var names = List.of("Aa", "BB", "AaAa", "BBBB", "Bb", "c", "d", "e", "f");
+        var retained = new ArrayDeque<Turn>();
+        var snapshots = new java.util.ArrayList<ConversationMetrics>();
+        var expected = new HashMap<String, Long>();
+        int i = 0;
+        for (String name : names) {
+            Turn item = turn(++i, i * 1000L, i * 1000L + 220 + i, name);
+            retained.addLast(item);
+            intervals.add(item);
+            expected.put(name, 220L + i);
+            var metrics = intervals.metrics(1000);
+            assertEquals(expected, metrics.speakerSpeechMillis());
+            assertThrows(UnsupportedOperationException.class, () -> metrics.speakerSpeechMillis().clear());
+            snapshots.add(metrics);
+        }
+        while (!retained.isEmpty()) {
+            intervals.remove(retained.removeFirst());
+            check(intervals, retained);
+        }
+        intervals.add(turn(++i, 0, 0, names.get(0)));
+        assertEquals(Map.of("Aa", 0L), intervals.metrics(0).speakerSpeechMillis());
+        for (int j = 0; j < names.size(); j++) {
+            var old = snapshots.get(j).speakerSpeechMillis();
+            assertEquals(j + 1, old.size());
+            for (int k = 0; k <= j; k++) assertEquals(221L + k, old.get(names.get(k)));
+        }
+    }
+
     private static Turn turn(int id, long start, long end, String speaker) {
         return new Turn("yes?", speaker, start, end, -1, "id-" + id, 0, "participant");
     }

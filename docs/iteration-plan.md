@@ -549,6 +549,12 @@ Java 17 coverage and SBOM passed 782 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 787 tests with 512 stress seeds. Java 21 passed 37 focused tests. Independent millisecond coverage, full-report comparisons, interleaved restore, ties, zero-duration speakers and `Long.MAX_VALUE` cover incremental and fallback paths.
 
+## Immutable speaker totals
+
+[Immutable speaker totals](performance-audit.md#immutable-speaker-totals) cover changing durations in 84 forks and a direct comparison against the earlier disjoint baseline in another 120. At 256 turns with changing durations, two speakers measured 1.21× [1.17–1.24] with 1043 → 744 B/op, and 64 speakers measured 1.42× [1.33–1.47]. Relative to the disjoint-only baseline, the 10000-turn gap control measured 1.25× [1.23–1.27] with 1048 → 744 B/op, and nested turns measured 471.91× [463.47–477.42].
+
+Java 17 coverage and SBOM passed 788 tests and 512 stress seeds. Java 21 passed 41 focused tests. The oracles cover immutable historical reports, colliding labels, speaker removal, re-entry and nested intervals.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
