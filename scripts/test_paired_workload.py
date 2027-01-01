@@ -386,6 +386,7 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'excerpts': ('moving-excerpts-2027-01-01', 9),
             'reports': ('evaluation-reports-2027-01-01', 8),
             'speaker-totals': ('speaker-totals-2027-01-01', 7),
             'intervals': ('ordered-intervals-2027-01-01', 10),
