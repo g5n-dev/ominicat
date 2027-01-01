@@ -30,6 +30,9 @@ ARCHIVES = {
     'reply-cost': 'reply-cost-2027-01-01',
     'reply-timed': 'reply-timed-2027-01-01',
     'reply-reset': 'reply-reset-2027-01-01',
+    'pcm-replies': 'pcm-replies-2027-01-01',
+    'pcm-replies-off': 'pcm-replies-off-2027-01-01',
+    'long-replies': 'long-replies-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -128,6 +131,18 @@ class TransportEvidenceTest(unittest.TestCase):
                 self.assertEqual(b, direct['hashes']['B'])
                 self.assertEqual(latest['compiled'], direct['compiled'])
                 self.assertEqual(latest['hashes']['fixture'], direct['hashes']['fixture'])
+
+    def test_first_pcm_series_include_the_echo_and_share_the_burst_artifacts(self):
+        data = self.matrix_metadata('pcm-replies')
+        self.assertEqual(self.matrix_metadata('burst-writes')['hashes']['A'], data['hashes']['A'])
+        self.assertEqual({'pcm-16k': 17, 'pcm-1': 2, 'pcm-4': 5, 'pcm-16': 17, 'pcm-32': 33},
+                         trial.WORKLOADS['pcm-replies']['cases'])
+        for name, mode in [('pcm-replies', 'C'), ('pcm-replies-off', 'A'), ('long-replies', 'C')]:
+            self.assertEqual(trial.WORKLOADS[name]['flags'], ['writes', mode])
+            control = self.matrix_metadata(name)
+            self.assertEqual(control['compiled'], data['compiled'])
+            self.assertEqual(control['hashes'], data['hashes'])
+        self.assertEqual(trial.WORKLOADS['pcm-replies']['cases'], trial.WORKLOADS['pcm-replies-off']['cases'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

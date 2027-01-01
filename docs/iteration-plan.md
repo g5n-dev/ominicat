@@ -699,6 +699,10 @@ python3 scripts/verify_turn.py /path/to/chromium
 python3 scripts/verify_drain.py /path/to/chromium
 ```
 
+## First verified PCM frame in a burst
+
+[First verified PCM](performance-audit.md#first-verified-pcm-frame-in-a-burst) corrects two interpretations of the original text echo and measures through the actual audio frame. The 16 kHz burst with a 10 s write budget measured 59.33 → 64.08 µs through the first PCM frame and 106.95 → 87.73 µs through the last. The 180-JVM comparison covers both write policies and text bursts up to 256 replies. It validates 368640 measured exchanges without a provider.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -699,6 +699,10 @@ python3 scripts/verify_turn.py /path/to/chromium
 python3 scripts/verify_drain.py /path/to/chromium
 ```
 
+## 突发回复中首个通过校验的 PCM 帧
+
+[首个通过校验的 PCM 帧](performance-audit.md#突发回复中首个通过校验的-pcm-帧)更正了两处把前置文本回显误当成首个音频帧的解读，实测至音频抵达。16 kHz、写入时限 10 秒时，首个 PCM 帧耗时为 59.33 → 64.08 微秒，最后一帧为 106.95 → 87.73 微秒。180 个 JVM 覆盖两种写入策略和最多 256 帧的文本突发，核验了 368640 次测量交互，不含提供方。
+
 ## 就绪队列
 
 ### 时间与注释语义

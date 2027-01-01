@@ -3947,7 +3947,7 @@ Means are across six processes per side. First and complete time run from input 
 | `reset/cancel` | 46.98 → 46.76 | 87.92 → 89.41 | 61.59 → 61.96 | 118.93 → 120.28 | 0.99 [0.99–1.01] | 250.28 → 247.88 | 1.53 → 1.52 |
 | `reset/repeated` | 52.89 → 52.90 | 112.31 → 109.37 | 95.05 → 94.17 | 175.50 → 166.58 | 1.01 [1.01–1.01] | 379.82 → 375.75 | 3.43 → 3.35 |
 
-Completion improved for all multi-frame bursts. With a 10 s write budget, the 64-reply mean fell 34% and complete P99 fell 24%. Mean time to the first of 64 improved slightly, but first P99 rose by 9.72 µs with the clock enabled and 14.81 µs without it. The first audio message cost an extra 3.59–4.41 µs on average. The timed 16-reply case used 30% less CPU, while the timed 64-reply case used 1% more and allocated 3.5% more. Reset completion stayed within 2% of the old mean. These results favor finishing bursts and leave room to improve first-message tails.
+Completion improved for all multi-frame bursts. With a 10 s write budget, the 64-reply mean fell 34% and complete P99 fell 24%. Mean time to the first of 64 improved slightly, but first P99 rose by 9.72 µs with the clock enabled and 14.81 µs without it. The text echo that precedes the audio cost an extra 3.59–4.41 µs on average. See [first PCM](#first-verified-pcm-frame-in-a-burst) for audio timing. The timed 16-reply case used 30% less CPU, while the timed 64-reply case used 1% more and allocated 3.5% more. Reset completion stayed within 2% of the old mean. These results favor finishing bursts and leave room to improve first-message tails.
 
 Separate JFR recordings for the timed 64-reply case include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
 
@@ -4004,7 +4004,7 @@ Five comparisons use the [same fixtures and parameters](#ordered-websocket-write
 | `combined-10s/sixty-four` | 49.57 → 48.19 | 100.76 → 114.88 | 192.61 → 127.45 | 362.41 → 276.08 | 1.51 [1.47–1.54] | 515.65 → 533.81 | 14371.87 → 13567.27 |
 | `combined-10s/audio` | 57.09 → 59.89 | 115.11 → 125.60 | 106.66 → 88.30 | 201.25 → 170.68 | 1.21 [1.19–1.23] | 484.44 → 402.80 | 33656.75 → 33732.08 |
 
-Reusing the promise reduced allocation in all 15 incremental controls. For 64 timed replies it saved 8.8% with almost identical first P99. Four timed replies and cancellation took 1.9% and 2.5% longer. Compared directly with the original flush policy, 64 timed replies completed 1.51× faster with 5.6% less allocation. First P99 rose 14.12 µs and CPU rose 3.5%. With the timer off, first P99 also rose 11.19 µs. Timed audio completion improved 1.21× but the first audio message took an extra 2.80 µs and allocation grew 0.2%. Grouping still favors completion over the tail of the first message.
+Reusing the promise reduced allocation in all 15 incremental controls. For 64 timed replies it saved 8.8% with almost identical first P99. Four timed replies and cancellation took 1.9% and 2.5% longer. Compared directly with the original flush policy, 64 timed replies completed 1.51× faster with 5.6% less allocation. First P99 rose 14.12 µs and CPU rose 3.5%. With the timer off, first P99 also rose 11.19 µs. Timed audio completion improved 1.21×. The preceding text echo took an extra 2.80 µs and allocation grew 0.2%. See [first PCM](#first-verified-pcm-frame-in-a-burst) for audio timing. Grouping still favors completion over the tail of the first message.
 
 Separate JFR recordings for the timed 64-reply case include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
 
@@ -4029,6 +4029,53 @@ python3 scripts/paired_transport.py reports/local/combined.json --base reports/l
 python3 scripts/paired_transport.py reports/performance-audit/reply-combined-2027-01-01/paired.json
 python3 scripts/paired_transport.py reports/local/combined-10s.json --base reports/local/direct-base --collect burst-timed
 python3 scripts/paired_transport.py reports/performance-audit/reply-both-2027-01-01/paired.json
+```
+
+## First verified PCM frame in a burst
+
+For the earlier `BurstRoundTrip` scenario named `audio`, first means the initial text echo. The new PCM cases start at the same input and stop the first timer only after validating both the unique echo and the first positioned audio frame byte for byte. The complete timer includes every frame. `pcm-16k` preserves that original burst of 16 mono 640-byte frames at 16 kHz. Other PCM labels count 960-byte frames at 24 kHz. Each frame contains 20 ms of audio. The server emits each burst without pacing or synthesis. The text controls measure through the echo first and count it among all replies.
+
+The [10 s write timeout](../reports/performance-audit/pcm-replies-2027-01-01/paired.json), [disabled timeout](../reports/performance-audit/pcm-replies-off-2027-01-01/paired.json) and [larger text bursts with a 10 s timeout](../reports/performance-audit/long-replies-2027-01-01/paired.json) compare per-message writes at `3d0f1d1` (A) with grouped writes and a single promise at `29f6198` (B). All use the same probe classes with one exchange outstanding on a real loopback WebSocket. Each process verifies ordered bytes, `end`, close code `1000` and release of all session resources.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each case runs 12 fresh JVMs in ABBA, BAAB and ABBA order. Each process warms up for 768 exchanges and measures 2048. Columns show the means of six process measurements per side including the mean of their P99s, with the mean and range of three block ratios. CPU and allocation include both peers. The archives retain per-process observations and hashes.
+
+| Write limit / replies | First µs A → B | First P99 µs A → B | First A/B [range] | Complete µs A → B | Complete P99 µs A → B | Complete A/B [range] | CPU µs A → B | B per input A → B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `10s/pcm-16k` | 59.33 → 64.08 | 139.11 → 137.75 | 0.93 [0.90–0.96] | 106.95 → 87.73 | 213.15 → 177.06 | 1.22 [1.19–1.27] | 483.65 → 397.89 | 33507.49 → 33556.77 |
+| `10s/pcm-1` | 64.09 → 63.79 | 139.20 → 133.70 | 1.00 [1.00–1.01] | 64.25 → 63.95 | 139.40 → 133.90 | 1.00 [1.00–1.01] | 269.85 → 269.54 | 3132.70 → 3115.61 |
+| `10s/pcm-4` | 59.70 → 66.24 | 130.40 → 142.94 | 0.90 [0.86–0.93] | 77.78 → 76.42 | 159.75 → 156.25 | 1.02 [0.97–1.06] | 336.67 → 326.92 | 10917.04 → 10870.30 |
+| `10s/pcm-16` | 60.89 → 67.73 | 145.06 → 156.76 | 0.90 [0.85–0.93] | 120.18 → 100.60 | 234.81 → 215.38 | 1.20 [1.14–1.24] | 548.53 → 458.58 | 41610.63 → 41786.13 |
+| `10s/pcm-32` | 62.67 → 69.18 | 143.19 → 165.64 | 0.91 [0.85–0.99] | 174.39 → 138.43 | 305.72 → 275.24 | 1.26 [1.22–1.32] | 659.16 → 645.69 | 82131.70 → 82281.01 |
+| `off/pcm-16k` | 61.05 → 64.76 | 137.70 → 147.08 | 0.94 [0.88–1.02] | 109.92 → 88.81 | 218.13 → 188.13 | 1.24 [1.15–1.36] | 497.85 → 399.98 | 33674.00 → 33629.00 |
+| `off/pcm-1` | 62.40 → 61.88 | 131.63 → 125.88 | 1.01 [0.99–1.02] | 62.57 → 62.04 | 131.89 → 126.08 | 1.01 [0.99–1.02] | 260.94 → 254.57 | 3132.58 → 3118.22 |
+| `off/pcm-4` | 60.05 → 64.84 | 128.47 → 138.00 | 0.93 [0.92–0.94] | 78.72 → 74.85 | 157.84 → 152.84 | 1.05 [1.03–1.07] | 341.99 → 319.88 | 10918.62 → 10869.87 |
+| `off/pcm-16` | 61.43 → 67.09 | 136.95 → 142.61 | 0.92 [0.87–0.94] | 118.29 → 99.46 | 226.84 → 196.13 | 1.19 [1.15–1.21] | 539.84 → 455.84 | 41757.85 → 41900.14 |
+| `off/pcm-32` | 62.91 → 67.73 | 150.41 → 159.56 | 0.93 [0.91–0.95] | 171.91 → 140.95 | 323.09 → 269.11 | 1.22 [1.20–1.24] | 670.70 → 652.37 | 82044.50 → 82174.81 |
+| `10s/text-32` | 54.33 → 54.04 | 117.33 → 112.47 | 1.01 [0.93–1.12] | 132.66 → 81.05 | 248.52 → 158.98 | 1.64 [1.52–1.80] | 502.14 → 354.40 | 7357.51 → 6954.84 |
+| `10s/sixty-four` | 50.05 → 48.09 | 99.71 → 109.46 | 1.04 [1.01–1.05] | 196.77 → 127.90 | 362.91 → 277.51 | 1.54 [1.52–1.57] | 491.40 → 494.32 | 14374.96 → 13573.40 |
+| `10s/text-96` | 50.30 → 49.90 | 91.58 → 100.56 | 1.01 [1.00–1.02] | 282.21 → 187.16 | 473.87 → 349.08 | 1.51 [1.50–1.52] | 577.56 → 520.71 | 21388.65 → 20317.35 |
+| `10s/text-128` | 52.24 → 51.10 | 92.76 → 101.05 | 1.02 [1.00–1.04] | 363.39 → 279.91 | 589.99 → 472.08 | 1.30 [1.28–1.31] | 719.12 → 583.66 | 28407.83 → 27079.75 |
+| `10s/text-256` | 56.22 → 52.83 | 90.11 → 90.56 | 1.06 [1.06–1.07] | 722.04 → 646.68 | 1028.50 → 960.32 | 1.12 [1.11–1.13] | 1277.60 → 1137.75 | 56484.51 → 54094.68 |
+
+With a 10 s budget, a single PCM reply after the echo was essentially unchanged. Four frames cost 6.54 µs more through the first frame with no clear completion improvement across blocks. At 16 and 32 frames, 24 kHz bursts completed 1.20× and 1.26× faster, although first PCM P99 rose by 11.70 and 22.45 µs. Allocation grew less than 0.5% for the larger bursts. The same tradeoff persisted without a write deadline. For text, the completion advantage narrowed from 1.64× at 32 to 1.12× at 256. Neither path tests competing clients or paced delivery.
+
+Separate JFR recordings for the timed 16-frame 24 kHz PCM case include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `pcm-16` | A | `ReflectionFactory.newConstructorAccessor` (1) | `byte[]` | 3 | 5.41 |
+| `pcm-16` | B | `DefaultAccessorNamingStrategy$Provider.<init>` (1) | `byte[]` | 3 | 6.45 |
+
+```sh
+git worktree add --detach reports/local/burst-base 3d0f1d1305e9b4e68fcae04d52190ec6812224f8
+(cd reports/local/burst-base && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+python3 scripts/paired_transport.py reports/local/pcm-replies.json --base reports/local/burst-base --collect pcm-replies
+python3 scripts/paired_transport.py reports/performance-audit/pcm-replies-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/pcm-replies-off.json --base reports/local/burst-base --collect pcm-replies-off
+python3 scripts/paired_transport.py reports/performance-audit/pcm-replies-off-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/long-replies.json --base reports/local/burst-base --collect long-replies
+python3 scripts/paired_transport.py reports/performance-audit/long-replies-2027-01-01/paired.json
 ```
 
 ## Remaining optimization candidates
