@@ -8,9 +8,17 @@ maxSessions: 32
 maxConnections: 64
 queueCapacity: 128
 maxFrameBytes: 4194304
+# Gateway proxy timeouts are 150s. Incoming pings refresh only WebSocket idle.
 idleTimeoutSeconds: 120
+# Bound session startup and recovery independently. Repeated interrupts do
+# not extend an unfinished reset. An accepted end starts one drain deadline.
+initializationTimeoutSeconds: 10
+resetTimeoutSeconds: 10
+drainTimeoutSeconds: 90
 
 stages:
+  # Each adapter limits the request and response body separately. After headers,
+  # a body read may wait up to 10s for bytes within the fixed 30s body deadline.
   # ASR service: PCM + turn_end -> multipart WAV -> final Transcript.
   - type: openai-transcribe
     options:
@@ -21,6 +29,7 @@ stages:
       maxAudioBytes: "4194304"
       maxStreams: "1"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       maxResponseBytes: "1048576"
 
   # In-process state: suppress duplicate finals, then build bounded input history.
@@ -43,6 +52,7 @@ stages:
       apiKeyEnv: LLM_API_KEY
       maxOutputTokens: "256"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       maxResponseBytes: "1048576"
 
   # TTS service: completed reply -> 24 kHz mono PCM16. Text passes through immediately.
@@ -52,7 +62,10 @@ stages:
       model: replace-with-speech-model
       apiKeyEnv: TTS_API_KEY
       voice: alloy
+      # Optional 20 ms audio frames before EOF. Keep the default for whole responses.
+      # pcmChunkMillis: "20"
       maxTextChars: "4096"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       # 2 MiB raw PCM leaves room for Base64/JSON inside the 4 MiB message limit.
       maxResponseBytes: "2097152"

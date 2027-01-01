@@ -89,9 +89,17 @@ maxSessions: 32
 maxConnections: 64
 queueCapacity: 128
 maxFrameBytes: 4194304
+# Gateway proxy timeouts are 150s. Incoming pings refresh only WebSocket idle.
 idleTimeoutSeconds: 120
+# Bound session startup and recovery independently. Repeated interrupts do
+# not extend an unfinished reset. An accepted end starts one drain deadline.
+initializationTimeoutSeconds: 10
+resetTimeoutSeconds: 10
+drainTimeoutSeconds: 90
 
 stages:
+  # Each adapter limits the request and response body separately. After headers,
+  # a body read may wait up to 10s for bytes within the fixed 30s body deadline.
   # ASR service: PCM + turn_end -> multipart WAV -> final Transcript.
   - type: openai-transcribe
     options:
@@ -102,6 +110,7 @@ stages:
       maxAudioBytes: "4194304"
       maxStreams: "1"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       maxResponseBytes: "1048576"
 
   # In-process state: suppress duplicate finals, then build bounded input history.
@@ -124,6 +133,7 @@ stages:
       apiKeyEnv: LLM_API_KEY
       maxOutputTokens: "256"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       maxResponseBytes: "1048576"
 
   # TTS service: completed reply -> 24 kHz mono PCM16. Text passes through immediately.
@@ -133,8 +143,11 @@ stages:
       model: replace-with-speech-model
       apiKeyEnv: TTS_API_KEY
       voice: alloy
+      # Optional 20 ms audio frames before EOF. Keep the default for whole responses.
+      # pcmChunkMillis: "20"
       maxTextChars: "4096"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       # 2 MiB raw PCM leaves room for Base64/JSON inside the 4 MiB message limit.
       maxResponseBytes: "2097152"
 ```
@@ -144,6 +157,21 @@ The TTS `maxResponseBytes` budget allows 2 MiB of raw PCM under a 4 MiB `maxFram
 Replace the three placeholder `baseUrl` values and their `model` identifiers with explicitly chosen services. Keep the API root in each URL, including `/v1` when required by that provider; the adapter appends its operation path. Select a supported TTS `voice` as well. The example endpoints under `.invalid` deliberately provide no live service.
 
 The mounted runtime file is not a Compose template: OminiCat does not expand `${ENV}` in it. Only `tokenEnv` and `apiKeyEnv` resolve environment-variable names. Write endpoint and model values directly into this file, or render a concrete file in your own deployment tooling before launch. Provider URLs require HTTPS outside loopback; a container service address such as `http://asr:8000` does not qualify for the local HTTP exception. Self-hosted HTTPS endpoints must present certificates trusted by the runtime JVM.
+
+## Timeout and recovery boundaries
+
+| Event | This example | What refreshes it |
+| --- | --- | --- |
+| WebSocket idle | 120 s | Incoming activity including pings. The gateway has separate 150 s read and send limits. |
+| Session startup | 10 s | Starts once after upgrade. |
+| `interrupt` | 10 s | Covers the pending reset through cancellation and cleanup of the previous generation. Acknowledgement can arrive first. Repeated interrupts share the same budget until reset finishes. |
+| Provider call | 30 s for the request and another 30 s for the response body | Neither clock restarts on progress. |
+| Waiting for response bytes | 10 s per blocking read | Bytes including SSE comments allow a fresh wait on the next read. Empty batches do not. |
+| `end` | 90 s | Starts once when accepted, spanning queued work, calls and pipeline shutdown. |
+
+These are independent example settings. A ping cannot extend a provider deadline. An uncaught provider timeout or a startup, reset or drain timeout closes the session with `1011`. Reconnect for a fresh session. Admission stays charged until the connection and pipeline release their resources. Tune drain for the *combined* workload and finish sessions before stopping the containers. Compose allows only 30 s for process termination.
+
+For earlier playback, uncomment `pcmChunkMillis: "20"` when the TTS service delivers PCM incrementally. The request still waits for the text boundary. A timeout or interrupt can leave earlier audio audible. Use the [speech options](../ominicat-providers/README.md#speech-synthesis) to choose between complete validation and earlier delivery.
 
 ## One spoken turn
 

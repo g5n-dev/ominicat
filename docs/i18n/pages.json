@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "9a9ba5be27dc41e3fa2efb3b048a6b3ec96a9ef9f80c081fca134de5cb4f3259"
+      "source_sha256": "ae8418ada56fdbc366e5b46ae97a7849e95d2a366c1a4399bc9f24b4fe04467b"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -129,7 +129,7 @@
     {
       "source": "docs/voice-service-deployment.md",
       "translation": "docs/zh-CN/voice-service-deployment.md",
-      "source_sha256": "ae6a73a35a3c4f897ee7bff743043116379635133d7ab4d4aa7c16168da915ef"
+      "source_sha256": "f2bbc54703aa5e48276da1109caa9421ed93cf8dbca03c014e103690874658e8"
     },
     {
       "source": "examples/README.md",

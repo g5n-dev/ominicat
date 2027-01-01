@@ -40,6 +40,8 @@ stages:
       model: gpt-4o-mini-tts
       apiKeyEnv: OPENAI_API_KEY
       voice: alloy
+      # Optional 20 ms audio frames before EOF. Keep the default for whole responses.
+      # pcmChunkMillis: "20"
       maxTextChars: "4096"
       timeoutSeconds: "30"
       bodyIdleTimeoutMillis: "10000"

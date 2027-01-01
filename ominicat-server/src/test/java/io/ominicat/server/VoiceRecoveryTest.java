@@ -17,17 +17,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
-/** Keep one response open across recovery, with the five stages from the voice example. */
+/** Keep one response open across recovery, with the five stages from each voice example. */
 @Timeout(30)
 class VoiceRecoveryTest {
     private static final boolean EXAMPLE_TIMEOUT = Boolean.getBoolean("ominicat.testVoiceExampleTimeout");
@@ -45,18 +45,28 @@ class VoiceRecoveryTest {
 
     enum Stage { ASR, CHAT, SPEECH }
 
-    @ParameterizedTest @EnumSource
-    void interruptStartsCleanOnTheSameSocket(Stage stalled) throws Exception {
-        interrupt(stalled, false);
+    static Stream<Path> examples() {
+        return Stream.of(Path.of("..", "config", "voice.yaml"),
+                Path.of("..", "deploy", "voice-assistant", "runtime.yaml"));
     }
 
-    @Test void interruptAfterTheFirstPcmChunkKeepsItsPublishedPosition() throws Exception {
-        interrupt(Stage.SPEECH, true);
+    static Stream<Arguments> stalls() {
+        return examples().flatMap(path -> Arrays.stream(Stage.values()).map(stage -> Arguments.of(path, stage)));
     }
 
-    private static void interrupt(Stage stalled, boolean chunks) throws Exception {
+    @ParameterizedTest @MethodSource("stalls")
+    void interruptStartsCleanOnTheSameSocket(Path path, Stage stalled) throws Exception {
+        interrupt(path, stalled, false);
+    }
+
+    @ParameterizedTest @MethodSource("examples")
+    void interruptAfterTheFirstPcmChunkKeepsItsPublishedPosition(Path path) throws Exception {
+        interrupt(path, Stage.SPEECH, true);
+    }
+
+    private static void interrupt(Path path, Stage stalled, boolean chunks) throws Exception {
         try (var peer = new Peer(stalled, chunks);
-             var server = new OminiCatServer(peer.config(false), new PluginRegistry()).start();
+             var server = new OminiCatServer(peer.config(path, false), new PluginRegistry()).start();
              var socket = new RawWebSocketClient(server.port())) {
             peer.startHeldTurn(socket);
             socket.text(INTERRUPT);
@@ -68,18 +78,19 @@ class VoiceRecoveryTest {
         }
     }
 
-    @ParameterizedTest @EnumSource
-    void idleExpiryReleasesTheOnlySlotForANewSessionWithoutPeerEof(Stage stalled) throws Exception {
-        expire(stalled, false);
+    @ParameterizedTest @MethodSource("stalls")
+    void idleExpiryReleasesTheOnlySlotForANewSessionWithoutPeerEof(Path path, Stage stalled) throws Exception {
+        expire(path, stalled, false);
     }
 
-    @Test void expiryAfterTheFirstPcmChunkStartsANewTrackOnReconnect() throws Exception {
-        expire(Stage.SPEECH, true);
+    @ParameterizedTest @MethodSource("examples")
+    void expiryAfterTheFirstPcmChunkStartsANewTrackOnReconnect(Path path) throws Exception {
+        expire(path, Stage.SPEECH, true);
     }
 
-    private static void expire(Stage stalled, boolean chunks) throws Exception {
+    private static void expire(Path path, Stage stalled, boolean chunks) throws Exception {
         try (var peer = new Peer(stalled, chunks);
-             var server = new OminiCatServer(peer.config(true), new PluginRegistry()).start()) {
+             var server = new OminiCatServer(peer.config(path, true), new PluginRegistry()).start()) {
             try (var first = new RawWebSocketClient(server.port())) {
                 first.socket.setSoTimeout(IDLE_MILLIS + 3000);
                 long sent = System.nanoTime();
@@ -89,7 +100,9 @@ class VoiceRecoveryTest {
                 assertEquals(1011, close.closeCode());
                 long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent);
                 assertTrue(elapsed >= IDLE_MILLIS, "socket closed before the idle budget");
-                if (EXAMPLE_TIMEOUT) System.out.printf("%s turn submission to close: %d ms%n", stalled, elapsed);
+                if (EXAMPLE_TIMEOUT) {
+                    System.out.printf("%s %s chunks=%s turn submission to close: %d ms%n", path, stalled, chunks, elapsed);
+                }
             }
             awaitEmpty(server);
             try (var second = new RawWebSocketClient(server.port())) {
@@ -162,30 +175,20 @@ class VoiceRecoveryTest {
             http.start();
         }
 
-        RuntimeConfig config(boolean expire) throws IOException {
-            var example = RuntimeConfig.load(Path.of("..", "config", "voice.yaml"));
+        RuntimeConfig config(Path path, boolean expire) throws IOException {
+            var example = RuntimeConfig.load(path);
+            assertEquals(120, example.idleTimeoutSeconds());
             assertEquals(10, example.initializationTimeoutSeconds());
             assertEquals(10, example.resetTimeoutSeconds());
             assertEquals(90, example.drainTimeoutSeconds());
-            assertEquals(List.of("openai-transcribe", "transcript-gate", "prompt-template", "openai-chat", "openai-speech"),
-                    example.stages().stream().map(RuntimeConfig.Stage::type).toList());
-            var stages = new ArrayList<RuntimeConfig.Stage>();
-            for (var stage : example.stages()) {
-                var options = new HashMap<>(stage.options());
-                if (stage.type().startsWith("openai-")) {
-                    assertEquals("10000", options.get("bodyIdleTimeoutMillis"));
-                    assertEquals("30", options.get("timeoutSeconds"));
-                    options.put("baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1");
-                    options.put("apiKeyEnv", "");
-                    options.put("model", "local-fixture");
-                    if (chunks && stage.type().equals("openai-speech")) options.put("pcmChunkMillis", "10");
-                    if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
-                }
-                stages.add(new RuntimeConfig.Stage(stage.type(), options));
-            }
-            return new RuntimeConfig("127.0.0.1", 0, example.queueCapacity(), 1, example.maxFrameBytes(),
-                    example.idleTimeoutSeconds(), null, stages, example.maxConnections(), example.drainTimeoutSeconds(),
-                    example.initializationTimeoutSeconds(), example.resetTimeoutSeconds());
+            return VoiceFixtures.loopback(example, 1, (type, options) -> {
+                assertEquals("10000", options.get("bodyIdleTimeoutMillis"));
+                assertEquals("30", options.get("timeoutSeconds"));
+                options.put("baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1");
+                options.put("model", "local-fixture");
+                if (chunks && type.equals("openai-speech")) options.put("pcmChunkMillis", "10");
+                if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
+            });
         }
 
         void startHeldTurn(RawWebSocketClient socket) throws Exception {

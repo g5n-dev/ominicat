@@ -89,9 +89,17 @@ maxSessions: 32
 maxConnections: 64
 queueCapacity: 128
 maxFrameBytes: 4194304
+# Gateway proxy timeouts are 150s. Incoming pings refresh only WebSocket idle.
 idleTimeoutSeconds: 120
+# Bound session startup and recovery independently. Repeated interrupts do
+# not extend an unfinished reset. An accepted end starts one drain deadline.
+initializationTimeoutSeconds: 10
+resetTimeoutSeconds: 10
+drainTimeoutSeconds: 90
 
 stages:
+  # Each adapter limits the request and response body separately. After headers,
+  # a body read may wait up to 10s for bytes within the fixed 30s body deadline.
   # ASR service: PCM + turn_end -> multipart WAV -> final Transcript.
   - type: openai-transcribe
     options:
@@ -102,6 +110,7 @@ stages:
       maxAudioBytes: "4194304"
       maxStreams: "1"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       maxResponseBytes: "1048576"
 
   # In-process state: suppress duplicate finals, then build bounded input history.
@@ -124,6 +133,7 @@ stages:
       apiKeyEnv: LLM_API_KEY
       maxOutputTokens: "256"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       maxResponseBytes: "1048576"
 
   # TTS service: completed reply -> 24 kHz mono PCM16. Text passes through immediately.
@@ -133,8 +143,11 @@ stages:
       model: replace-with-speech-model
       apiKeyEnv: TTS_API_KEY
       voice: alloy
+      # Optional 20 ms audio frames before EOF. Keep the default for whole responses.
+      # pcmChunkMillis: "20"
       maxTextChars: "4096"
       timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
       # 2 MiB raw PCM leaves room for Base64/JSON inside the 4 MiB message limit.
       maxResponseBytes: "2097152"
 ```
@@ -144,6 +157,21 @@ TTS 的 `maxResponseBytes` 预算允许 2 MiB 原始 PCM，低于 4 MiB 的 `max
 将三处占位 `baseUrl` 及对应的 `model` 标识替换为明确选定的服务。在 URL 中保留 API 根路径，包括提供方需要的 `/v1`；适配器会追加具体操作路径。同时选择受支持的 TTS `voice`。示例中位于 `.invalid` 下的端点刻意不提供真实服务。
 
 挂载的运行时文件不是 Compose 模板：OminiCat 不会展开其中的 `${ENV}`。只有 `tokenEnv` 与 `apiKeyEnv` 解析环境变量名。将端点与模型值直接写入文件，或由自己的部署工具在启动前生成包含具体值的文件。非回环提供方 URL 必须使用 HTTPS；`http://asr:8000` 这样的容器服务地址不属于本地 HTTP 例外。自建 HTTPS 端点须使用运行时 JVM 信任的证书。
+
+## 超时和恢复的边界
+
+| 事件 | 本例设置 | 续期条件 |
+| --- | --- | --- |
+| WebSocket 空闲 | 120 秒 | 收到活动帧即续期，包括 ping。网关另有 150 秒的读写限制。 |
+| 会话初始化 | 10 秒 | 升级成功后只启动一次。 |
+| `interrupt` | 10 秒 | 覆盖取消、清理上一代工作和重置过程。确认帧可能先到。重置完成前多次打断共用同一时限。 |
+| 服务调用 | 请求 30 秒，收到响应头后正文另有 30 秒 | 收到数据不会重启这两个时钟。 |
+| 等待响应字节 | 每次阻塞读取 10 秒 | 收到字节后，下次读取重新计时，SSE 注释也算。空批次不能续期。 |
+| `end` | 90 秒 | 接受后启动一次，覆盖已排队工作、服务调用与流水线关闭。 |
+
+这些示例参数独立生效。ping 无法延长提供方时限。未捕获的服务超时、初始化超时、重置超时或排空超时都会以 `1011` 关闭会话。重连会创建新会话。连接和流水线释放资源后才归还会话名额。按各阶段的总耗时设置排空时间，停止容器前先结束会话。Compose 仅给进程 30 秒退出。
+
+如果 TTS 服务会逐步返回 PCM，可取消 `pcmChunkMillis: "20"` 前的注释以提前播放。发起请求仍需等待文本边界。超时或打断时，已交付音频可能已经播放。参阅[语音合成参数](ominicat-providers/README.md#语音合成)，在完整校验与提前交付之间选择。
 
 ## 一轮语音如何处理
 

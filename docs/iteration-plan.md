@@ -462,6 +462,12 @@ Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed
 
 [Microphone capture](performance-audit.md#bounded-microphone-capture) enforces the 15-second sample budget at both ends of the worklet port. With fourteen seconds at 48000 Hz, the main thread measured 2.14× across the full input and 2.58× for the stop action. Explicit array bytes changed from 5824000 → 1012492. 87 Node checks passed, plus two native offline worklet renders and six playback checks. Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 51 targeted tests.
 
+## Timeouts in the deployed voice configuration
+
+The [Compose runtime](voice-service-deployment.md#timeout-and-recovery-boundaries) omitted all four optional deadlines and the routing fixture used a constructor that dropped the session settings. Both published examples now opt into startup and reset limits of 10 s, a shared drain budget of 90 s and 10 s body waits within each independent 30 s body deadline. The gateway retains 150 s read and send limits. The defaults for other applications are unchanged.
+
+Eight deployment cases failed on the original configuration. The same 16 recovery cases now pass across both files. They interrupt or let each provider stall and also hold a response after one timed PCM chunk. The first HTTP peer remains open across replacement or reconnect. All checks use loopback with synthetic bytes. A separate Java 17 run with `-Dominicat.testVoiceExampleTimeout=true` used the configured 10 s waits. The eight stalled turns took 10005–10081 ms from submission to `1011`. Java 17 coverage and SBOM passed 721 tests with 512 stress seeds. Java 21 passed 81 focused tests. Compose configuration passed quiet validation. External model timing and proxy behavior under real traffic remain unmeasured.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
