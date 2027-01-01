@@ -114,3 +114,5 @@ stages:
 ```
 
 Use `step.<id>.next` for an explicit successor or an empty value for a terminal step. The Java `StepFlowProcessor.Step`/`Transition` API also supports ordered predicates and branches. Definitions are validated before use. `snapshot()` and `restore()` retain step identity, version, revision and bounded committed segment IDs. Restore rejects another definition version; applications must persist and validate the matching definition. Interrupted media does not reset committed flow progress. Deduplication covers `maxRememberedSegments` retained IDs (default 1024). Atomic storage, replay of external side effects and reconnection authorization belong to the calling application.
+
+Repeated `snapshot()` calls may share the latest immutable view. A new segment ID changes the checkpoint even when no transition matches and the revision stays unchanged. `restore()` validates the full ID list before replacing state. See [step flow measurements](../docs/performance-audit.md#step-flow-checkpoints).
