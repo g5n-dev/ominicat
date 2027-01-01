@@ -727,6 +727,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [Processor ownership](performance-audit.md#ownership-before-decoration) now covers repeated echo stages, preflight and session assembly. Duplicate raw instances fail before wrapping and close once. Java 17 coverage and SBOM passed 867 tests with 512 stress seeds. Java 21 passed 164 focused tests and Java 25 passed 13. The comparison used 192 fresh JVMs. After 512 warmups, sixteen-stage loopback setup took 315.65 → 313.58 µs. The server does not track instances across sessions.
 
+## Offline examples over WebSocket
+
+The [offline WebSocket matrix](performance-audit.md#offline-examples-over-websocket) compares unchanged example YAML files across 120 fresh JVMs and 466,944 measured exchanges. Image turnaround improved 2.22×. In the longer run, interruption through replacement PCM improved 1.08× and 256-turn evaluation improved 2.03×. The first transcript was 4.31 µs slower and evaluation used 12% more combined CPU. Isolate first-reply scheduling separately.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

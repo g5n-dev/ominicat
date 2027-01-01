@@ -4465,6 +4465,71 @@ python3 scripts/paired_transport.py reports/performance-audit/owned-stages-repea
 python3 scripts/paired_transport.py reports/performance-audit/owned-tail-2027-01-01/paired.json
 ```
 
+## Offline examples over WebSocket
+
+The [process measurements and hashes](../reports/performance-audit/offline-configs-2027-01-01/paired.json) compare `fbfa5b0` (A) with `aad1cd1` (B). Each uses the same three shipped YAML files, changing only the listening port to an ephemeral one on loopback. A masked WebSocket client sends synthetic traffic over TCP. Only one exchange is outstanding. It verifies the exact ordered replies, final `end`, close code `1000` and resource release.
+
+- `config/demo.yaml` echoes a short bilingual text with a changing sequence number.
+- `config/studio.yaml` handles 20 ms of 16 kHz mono PCM per request. `quiet` sends silence and `voice` stays above the energy threshold. The latter checks speech start before the first warmup. `interrupt` fills the transcript gate with 256 finals, starts speech, then sends an interrupt and immediate replacement audio each time. It checks the acknowledgment, a new speech start and the new PCM, including sample position. `image` sends rotating 64 KiB synthetic payloads with image metadata. It exercises transport without decoding a picture.
+- `config/conversation.yaml` fills 256 turns, then commits a new final and a `turn_end` per exchange. It checks the transcript, evaluation and boundary. Expected reports include all three rule outcomes, 16 evidence items, speaker durations and eviction count. The caller mentions the prohibited phrase and the agent alternates between the two required phrases.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each case runs in 12 fresh JVMs in ABBA, BAAB, ABBA order. Each warms up for 512 exchanges and measures 1,024 more. Inputs and expected replies are prepared in advance. First and complete times include client masking, sockets, all server work and checking the first or last reply. The range after A or B covers six process means, the range after A/B covers three block ratios. Arrows show averages of process statistics including P99. CPU and allocation include both peers. Cold is the first warmup after setup. Any prefill precedes timing. This trial excludes browser rendering, remote networks and models.
+
+| Case | First µs | A µs | B µs | A/B | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| text | 91.67 → 72.81 | 91.67 [90.94–92.53] | 72.81 [70.50–75.38] | 1.26× [1.25–1.26] | 3.63 → 1.24 |
+| quiet | 95.44 → 95.37 | 95.44 [92.79–98.89] | 95.37 [93.09–98.12] | 1.00× [0.99–1.01] | 19.73 → 10.67 |
+| voice | 92.96 → 95.18 | 92.96 [87.98–96.19] | 95.18 [92.12–98.08] | 0.98× [0.96–0.99] | 19.73 → 10.68 |
+| interrupt | 58.48 → 54.62 | 105.14 [103.02–107.20] | 97.45 [95.51–99.52] | 1.08× [1.07–1.09] | 23.87 → 11.73 |
+| image | 765.41 → 344.57 | 765.41 [755.02–781.96] | 344.57 [339.55–359.44] | 2.22× [2.21–2.23] | 2246.93 → 730.72 |
+| conversation | 78.24 → 82.82 | 180.65 [177.07–185.31] | 109.98 [106.15–113.42] | 1.64× [1.61–1.66] | 142.17 → 18.46 |
+
+| Case | First P99 µs | P50 µs | P99 µs | CPU µs | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| text | 174.90 → 142.92 | 88.87 → 67.56 | 174.90 → 142.92 | 272.48 → 210.91 | 3.57 → 2.45 |
+| quiet | 189.82 → 180.56 | 87.07 → 91.12 | 189.82 → 180.56 | 351.00 → 321.82 | 4.48 → 5.38 |
+| voice | 181.38 → 183.62 | 82.56 → 90.47 | 181.38 → 183.62 | 342.05 → 306.31 | 0.83 → 0.74 |
+| interrupt | 120.61 → 119.74 | 93.22 → 90.74 | 183.13 → 178.62 | 462.84 → 432.58 | 1.01 → 0.64 |
+| image | 990.28 → 513.92 | 749.63 → 328.77 | 990.28 → 513.92 | 1422.44 → 989.10 | 15.77 → 12.51 |
+| conversation | 151.10 → 173.06 | 173.21 → 101.73 | 289.92 → 225.06 | 770.02 → 504.31 | 10.90 → 8.43 |
+
+The [longer comparison](../reports/performance-audit/offline-long-2027-01-01/paired.json) checks the small regressions in voiced PCM and the first reply during evaluation. It also includes quiet PCM and interruption as controls. Each of 48 fresh JVMs warms up for 4,096 exchanges and measures 8,192. Both deployments and YAML files match the short run byte for byte. The runner and fixture gained a duration flag between the two measurements. The rows include 393,216 measured exchanges.
+
+| Case | First µs | A µs | B µs | A/B | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| quiet | 50.25 → 47.47 | 50.25 [48.82–52.21] | 47.47 [46.50–48.38] | 1.06× [1.05–1.08] | 19.60 → 10.59 |
+| voice | 50.46 → 47.92 | 50.46 [48.85–52.82] | 47.92 [47.01–48.94] | 1.05× [1.04–1.08] | 19.60 → 10.58 |
+| interrupt | 43.72 → 40.32 | 69.04 [68.09–70.85] | 64.05 [63.35–64.63] | 1.08× [1.06–1.10] | 23.47 → 11.51 |
+| conversation | 53.31 → 57.62 | 138.62 [127.58–144.58] | 68.19 [67.32–69.67] | 2.03× [1.97–2.11] | 150.73 → 18.08 |
+
+| Case | First P99 µs | P50 µs | P99 µs | CPU µs | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| quiet | 96.15 → 92.35 | 47.76 → 43.97 | 96.15 → 92.35 | 159.03 → 145.58 | 4.51 → 5.44 |
+| voice | 96.08 → 92.74 | 47.48 → 44.72 | 96.08 → 92.74 | 155.77 → 138.09 | 0.87 → 0.78 |
+| interrupt | 79.52 → 74.38 | 65.51 → 60.17 | 116.84 → 107.62 | 164.34 → 153.91 | 1.33 → 0.69 |
+| conversation | 89.53 → 99.58 | 134.35 → 63.79 | 190.91 → 123.65 | 209.52 → 235.12 | 11.09 → 8.11 |
+
+The short run reduces allocation in all six cases. Turnaround for a 64 KiB image improves 2.22× and the short text is 1.26× faster. Voiced PCM regresses by 2.4% in that run but improves by 5% after longer warmup. Interruption to replacement PCM improves by 8% in both runs.
+
+In the longer run, evaluation finishes 2.03× faster and allocation falls from 150.73 to 18.08 KiB. The first transcript reply slows from 53.31 to 57.62 µs, its P99 rises and combined process CPU increases by 12%. The same first-response delay also appears in the short run. This two-stage example has three rule outcomes and a 256-turn window. Its ratio cannot be inferred from a larger rule set or from a single processor benchmark.
+
+Separate JFR recordings cover startup, 512 warmups and 1024 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `conversation` | A | `LocaleResources.getCalendarData` (1) | `int[]` | 4 | 8.41 |
+| `conversation` | B | `String.regionMatches` (1) | `byte[]` | 2 | 3.46 |
+
+```sh
+git worktree add --detach reports/local/offline-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/offline-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/offline.json --collect configured --base reports/local/offline-base
+python3 scripts/paired_transport.py reports/local/offline-long.json --collect configured-long --base reports/local/offline-base
+python3 scripts/paired_transport.py reports/performance-audit/offline-configs-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/offline-long-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
