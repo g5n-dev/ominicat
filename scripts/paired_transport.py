@@ -239,6 +239,28 @@ WORKLOADS['turn-timing'] = dict(
     classes=WORKLOADS['configured']['classes'] + ['ConfiguredRoundTrip.class'],
     cases={'together': 3, 'wait': 3, 'together-long': 3, 'wait-long': 3},
     iterations={'together-long': (16384, 32768), 'wait-long': (16384, 32768)})
+VOICE = dict(fixture='VoiceRoundTrip', config='config/voice.yaml', warmup=48, samples=128,
+             helpers=WORKLOADS['speech-pcm']['helpers'], classes=WORKLOADS['speech-pcm']['classes'])
+VOICE_SOURCES = [
+    'config/voice.yaml', TRANSPORT + 'FrameCodec.java',
+    *[CORE + name + '.java' for name in ('Frame', 'Pipeline', 'PipelineSession', 'spi/PluginRegistry', 'spi/ProcessorFactory')],
+    *[BODY + name + '.java' for name in ('TranscriptionFactory', 'TranscriptGateFactory', 'ChatFactory',
+                                       'SpeechFactory', 'CompatibleClient')],
+    CONVERSATION + 'ConversationWindow.java', CONVERSATION + 'PromptTemplateProcessor.java']
+VOICE_ADDITIONS = [
+    *[TRANSPORT + name + '.java' for name in ('InboundFrames', 'OutboundFrames', 'PlainText', 'InlineMedia', 'BundledFrames', 'ResultOutput', 'MediaOutput', 'MediaBytes', 'ControlFrames', 'JsonBytes',
+                                              'ServerCapacity', 'WebSocketEndpoint', 'WebSocketWrites', 'DeadlineStage', 'WriteDeadline',
+                                             'ServerMetrics', 'SessionDeadline', 'PipelineAssembly')],
+    CORE + 'SessionQueue.java', CONVERSATION + 'PromptTemplate.java',
+    *[BODY + name + '.java' for name in ('BodyDeadline', 'ResponseBudget', 'PublisherInputStream', 'ChatRequest', 'ChatDelta',
+                                       'PcmUtterance', 'SpeechPcm', 'SseLines')]]
+WORKLOADS['voice-base'] = dict(VOICE, cases={'burst': 5}, flags=['A'],
+                               shared=[], changed=VOICE_SOURCES + [BODY + 'Options.java'], added=VOICE_ADDITIONS)
+WORKLOADS['voice-chunks'] = dict(
+    VOICE, modes=('A', 'B'), shared=VOICE_SOURCES + VOICE_ADDITIONS + [BODY + 'Options.java'],
+    cases={'burst': {'A': 5, 'B': 54}, 'paced-1s': {'A': 5, 'B': 54},
+           'paced-5s': {'A': 5, 'B': 254}, 'delayed-5s': {'A': 5, 'B': 254}},
+    iterations={'paced-1s': (2, 5), 'paced-5s': (2, 5), 'delayed-5s': (2, 5)})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -266,7 +288,8 @@ def collect(base, workload):
         data['compiled'] = {p.name: sha(p) for p in sorted(Path(tmp).rglob('*.class'))}
         for case in spec['cases']:
             for block, side in schedule({'variants': variants(spec)}):
-                jar = (base if side == 'A' and base is not None else ROOT) / SERVER
+                root = base if side == 'A' and base is not None else ROOT
+                jar = root / SERVER
                 cp = os.pathsep.join([str(jar), tmp])
                 cmd = ['java', *HEAP, '-cp', cp, 'io.ominicat.server.' + spec['fixture'], case,
                        *spec.get('flags', [])]
@@ -274,6 +297,8 @@ def collect(base, workload):
                     cmd.extend(spec.get('candidate_args', []))
                 if 'modes' in spec:
                     cmd.append(side)
+                if 'config' in spec:
+                    cmd.append(str(root / spec['config']))
                 result = parse_json(case, subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=120))
                 data['rows'].append(dict(side=side, block=block, **result))
                 print(case, block, side, round(result['complete']['totalNs'] / result['samples']), flush=True)

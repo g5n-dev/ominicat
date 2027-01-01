@@ -4573,6 +4573,52 @@ python3 scripts/paired_transport.py reports/local/turn-timing.json --collect tur
 python3 scripts/paired_transport.py reports/performance-audit/turn-timing-2027-01-01/paired.json
 ```
 
+## Voice from microphone packets to synthesized PCM
+
+`VoiceRoundTrip` loads each revision of `config/voice.yaml` with an ephemeral loopback port, a synthetic model, empty credential names and local HTTP endpoints. The five stages receive 25 consecutive 20 ms packets of prebuilt 16 kHz mono PCM16 and `turn_end`. The driver sends the packets without pacing. The first clock starts at the first packet and ends after the first synthesized PCM frame is received, decoded and checked. The second includes all audio and both turn boundaries. The client checks two text deltas, exact samples, positions, final `1000` and resource release. The fixtures check the complete WAV sample data, full prompt with up to 16 turns, synthesis input and one call per provider per turn.
+
+- [Whole responses across revisions](../reports/performance-audit/voice-chain-2027-01-01/paired.json) compare `fbfa5b0` with `d087255` in the `revision` row. All peers reply immediately with one second of synthesized audio.
+- [Frame size on one build](../reports/performance-audit/voice-chunks-2027-01-01/paired.json) uses that same new artifact for both A (whole reply) and B (20 ms frames). `burst` sends one second immediately. `paced-1s` and `paced-5s` return 960 bytes every 20 ms, including a 20 ms wait before the first packet. `delayed-5s` also inserts 120 ms before transcription and 180 ms before chat. The delays are synthetic controls.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each row uses 12 independent JVMs (ABBA, BAAB, ABBA), one connection and one outstanding turn. Each immediate case warms up 48 turns and measures 128. Each paced process warms up two and measures five. Times show the mean and range of six process means per side. Ratios summarize the three paired blocks. CPU and allocation include all peers. Cold is the first turn of warmup on the open connection. Separate JFR samples of the revision control recorded 6 → 6 collections and 13.27 → 12.45 ms total pauses including startup. Microphone acquisition, speaker scheduling, model inference and external networks are excluded.
+
+| Case | First A ms | First B ms | First A/B | Full A ms | Full B ms | Full A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision | 2.72 [2.71–2.74] | 2.54 [2.52–2.55] | 1.07× [1.07–1.08] | 2.73 [2.72–2.75] | 2.55 [2.53–2.56] | 1.07× [1.07–1.08] |
+| burst | 2.53 [2.50–2.55] | 2.18 [2.10–2.21] | 1.16× [1.15–1.18] | 2.54 [2.51–2.56] | 2.52 [2.46–2.56] | 1.01× [1.00–1.02] |
+| paced-1s | 1021.86 [1020.09–1023.19] | 37.96 [37.02–38.76] | 26.92× [26.56–27.10] | 1021.97 [1020.26–1023.26] | 1017.99 [1016.61–1018.94] | 1.00× [1.00–1.00] |
+| paced-5s | 5022.33 [5020.89–5023.89] | 38.24 [35.59–40.36] | 131.43× [127.69–136.28] | 5022.46 [5020.99–5024.03] | 5016.61 [5013.65–5018.25] | 1.00× [1.00–1.00] |
+| delayed-5s | 5343.53 [5338.79–5347.39] | 358.01 [353.97–362.56] | 14.93× [14.78–15.03] | 5343.68 [5338.92–5347.54] | 5337.69 [5334.96–5342.73] | 1.00× [1.00–1.00] |
+
+| Case | Process CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: |
+| revision | 10979.68 → 10839.41 | 1860.30 → 1044.98 | 62.90 → 63.43 |
+| burst | 10644.44 → 12358.20 | 1044.62 → 1121.02 | 63.82 → 64.19 |
+| paced-1s | 118583.70 → 186609.93 | 1149.37 → 1191.85 | 1078.90 → 1058.75 |
+| paced-5s | 236788.70 → 439402.53 | 4809.78 → 4208.90 | 5092.26 → 5060.03 |
+| delayed-5s | 249371.53 → 455752.13 | 4807.96 → 4209.31 | 5421.07 → 5387.95 |
+
+Changing revisions with whole replies reduces immediate turnaround by 7% and allocation from 1860.30 to 1044.98 KiB. The separate framing comparison makes the first verified samples of a five-second paced response available after 38.24 ms instead of 5022.33 ms. The mean paired ratio is 131.43× [127.69–136.28]. Full turnaround remains near five seconds. Delivering 250 PCM messages increases combined process CPU from 237 to 439 ms even though allocation falls. For an immediate one-second response, both CPU and allocation rise with chunking.
+
+The delayed case gives 14.93× to first PCM. Chunking does not shorten the upstream providers’ work. Use the whole-response default when packet overhead matters more than early output. Additional smoke runs on Java 17, 21 and 25 verified both immediate modes and delayed chunk delivery with the same synthetic assertions.
+
+Separate JFR recordings cover startup, 48 warmups and 128 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `burst` | A | `Random.nextBytes` (3) | `byte[]` | 6 | 13.27 |
+| `burst` | B | `Random.nextBytes` (4) | `byte[]` | 6 | 12.45 |
+
+```sh
+git worktree add --detach reports/local/voice-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/voice-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/voice-base.json --base reports/local/voice-base --collect voice-base
+python3 scripts/paired_transport.py reports/local/voice-chunks.json --collect voice-chunks
+python3 scripts/paired_transport.py reports/performance-audit/voice-chain-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/voice-chunks-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

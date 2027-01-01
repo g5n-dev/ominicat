@@ -19,6 +19,8 @@ ARCHIVES = {
     'turn-timing': 'turn-timing-2027-01-01',
     'configured-long': 'offline-long-2027-01-01',
     'configured': 'offline-configs-2027-01-01',
+    'voice-base': 'voice-chain-2027-01-01',
+    'voice-chunks': 'voice-chunks-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -443,3 +445,19 @@ class TransportEvidenceTest(unittest.TestCase):
             variant['hashes']['A'][source] = '1' * 64
             with self.assertRaises(ValueError):
                 trial.summarize(variant)
+
+    def test_voice_uses_one_current_artifact_and_synthesis_peer(self):
+        base = self.matrix_metadata('voice-base')
+        modes = self.matrix_metadata('voice-chunks')
+        self.assertEqual(base['hashes']['B'], modes['hashes']['runtime'])
+        self.assertEqual(base['hashes']['fixture'], modes['hashes']['fixture'])
+        self.assertEqual(base['compiled'], modes['compiled'])
+        self.assertIn('SynthesisPeer.class', base['compiled'])
+        self.assertNotEqual(base['hashes']['A']['config/voice.yaml'], base['hashes']['B']['config/voice.yaml'])
+        data = self.saved('voice-chunks')
+        for field, value in [('responses', 5), ('samples', 128), ('warmup', 48)]:
+            stale = copy.deepcopy(data)
+            row = next(r for r in stale['rows'] if r['scenario'] == 'delayed-5s' and r['side'] == 'B')
+            row[field] = value
+            with self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                trial.summarize(stale)

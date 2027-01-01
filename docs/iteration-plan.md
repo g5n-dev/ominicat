@@ -735,6 +735,10 @@ The [offline WebSocket matrix](performance-audit.md#offline-examples-over-websoc
 
 The [transcript timing check](performance-audit.md#when-the-transcript-reply-arrives) repeats the same three replies over 983,040 exchanges. With 4096 warmups, sending both messages before reading adds 4.78 µs to the first response in B compared with A. Waiting for the transcript first gives parity. With 16384 warmups both first replies improve 3% and full turnaround improves 2.27× and 1.80× respectively. Session CPU drops across all four comparisons. Keep process CPU and compilation time separate.
 
+## Voice from microphone packets to synthesized PCM
+
+The [five-stage microphone-to-PCM check](performance-audit.md#voice-from-microphone-packets-to-synthesized-pcm) uses 60 Java 17 JVMs, two real server revisions and local synthetic HTTP peers. With 5 s of paced audio the optional 20 ms frames improve time to first verified PCM 131.43× on the same build, with similar total duration and 86% higher combined CPU. Adding 120 ms and 180 ms upstream waits lowers that ratio to 14.93×. Check recording stop and playback separately.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

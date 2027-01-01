@@ -65,6 +65,10 @@ python validation/summarize.py reports/local/deep/soak reports/local/deep/analys
 
 使用两份构建好的服务端 JAR 运行 `python3 scripts/paired_transport.py reports/local/offline.json --base reports/local/offline-base --collect configured`。`transport/ConfiguredRoundTrip.java` 使用仓库配置驱动文本、PCM、打断、合成图片传输与滚动评估。预期输出和采集方法见 [WebSocket 离线配置实测](../performance-audit.md#websocket-离线配置实测)。
 
+## 完整语音示例
+
+在两份构建间使用 `--collect voice-base`，对一份构建使用 `--collect voice-chunks` 运行[语音对照](../performance-audit.md#从麦克风分包到合成音频)。三个本机 HTTP 对端都要求合成配置。计时终点为客户端完成音频校验。
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。
