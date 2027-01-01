@@ -4257,6 +4257,68 @@ python3 scripts/paired_transport.py reports/local/fixed-loop.json --base reports
 python3 scripts/paired_transport.py reports/performance-audit/fixed-loop-2027-01-01/paired.json
 ```
 
+## Deadlines between processor calls
+
+When an input and `end` were accepted before the drain expired, the worker could still call a new processor after expiry if the event loop was delayed. `DelayedDeadlineTest` reproduces five cases at `50f6ad1`. They cover a queued input and `end`, a synchronous emission into an async processor, a delayed callback and a second reset hook under either clock. The guard checks before calling a stage, preserves the asynchronous interface, and lets reverse cleanup run. Sessions with both clocks disabled do not install a wrapper. Already running plugins still need to cooperate with cancellation. Each test checks the winning phase, close `1011`, reuse of the only admission slot and a successful close `1000`.
+
+The [construction](../reports/performance-audit/entry-assembly-2027-01-01/paired.json) and [reset](../reports/performance-audit/entry-reset-2027-01-01/paired.json) archives compare `50f6ad1` (A) with the guarded worker (B) on loopback TCP. Each pins source, class and JAR hashes. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Twelve independent JVMs per row, ABBA, BAAB, ABBA. Means and ranges cover six JVMs per side, ratios cover three blocks. The other columns give A → B averages. CPU and allocation include both peers. Cold time covers the first warmup.
+
+`SessionRoundTrip` uses 64 warmups and 192 measured connections per JVM. One, four or sixteen stages echo text. `delay` waits 5 ms in one factory. Each clock for initialization, reset and drain is set to ten seconds. First response is a verified pong. Total time runs from connect through the verified echo, `end`, close code `1000`, stage counts and resource release.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 710.80 [689.98–725.95] | 722.49 [708.08–743.02] | 0.98 [0.96–1.00] | 513.68 → 522.52 | 1222.79 → 1452.22 | 1699.25 → 1769.05 | 31.52 → 31.53 | 46.23 → 45.83 |
+| `four` | 727.80 [704.29–748.50] | 725.11 [713.62–736.82] | 1.00 [1.00–1.01] | 530.27 → 525.64 | 1329.68 → 1349.28 | 1755.59 → 1754.26 | 32.04 → 32.14 | 45.55 → 46.75 |
+| `sixteen` | 719.39 [690.57–731.59] | 728.62 [719.41–739.09] | 0.99 [0.97–1.00] | 519.36 → 529.79 | 1374.15 → 1391.58 | 1873.11 → 1839.00 | 34.19 → 34.58 | 45.81 → 45.88 |
+| `delay` | 9039.27 [8872.72–9132.56] | 9024.65 [8798.25–9200.44] | 1.00 [0.98–1.02] | 1422.43 → 1392.83 | 12367.43 → 12443.11 | 4656.29 → 4607.46 | 31.52 → 31.55 | 52.38 → 53.25 |
+
+The first series showed a higher P99 for one stage. A [second series](../reports/performance-audit/entry-assembly-repeat-2027-01-01/paired.json) repeats all four setup cases on the same two JARs with the same settings. Each JVM contributes only 192 connections. Its P99 is sensitive to the second slowest exchange.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 708.44 [697.97–719.76] | 717.40 [690.53–738.83] | 0.99 [0.97–1.01] | 510.52 → 519.25 | 1342.17 → 1361.51 | 1707.18 → 1737.46 | 31.52 → 31.57 | 46.50 → 46.28 |
+| `four` | 721.93 [712.66–731.66] | 720.73 [701.59–736.69] | 1.00 [0.99–1.01] | 524.54 → 523.92 | 1420.14 → 1470.50 | 1732.26 → 1729.64 | 32.05 → 32.12 | 46.06 → 47.21 |
+| `sixteen` | 733.44 [719.51–745.96] | 722.12 [709.56–736.63] | 1.02 [1.00–1.04] | 533.45 → 525.18 | 1383.37 → 1467.47 | 1845.99 → 1790.14 | 34.21 → 34.55 | 46.64 → 46.31 |
+| `delay` | 8953.95 [8851.73–9076.02] | 8972.27 [8789.29–9193.11] | 1.00 [0.99–1.00] | 1371.58 → 1389.14 | 12268.38 → 12185.31 | 4537.98 → 4619.08 | 31.52 → 31.56 | 52.31 → 52.75 |
+
+`ResetRoundTrip` keeps one upgraded connection through 1024 warmups and 4096 measured exchanges per JVM. The ten-second drain remains enabled even in `disabled`, which disables only the reset clock. Other rows set reset to ten seconds. First is the first interrupt acknowledgement, total includes the replacement echo. The [interrupt matrix](#deadlines-when-a-worker-fails) describes each case.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `disabled` | 60.12 [57.74–62.67] | 60.49 [58.00–64.17] | 0.99 [0.98–1.02] | 46.51 → 47.08 | 118.49 → 118.06 | 237.58 → 246.37 | 1.35 → 1.35 | 0.80 → 0.83 |
+| `one` | 61.26 [59.49–62.91] | 61.24 [60.81–62.13] | 1.00 [1.00–1.00] | 47.26 → 47.13 | 119.92 → 118.33 | 241.75 → 251.35 | 1.46 → 1.46 | 1.05 → 0.99 |
+| `sixteen` | 61.08 [60.07–62.01] | 61.21 [60.03–64.73] | 1.00 [0.98–1.02] | 47.59 → 47.24 | 116.92 → 120.21 | 247.71 → 251.47 | 1.98 → 1.98 | 1.10 → 0.95 |
+| `cancel` | 62.99 [60.99–70.97] | 62.99 [61.11–65.03] | 1.00 [0.97–1.04] | 47.57 → 48.07 | 125.35 → 123.06 | 245.34 → 252.54 | 1.51 → 1.51 | 1.08 → 1.00 |
+| `repeated` | 92.72 [91.54–93.90] | 93.97 [93.23–94.96] | 0.99 [0.98–0.99] | 52.02 → 52.42 | 162.35 → 163.67 | 359.81 → 362.44 | 3.33 → 3.34 | 1.49 → 1.45 |
+
+The [disabled guard](../reports/performance-audit/entry-plain-2027-01-01/paired.json) keeps only the ten-second write clock. `BurstRoundTrip` uses 768 warmups and 2048 measured text inputs per JVM. First covers the echo, complete includes all ordered messages.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 56.12 [55.24–56.94] | 56.43 [53.70–57.95] | 0.99 [0.98–1.02] | 56.12 → 56.43 | 122.80 → 123.74 | 206.55 → 210.89 | 0.55 → 0.55 | 2.30 → 2.31 |
+| `sixty-four` | 101.81 [96.82–106.91] | 101.78 [96.74–106.80] | 1.00 [0.93–1.04] | 50.59 → 51.22 | 180.96 → 183.76 | 446.22 → 450.09 | 13.58 → 13.58 | 5.94 → 5.89 |
+
+The one-stage connection averaged 1.6% and 1.3% longer. Its P99 rose 18.8% in the first series and 1.4% in the repeat. Four- and sixteen-stage P99 also rose in both series. The size of the tail cost remains uncertain. Sixteen stages added about 0.34–0.39 KiB per setup. On a reused connection, sixteen-stage reset time changed by 0.13 µs and four consecutive interrupts by 1.25 µs. The two unguarded text paths changed by less than 1% in mean time. The reason to keep the guard is to stop expired work.
+
+Separate full-process JFR recordings include startup and the same warmup and measurement counts. CPU names include the leading sample count. Allocation shows the top weighted class. Short recordings can have tied samples.
+
+| Case | CPU | Allocation | GC count | Pause ms |
+| --- | ---: | ---: | ---: | ---: |
+| `SessionRoundTrip/sixteen` | `ConcurrentHashMap.transfer` (1) → `JarEntry.<init>` (1) | `byte[]` → `byte[]` | 3 → 3 | 5.3 → 5.8 |
+| `ResetRoundTrip/sixteen` | `Handler.parseURL` (1) → `InflaterInputStream.<init>` (1) | `byte[]` → `byte[]` | 1 → 1 | 1.3 → 1.1 |
+
+```sh
+git worktree add --detach reports/local/stage-entry-base 50f6ad1c29b7691652fd033f6cbce3b5aa92c62d
+(cd reports/local/stage-entry-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for workload in entry-assembly entry-reset entry-plain; do
+  python3 scripts/paired_transport.py "reports/local/$workload.json" --base reports/local/stage-entry-base --collect "$workload"
+  python3 scripts/paired_transport.py "reports/performance-audit/$workload-2027-01-01/paired.json"
+done
+python3 scripts/paired_transport.py reports/local/entry-assembly-repeat.json --base reports/local/stage-entry-base --collect entry-assembly
+python3 scripts/paired_transport.py reports/performance-audit/entry-assembly-repeat-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

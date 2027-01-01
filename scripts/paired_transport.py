@@ -175,6 +175,15 @@ WORKLOADS['free-loop'] = dict(
     cases={k: v for k, v in WORKLOADS['shared-loop']['cases'].items() if not k.endswith('-64')})
 WORKLOADS['rate-loop'] = dict(WORKLOADS['free-loop'], flags=['spaced'], spacing_ns=1_500_000)
 WORKLOADS['fixed-loop'] = dict(WORKLOADS['free-loop'], flags=['fixed'], period_ns=2_000_000)
+# Check the optional entry guard on setup, steady resets and an unguarded burst.
+_STAGE_ENTRY = dict(
+    shared=[path for path in WORKLOADS['reply-timed']['shared'] if path != TRANSPORT + 'WebSocketEndpoint.java']
+           + [TRANSPORT + 'WebSocketWrites.java', CORE + 'spi/PluginRegistry.java'],
+    changed=[TRANSPORT + 'PipelineAssembly.java', TRANSPORT + 'WebSocketEndpoint.java'],
+    added=[TRANSPORT + 'DeadlineStage.java'])
+WORKLOADS['entry-assembly'] = dict(WORKLOADS['assembly-drain'], **_STAGE_ENTRY)
+WORKLOADS['entry-reset'] = dict(WORKLOADS['reset-drain'], **_STAGE_ENTRY)
+WORKLOADS['entry-plain'] = dict(WORKLOADS['group-text'], cases={'one': 1, 'sixty-four': 64}, **_STAGE_ENTRY)
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

@@ -715,6 +715,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [Scheduled starts](performance-audit.md#socket-timing-at-500-scheduled-starts-per-second) compare the same two builds over 172032 measured WebSocket exchanges. With 256 replies on another event loop, the observed rate was 500.09 → 500.21 pairs/s, with 1 → 0 skipped starts. Short P99 was 149.36 → 136.59 µs. With a shared loop it was 681.21 → 249.50 µs. Keep the rate and the client waiting policy with these results. The active wait is only in the measurement client.
 
+## Deadlines between processor calls
+
+[Checks between stages](performance-audit.md#deadlines-between-processor-calls) stop the next processor or hook after drain or reset expiry even with a delayed timer. Five regressions now cover stage entry, callbacks and reconnect. Java 17 coverage and SBOM passed 858 tests with 512 stress seeds. Java 21 passed 195 focused tests. Across 180 fresh JVMs, 18432 new connections, 245760 interrupt exchanges and 49152 text bursts, sixteen-stage reset completion took 61.08 → 61.21 µs. This cannot revoke plugin work that already started.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -116,6 +116,8 @@ An optional `initializationTimeoutSeconds` deadline belongs to WebSocket session
 
 The WebSocket handler may arm a single `drainTimeoutSeconds` deadline after accepting `END`. This is connection policy. The timer belongs to the channel event loop. Processor completion and timeout compete for one terminal close. A deadline initiates cancellation, while admission waits for both channel inactivity and processing cleanup. The kernel keeps its ordinary `finish()` behavior.
 
+When either worker deadline for reset or drain is configured, `PipelineAssembly` wraps each configured stage in `DeadlineStage` outside envelope handling and activity recording. The wrapper preserves the distinction between `Processor` and `AsyncProcessor`. It asks `WebSocketEndpoint` to check the drain before a new call and both deadlines before a reset hook. This prevents an expired invocation from starting the next stage while the channel thread is busy. Cleanup always delegates to the underlying stage. The kernel owns execution order and cancellation, while the server selects the clocks and the close reason.
+
 The worker checks the same monotonic drain deadline before reserving processor output and when cleanup completes. This keeps a busy event loop from admitting expired results. The timer still requests cancellation if no worker progress is possible.
 
 Transport lifetime is separate. A raw TCP connection slot returns on channel close. An admitted WebSocket session slot returns once, only after both socket inactivity and worker cleanup have been reported. Closing a socket alone does not free that session capacity. A Netty write future returning payload-byte reservations also does not prove that the peer consumed the message.
