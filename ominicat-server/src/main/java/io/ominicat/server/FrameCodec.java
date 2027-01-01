@@ -1,5 +1,6 @@
 package io.ominicat.server;
 
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
@@ -8,11 +9,13 @@ import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.Locale;
@@ -80,23 +83,41 @@ public final class FrameCodec {
     }
 
     public String encode(Frame frame) throws JsonProcessingException {
-        return mapper.writeValueAsString(encodeNode(frame));
+        return mapper.writeValueAsString(outbound(frame));
     }
 
-    byte[] encodeUtf8(Frame frame) throws JsonProcessingException {
-        return mapper.writeValueAsBytes(encodeNode(frame));
+    void writeUtf8(OutputStream output, Frame frame) throws IOException {
+        mapper.writeValue(output, outbound(frame));
     }
 
-    private ObjectNode encodeNode(Frame frame) {
+    // Keep a single property order for the public String API and the wire writer.
+    // The buffer is a fresh read-only view owned by one serialization.
+    @JsonPropertyOrder({"type", "data", "sampleRate", "channels", "streamId", "startSample"})
+    private record Audio(String type, @JsonSerialize(using = MediaBytes.class) ByteBuffer data,
+                         int sampleRate, int channels, String streamId, long startSample) { }
+
+    @JsonPropertyOrder({"type", "data", "mimeType"})
+    private record Image(String type, @JsonSerialize(using = MediaBytes.class) ByteBuffer data, String mimeType) { }
+
+    @JsonPropertyOrder({"type", "id", "sessionId", "turnId", "correlationId", "causationId",
+            "originTimeNanos", "ingestTimeNanos", "emitTimeNanos", "frame"})
+    private record Envelope(String type, String id, String sessionId, String turnId, String correlationId,
+                            String causationId, long originTimeNanos, long ingestTimeNanos, long emitTimeNanos,
+                            Object frame) { }
+
+    private Object outbound(Frame frame) {
+        if (frame instanceof Frame.Audio value) {
+            return new Audio("audio", value.data(), value.sampleRate(), value.channels(),
+                    value.streamId(), value.startSample());
+        }
+        if (frame instanceof Frame.Image image) return new Image("image", image.data(), image.mimeType());
+        if (frame instanceof FrameEnvelope e) {
+            return new Envelope("envelope", e.id(), e.sessionId(), e.turnId(), e.correlationId(), e.causationId(),
+                    e.originTimeNanos(), e.ingestTimeNanos(), e.emitTimeNanos(), outbound(e.frame()));
+        }
         ObjectNode node = mapper.createObjectNode();
         if (frame instanceof Frame.Text value) {
             node.put("type", "text").put("text", value.text());
-        } else if (frame instanceof Frame.Audio value) {
-            node.put("type", "audio").putPOJO("data", value.data())
-                    .put("sampleRate", value.sampleRate()).put("channels", value.channels())
-                    .put("streamId", value.streamId()).put("startSample", value.startSample());
-        } else if (frame instanceof Frame.Image value) {
-            node.put("type", "image").putPOJO("data", value.data()).put("mimeType", value.mimeType());
         } else if (frame instanceof Frame.Transcript value) {
             node.put("type", "transcript").put("text", value.text()).put("speaker", value.speaker())
                     .put("startMillis", value.startMillis()).put("endMillis", value.endMillis())
@@ -110,11 +131,6 @@ public final class FrameCodec {
         } else if (frame instanceof Frame.Cancel value) {
             node.put("type", "cancel").put("reason", value.reason())
                     .put("scope", value.scope().name().toLowerCase(Locale.ROOT)).put("targetId", value.targetId());
-        } else if (frame instanceof FrameEnvelope value) {
-            node.put("type", "envelope").put("id", value.id()).put("sessionId", value.sessionId())
-                    .put("turnId", value.turnId()).put("correlationId", value.correlationId()).put("causationId", value.causationId())
-                    .put("originTimeNanos", value.originTimeNanos()).put("ingestTimeNanos", value.ingestTimeNanos()).put("emitTimeNanos", value.emitTimeNanos());
-            node.set("frame", encodeNode(value.frame()));
         } else {
             node.put("type", frame.getClass().getSimpleName());
             // Generic plugin values may depend on tree normalization, for example

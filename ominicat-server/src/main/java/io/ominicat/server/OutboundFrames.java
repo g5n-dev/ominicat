@@ -1,42 +1,49 @@
 package io.ominicat.server;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /** Prepare a single owned wire frame. A null result indicates the exact wire limit cannot be met. */
 final class OutboundFrames {
     private OutboundFrames() { }
 
-    static TextWebSocketFrame encode(FrameCodec codec, Frame frame, int limit) throws JsonProcessingException {
+    static TextWebSocketFrame encode(FrameCodec codec, Frame frame, int limit) throws IOException {
         Frame payload = frame instanceof FrameEnvelope envelope ? envelope.frame() : frame;
         // A UTF-16 code unit needs at least one byte on this JSON path, even
         // for escaped or paired characters. This is only a lower bound.
-        if (payload instanceof Frame.Text text && text.text().length() > limit
-                || payload instanceof Frame.Transcript transcript && transcript.text().length() > limit) return null;
+        if (payload instanceof Frame.Text text && text.text().length() > limit) return null;
+        if (payload instanceof Frame.Transcript t && (long) t.text().length() + t.speaker().length()
+                + t.segmentId().length() + t.role().length() > limit) return null;
         if (frame instanceof Frame.Text text) {
             int bytes = PlainText.bodyBytes(text.text(), limit);
             if (bytes == PlainText.OVERSIZE) return null;
             if (bytes >= 0) return PlainText.encode(text.text(), bytes);
         }
-        int binary = payload instanceof Frame.Audio audio ? audio.data().remaining()
-                : payload instanceof Frame.Image image ? image.data().remaining() : 0;
-        if (binary == 0) return text(codec.encode(frame), limit);
-        // The base64 alone cannot fit. Do not allocate or serialize an oversized payload.
-        if (((binary + 2L) / 3) * 4 > limit) return null;
+        long minimum;
+        if (payload instanceof Frame.Audio audio) {
+            minimum = base64Length(audio.data().remaining()) + audio.streamId().length();
+        } else if (payload instanceof Frame.Image image) {
+            minimum = base64Length(image.data().remaining()) + image.mimeType().length();
+        } else return text(codec.encode(frame), limit);
+        if (minimum > limit) return null;
         // Use the same UTF-8 conversion for text and media metadata with surrogate code units.
         if (payload instanceof Frame.Audio audio && surrogate(audio.streamId())
                 || frame instanceof FrameEnvelope e && (surrogate(e.id()) || surrogate(e.sessionId())
                 || surrogate(e.turnId()) || surrogate(e.correlationId()) || surrogate(e.causationId()))) {
             return text(codec.encode(frame), limit);
         }
-        byte[] utf8 = codec.encodeUtf8(frame);
-        return utf8.length > limit ? null : new TextWebSocketFrame(Unpooled.wrappedBuffer(utf8));
+        // Reserve space for the expected wire payload and common metadata.
+        // Longer labels and escaped characters may grow only to the configured cap.
+        int expected = (int) Math.min(limit, minimum + (frame == payload ? 128 : 512));
+        return MediaOutput.encode(codec, frame, Unpooled.buffer(expected, limit));
     }
+
+    private static long base64Length(int binary) { return (binary + 2L) / 3 * 4; }
 
     private static boolean surrogate(String text) {
         for (int i = 0; i < text.length(); i++) {

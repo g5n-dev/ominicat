@@ -2532,6 +2532,49 @@ for side in A B B A B A A B A B B A B A A B A B B A B A A B; do
 done
 ```
 
+## Bounded media output
+
+`WireEncodeProbe` calls the package encoder on immutable fixtures, compares every accepted byte with the public String representation and releases each Netty frame. The 480, 960, 1920, 3840, 4800 and 7680 byte speech packets, wrapped 960-byte packet, 600000-byte image and escape-heavy stream name have a 1 MiB budget. Other successes use the exact serialized size. Rejections use 1024 bytes. The long stream name, MIME subtype and role each contain 65536 ASCII characters. The combined-size case includes a 200-character label and 640 PCM bytes. In the expanded case a 130-character Chinese label fits the lower bound but exceeds the cap after encoding. This excludes socket writes, inference and receiver work.
+
+Baseline `cf02514` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/media-write-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `text` | 57.04 [50.27–62.41] | 57.29 [51.49–61.20] | 1.00× [0.90–1.12] | 128.00 → 128.00 |
+| `transcript` | 535.13 [515.90–551.67] | 548.03 [532.79–561.84] | 0.98× [0.96–0.99] | 1720.01 → 1720.01 |
+| `audio-640` | 1216.21 [1206.00–1222.33] | 508.86 [505.89–511.35] | 2.39× [2.38–2.40] | 2104.01 → 1880.01 |
+| `audio-960` | 1558.84 [1505.36–1665.49] | 642.23 [639.79–644.33] | 2.43× [2.37–2.51] | 2514.68 → 2288.01 |
+| `audio-480` | 967.30 [921.04–993.56] | 427.32 [418.97–446.77] | 2.26× [2.18–2.34] | 1872.01 → 1648.00 |
+| `audio-1920` | 3150.98 [3119.64–3175.51] | 882.36 [875.23–902.14] | 3.57× [3.53–3.60] | 6864.04 → 4240.01 |
+| `audio-3840` | 6042.29 [5993.34–6106.55] | 1542.12 [1533.06–1550.97] | 3.92× [3.91–3.93] | 11576.07 → 6800.02 |
+| `audio-4800` | 7437.83 [7378.06–7522.71] | 1902.26 [1889.13–1910.66] | 3.91× [3.90–3.94] | 13098.65 → 8288.02 |
+| `audio-7680` | 11824.92 [11699.52–11922.23] | 2877.14 [2840.16–2914.98] | 4.11× [4.04–4.17] | 20101.79 → 11920.03 |
+| `audio-32k` | 52519.69 [52320.32–53059.69] | 11469.74 [11426.90–11544.06] | 4.58× [4.55–4.61] | 81049.93 → 45480.13 |
+| `image-64k` | 115280.82 [114014.44–116111.37] | 22141.97 [22035.06–22246.53] | 5.21× [5.19–5.22] | 160419.27 → 89200.26 |
+| `image-studio` | 819175.52 [814611.13–825559.95] | 197431.11 [196450.68–199349.54] | 4.15× [4.13–4.18] | 1489520.20 → 801846.97 |
+| `envelope` | 1548.92 [1543.04–1553.15] | 700.11 [688.59–720.33] | 2.21× [2.20–2.23] | 3048.02 → 2160.01 |
+| `text-envelope` | 598.02 [589.16–605.57] | 431.39 [430.17–435.29] | 1.39× [1.37–1.40] | 2024.01 → 1360.01 |
+| `envelope-960` | 1990.15 [1873.95–2035.03] | 858.68 [853.31–868.56] | 2.32× [2.26–2.35] | 3501.36 → 2784.01 |
+| `escaped-stream` | 4154.83 [4064.97–4247.96] | 2961.83 [2944.05–3002.06] | 1.40× [1.39–1.41] | 9522.72 → 7392.03 |
+| `reject-64k` | 5.68 [5.62–5.78] | 5.80 [5.77–5.87] | 0.98× [0.97–0.99] | 0.00 → 0.00 |
+| `reject-stream` | 48328.57 [47900.67–49628.06] | 5.65 [5.62–5.66] | 8558.35× [8477.65–8663.55] | 122292.31 → 0.00 |
+| `reject-mime` | 48378.03 [48191.11–48502.18] | 5.80 [5.77–5.82] | 8343.79× [8324.17–8367.14] | 122092.38 → 0.00 |
+| `reject-role` | 62643.36 [62401.36–63038.23] | 4.85 [4.80–4.89] | 12928.98× [12840.87–12998.22] | 263840.74 → 0.00 |
+| `reject-both` | 1128.74 [1082.34–1186.23] | 5.65 [5.63–5.67] | 199.90× [191.89–207.03] | 2224.01 → 0.00 |
+| `reject-expanded` | 1225.09 [1213.00–1249.83] | 591.11 [581.11–596.09] | 2.07× [2.05–2.09] | 2416.01 → 1928.01 |
+
+A single wire representation serves both encoders. The byte writer keeps one capped Netty buffer. The JDK Base64 encoder takes 96-byte blocks for short packets and 384-byte blocks starting at 1536 input bytes. Only the tail may need padding. Payloads under 96 bytes keep the library serializer. A lower bound can reject oversized metadata before either path. Surrogate metadata still uses the original String conversion. The Studio-size image measured 4.15× [4.13–4.18] and 1455 → 783 KiB/op. A 960-byte speech packet measured 2.43× [2.37–2.51] and 2515 → 2288 B/op, and the 640-byte control measured 2.39× [2.38–2.40]. An escape-heavy label measured 1.40× [1.39–1.41]. The long stream and role rejections measured 8558.35× and 12928.98× because neither serializes the impossible value. The expanded label still needs the exact byte check and measured 2.07× [2.05–2.09].
+
+An exploratory block-size sweep found that 1536-byte blocks could increase allocation for a 1920-byte packet. The chosen split reduces that case from 6864 to 4240 B/op in the paired trial. Plain text was flat, short transcripts took 2.4% longer with the same allocation and the existing 64 KiB rejection took 0.12 ns longer. JFR CPU samples moved from Jackson binary reads to the byte comparison in the probe. Byte arrays dominated sampled allocations on both sides. The faster run performed more operations during the same interval, so collection counts and pause sums are totals for different amounts of work. Full-process JFR recorded 137 → 429 collections with 60.3 → 160.6 ms of pauses. Each recording includes startup, two one-second warmups and three one-second measurements of the 600000-byte image in the recording JVM.
+
+```sh
+git worktree add --detach reports/local/media-write-base cf025143e25fa056d3d76bb1f55ca61004ec9ab2
+(cd reports/local/media-write-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/media-write.json --base reports/local/media-write-base --collect media-write
+python3 scripts/paired_workload.py reports/performance-audit/media-write-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

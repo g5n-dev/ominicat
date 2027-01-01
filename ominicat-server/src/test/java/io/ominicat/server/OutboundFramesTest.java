@@ -2,6 +2,7 @@ package io.ominicat.server;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
@@ -18,7 +19,9 @@ class OutboundFramesTest {
 
     @Test void publicEncoderRetainsExactAlphabetPaddingFieldOrderAndReadOnlyOwnership() throws Exception {
         var random = new Random(293);
-        for (int length : new int[] {1, 2, 3, 4, 640, 2047, 2048, 2049, 16383, 16384, 65536}) {
+        for (int length : new int[] {1, 2, 3, 4, 95, 96, 97, 98, 191, 192, 193, 194, 383, 384, 385, 386, 640,
+                1535, 1536, 1537, 1538, 2047, 2048, 2049,
+                3071, 3072, 3073, 3074, 16383, 16384, 65536, 600000}) {
             byte[] bytes = new byte[length];
             random.nextBytes(bytes);
             String expected = Base64.getEncoder().encodeToString(bytes);
@@ -44,6 +47,84 @@ class OutboundFramesTest {
         }
         check(new Frame.Control(Frame.Signal.INTERRUPT));
         check(new Frame.Transcript("hi!", "role", 0, 1, true, 0.75));
+    }
+
+    @Test void aBoundedOutputReleasesItsBufferOnOverflowAndFailure() throws Exception {
+        var image = new Frame.Image(ByteBuffer.allocate(5000), "image/png");
+        var tooSmall = Unpooled.buffer(16, 4000);
+        assertNull(MediaOutput.encode(codec, image, tooSmall));
+        assertEquals(0, tooSmall.refCnt());
+
+        var failed = Unpooled.buffer(16, 4000);
+        record Broken(String value) implements Frame {
+            @Override public String value() { throw new IllegalStateException("failed value"); }
+        }
+        assertThrows(IllegalArgumentException.class, () -> MediaOutput.encode(codec, new Broken("x"), failed));
+        assertEquals(0, failed.refCnt());
+
+        var target = Unpooled.buffer(16, 8000);
+        var result = MediaOutput.encode(codec, image, target);
+        assertNotNull(result);
+        try {
+            assertSame(target, result.content());
+            assertEquals(codec.encode(image), result.text());
+        } finally { assertTrue(result.release()); }
+        assertEquals(0, target.refCnt());
+    }
+
+    @Test void oversizedFieldsAndCombinationsHonorTheSameExactWireBoundary() throws Exception {
+        String large = "a".repeat(65_536);
+        var bytes = ByteBuffer.allocate(640);
+        for (Frame value : List.of(
+                new Frame.Audio(bytes, 16_000, 1, large, 0),
+                new Frame.Audio(bytes, 16_000, 1, "s".repeat(200), 0),
+                new Frame.Audio(bytes, 16_000, 1, "声".repeat(130), 0),
+                new Frame.Image(bytes, "image/" + large),
+                new Frame.Transcript("ok", "s", 1, 2, true, 1, "id", 1, large),
+                new Frame.Transcript("ok", large, 1, 2, true, 1, "id", 1, "role"),
+                new Frame.Transcript("ok", "s", 1, 2, true, 1, large, 1, "role"))) {
+            assertNull(OutboundFrames.encode(codec, value, 1024));
+            var wrapped = new FrameEnvelope(value, "a", "b", "c", "d", "", 0, 0, 0);
+            assertNull(OutboundFrames.encode(codec, wrapped, 1024));
+            check(value);
+            check(wrapped);
+        }
+    }
+
+    @Test void escapedLabelsCanGrowPastTheInitialEstimateWithoutChangingWireBytes() throws Exception {
+        String label = "左右\n\\\"\u0001".repeat(4000);
+        var audio = new Frame.Audio(ByteBuffer.allocate(960), 24_000, 1, label, 240);
+        for (Frame frame : List.of(audio, new FrameEnvelope(audio, "消息", "s", "t", "c", "", 1, 2, 3))) {
+            check(frame);
+            byte[] expected = codec.encode(frame).getBytes(StandardCharsets.UTF_8);
+            var actual = OutboundFrames.encode(codec, frame, 1024 * 1024);
+            assertNotNull(actual);
+            try {
+                assertArrayEquals(expected, io.netty.buffer.ByteBufUtil.getBytes(actual.content()));
+                assertTrue(actual.content().capacity() <= 1024 * 1024);
+            } finally { assertTrue(actual.release()); }
+            assertEquals(0, actual.refCnt());
+        }
+    }
+
+    @Test void stereoAudioAndEnvelopeHaveIndependentWireVectorsAcrossBase64Tails() throws Exception {
+        var random = new Random(17);
+        for (int length : new int[]{92, 96, 100, 480, 640, 960, 1536, 1920, 3072, 3076, 3080, 3840, 48000}) {
+            byte[] pcm = new byte[length];
+            random.nextBytes(pcm);
+            var audio = new Frame.Audio(ByteBuffer.wrap(pcm), 24000, 2, "左右", 9_007_199_254_740_999L);
+            var envelope = new FrameEnvelope(audio, "aa", "s", "t", "c", "cause", -1, 0, 10);
+            String media = "{\"type\":\"audio\",\"data\":\"" + Base64.getEncoder().encodeToString(pcm)
+                    + "\",\"sampleRate\":24000,\"channels\":2,\"streamId\":\"左右\",\"startSample\":9007199254740999}";
+            String event = "{\"type\":\"envelope\",\"id\":\"aa\",\"sessionId\":\"s\",\"turnId\":\"t\","
+                    + "\"correlationId\":\"c\",\"causationId\":\"cause\",\"originTimeNanos\":-1,"
+                    + "\"ingestTimeNanos\":0,\"emitTimeNanos\":10,\"frame\":" + media + "}";
+            assertEquals(media, codec.encode(audio));
+            assertEquals(event, codec.encode(envelope));
+            check(audio);
+            check(envelope);
+            assertEquals(ByteBuffer.wrap(pcm), audio.data());
+        }
     }
 
     @Test void impossibleBase64LengthCanBeRejectedBeforeMaterializingTheMessage() throws Exception {
