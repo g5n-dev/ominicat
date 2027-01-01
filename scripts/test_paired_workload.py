@@ -400,6 +400,8 @@ class PairedWorkloadTest(unittest.TestCase):
             'sse': ('sse-stream-2026-12-29', 7),
             'time-order': ('time-order-2027-01-01', 8),
             'coverage-size': ('coverage-size-2027-01-01', 15),
+            'speaker-lookup': ('speaker-lookup-2027-01-01', 8),
+            'speaker-union': ('speaker-union-2027-01-01', 11),
             'time-series': ('time-series-2027-01-01', 29),
             'numbered-phrases': ('numbered-phrases-2027-01-01', 14),
             'numbered-reports': ('numbered-reports-2027-01-01', 11),

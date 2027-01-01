@@ -44,11 +44,11 @@ final class WindowIntervals {
         // The partially built index covers a suffix. Only a complete one
         // contains the oldest turn when a full window evicts it.
         if (expired != null && covered == window.size()) {
-            unordered.remove(expired);
-            covered--;
+            unordered.replace(expired, turn);
+        } else {
+            unordered.add(turn);
+            covered++;
         }
-        unordered.add(turn);
-        covered++;
     }
 
     ConversationMetrics metrics() {
