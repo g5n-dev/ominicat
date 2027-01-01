@@ -27,7 +27,23 @@ TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WINDOW_FILES = [CONVERSATION + cls + '.java' for cls in (
     'ConversationEvaluatorProcessor', 'RollingEvaluation', 'DisjointIntervals', 'ConversationMetrics',
     'PolicyRules', 'LiteralSearch', 'Evidence', 'Turn', 'ConversationSnapshot')]
+REORDERED = dict(
+    method='evaluate', parameter='scenario', variants={'A': None, 'B': None},
+    source=CONVERSATION + 'RollingEvaluation.java',
+    shared=[CONVERSATION + cls + '.java' for cls in (
+        'Turn', 'ConversationWindow', 'ConversationSnapshot', 'ConversationMetrics', 'OrderedIntervals',
+        'ConversationEvaluatorProcessor', 'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')],
+    added=[CONVERSATION + cls + '.java' for cls in ('WindowIntervals', 'UnorderedIntervals', 'IntervalCoverage')])
 WORKLOADS = {
+    'time-order': dict(REORDERED, fixture='WindowIntervalProbe', scenarios=[
+        f'{kind}-{n}' for n in (256, 10000) for kind in ('gap', 'overlap', 'nested', 'reversed')]),
+    'time-series': dict(REORDERED, fixture='ReorderedDurationProbe', scenarios=[
+        'skew-256', 'skew-10000', 'ties-256', 'ties-10000', '1-256', '8-256', '32-256', '64-256',
+        '1-10000', '8-10000', '32-10000', '64-10000', '256-10000',
+        'mixed-256', 'mixed-10000', 'mixed8-10000', 'mixed32-10000', 'mixed256-10000',
+        'mixed1-10000', 'mixed2-10000', 'mixed4-10000', 'mixed16-10000', 'mixed64-10000',
+        'mixed8-256', 'mixed32-256', 'batch8-10000', 'batch32-10000', 'batch64-10000',
+        'batch256-10000']),
     'excerpts': dict(fixture='EvaluationProbe', method='evaluate', parameter='scenario',
                      scenarios=['turn-256', 'turn-10000', 'dense-256', 'dense-10000', 'wide-256',
                                 'wide-10000', 'excerpt-256', 'excerpt-10000', 'repeat-wide-256'],

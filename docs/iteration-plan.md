@@ -627,6 +627,12 @@ Across 60 JVMs and 245760 measured WebSocket exchanges, the first acknowledgemen
 
 In the first 108 JVMs, 9216 new connections and 245760 interrupt exchanges, a single-stage session took 751.56 → 758.77 µs, a reset with only a drain budget 59.66 → 58.84 µs and a reset with both 61.23 → 60.41 µs. A repeat of all 108 JVMs reversed the P99 change for new sixteen-stage sessions. Four-interrupt P99 increased in both series. Medians of the six per-process P99 values were 160.38 → 161.40 and 159.44 → 161.58 µs. The repeat also had a sixteen-stage interrupt fork with a 407 µs P99. Its row averaged 59.98 → 66.18 µs. Enabling only drain added about 0.02 KiB per interrupt. The evidence supports the lifecycle fix without establishing a latency improvement.
 
+## Out-of-order speech durations
+
+[Out-of-order speech durations](performance-audit.md#out-of-order-speech-durations) now use a separate window projection with an incremental endpoint sweep during persistent disorder. Adjacent inversions measured 7.93× [7.71–8.16] at 256 turns and 208.78× [203.30–216.40] at 10000 with 162343 → 727 B/op in the larger window. At 10000 turns the 253 ms skew measured 278.17× [271.68–289.26] when warm. With construction included, one report measured 1.70× [1.66–1.74], 32 measured 1.75× [1.69–1.82] and 256 measured 10.35× [9.98–10.56].
+
+Java 17 coverage and SBOM passed 833 tests with 512 stress seeds. Java 21 passed 57 focused tests. Checks cover independent millisecond occupancy, arbitrary removals, maximum timestamps, empty intervals, restore, ring wraps, partial backfill, tied starts, skipped reports and recovery of chronological order.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

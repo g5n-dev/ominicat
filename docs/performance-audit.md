@@ -3538,6 +3538,104 @@ for workload in assembly-drain reset-drain; do
 done
 ```
 
+## Out-of-order speech durations
+
+The [window projection](../ominicat-conversation/README.md) separates speaker timing from rule matches. Ordered starts retain the queue and stack. After repeated evaluations on an out-of-order window of at least 64 turns, the new index adds and removes endpoint deltas. At most 63 binary splits separate any two nonnegative millisecond values. Leaves keep up to 16 distinct points each. A merge at half capacity avoids repeated splitting on an eviction. At most four endpoint references per retained turn remain across the total and per-speaker indexes. Recording starts at the newest end of the window. While the older part is being added in bounded steps, reports still compute the full union. A first report can merge two chronological speaker tracks. Otherwise a temporary list keeps stable timestamp order for up to 16 commits between reports. The first 8 scans at this size allocate no endpoint index. Subsequent scans backfill up to 1/32 of the window per report before discarding the sorted list.
+
+The [moving comparison](../reports/performance-audit/time-order-2027-01-01/paired.json) and [finite sequences](../reports/performance-audit/time-series-2027-01-01/paired.json) share a single JMH 1.37 probe JAR and two server JARs. A is `26cb39c`. B includes the duration index. The archives pin source and artifact hashes. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, one thread, fixed 512 MiB heap, GC profiler. Each of 444 processes warms up for 3 × 500 ms and measures 5 × 500 ms. Times show means and ranges over six forks per side. A/B summarizes three blocks in ABBA, BAAB, ABBA order. No I/O or model calls.
+
+`WindowIntervalProbe` commits a new turn and checks the reported intervals, speakers, evictions and policy on every step. `reversed` swaps adjacent starts while keeping distinct 8 ms intervals. Other rows check chronological gaps, overlap and nesting. These rows measure a warmed moving window.
+
+| Case | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 129.83 [127.20–132.67] | 128.47 [125.98–130.50] | 1.01× [0.99–1.03] | 584.00 → 584.00 |
+| `overlap-256` | 136.50 [132.23–138.93] | 139.36 [137.44–140.74] | 0.98× [0.98–0.98] | 616.00 → 616.00 |
+| `nested-256` | 143.65 [141.93–144.86] | 144.62 [142.11–147.15] | 0.99× [0.98–1.00] | 616.00 → 616.00 |
+| `reversed-256` | 3931.16 [3805.44–4076.21] | 496.09 [490.10–504.67] | 7.93× [7.71–8.16] | 5844.23 → 726.51 |
+| `gap-10000` | 137.96 [135.76–142.29] | 139.98 [137.40–142.12] | 0.99× [0.97–1.01] | 584.00 → 584.00 |
+| `overlap-10000` | 139.07 [136.08–140.92] | 146.15 [143.17–149.13] | 0.95× [0.93–0.97] | 616.00 → 616.00 |
+| `nested-10000` | 149.75 [146.03–152.46] | 151.08 [147.80–154.45] | 0.99× [0.99–1.00] | 616.00 → 616.00 |
+| `reversed-10000` | 159890.64 [155438.34–170476.17] | 765.96 [689.69–835.65] | 208.78× [203.30–216.40] | 162342.96 → 726.51 |
+
+`ReorderedDurationProbe` uses two speakers with 44 ms and 8 ms turns. The first speaker is offset by 253 ms (`skew`) or 30 ms (`ties`) from alternating 10 ms starts. Both tracks advance monotonically. The first four rows time one moving evaluation after 64 initial reports. For every report count, **one operation** constructs a processor, restores a full window, commits and checks that many new reports with 253 ms skew, then closes. Suffixes are window sizes. `mixed` shuffles each group of 16 turns across three speakers with varying durations including zero. A number after `mixed` is the report count, otherwise the row is steady. `batch` uses the same shuffle with eight commits per report. A separate bit set oracle checks the exact occupied milliseconds and speaker totals at every repeating phase.
+
+| Case | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `skew-256` | 5871.78 [5851.23–5901.35] | 569.71 [553.32–587.11] | 10.31× [10.09–10.56] | 5852.01 → 726.51 |
+| `skew-10000` | 227739.62 [221032.14–237658.59] | 818.71 [806.69–842.04] | 278.17× [271.68–289.26] | 162352.63 → 726.51 |
+| `ties-256` | 3985.77 [3951.11–4038.61] | 548.49 [541.89–556.58] | 7.27× [7.22–7.32] | 5863.98 → 726.51 |
+| `ties-10000` | 159332.19 [157094.14–163922.43] | 769.93 [747.87–809.70] | 207.00× [201.68–212.71] | 162342.10 → 726.51 |
+| `1-256` | 14052.26 [13994.52–14196.24] | 8780.83 [8038.79–9310.96] | 1.60× [1.54–1.64] | 21544.19 → 14232.10 |
+| `8-256` | 55322.13 [54944.45–56079.68] | 26957.43 [24674.71–27719.65] | 2.05× [1.98–2.14] | 62493.15 → 22161.15 |
+| `32-256` | 195478.83 [187480.82–200298.27] | 113128.08 [107461.76–118882.26] | 1.73× [1.72–1.74] | 202834.30 → 75843.99 |
+| `64-256` | 381855.28 [380408.75–385374.66] | 140431.67 [137054.19–146205.85] | 2.72× [2.64–2.78] | 391260.98 → 105137.64 |
+| `1-10000` | 543168.76 [536094.51–548899.63] | 319451.57 [305754.61–329798.11] | 1.70× [1.66–1.74] | 670916.07 → 467503.68 |
+| `8-10000` | 2100039.79 [2065145.60–2136061.62] | 925008.28 [897060.49–944247.01] | 2.27× [2.24–2.29] | 1807339.55 → 515420.18 |
+| `32-10000` | 7653905.34 [7346442.26–8337080.31] | 4384106.12 [4350083.40–4415168.38] | 1.75× [1.69–1.82] | 5703653.47 → 1610435.28 |
+| `64-10000` | 14773059.71 [14430904.50–15735930.12] | 5567128.58 [5497887.76–5623319.34] | 2.65× [2.59–2.74] | 10898769.19 → 1988938.39 |
+| `256-10000` | 58742332.25 [56621711.13–60562445.36] | 5676427.54 [5610651.38–5749281.23] | 10.35× [9.98–10.56] | 42069329.10 → 2134042.58 |
+| `mixed-256` | 5487.62 [5457.18–5534.97] | 720.81 [705.83–729.84] | 7.61× [7.56–7.67] | 6076.00 → 878.51 |
+| `mixed-10000` | 202748.05 [197985.75–209961.40] | 939.14 [912.94–1022.15] | 216.08× [204.64–222.71] | 162567.60 → 878.51 |
+| `mixed8-10000` | 1894261.33 [1881768.52–1908725.60] | 950021.42 [941999.86–973170.53] | 1.99× [1.98–2.00] | 1809341.99 → 559065.68 |
+| `mixed32-10000` | 6733778.95 [6689577.27–6797772.89] | 4521554.25 [4485917.36–4561272.16] | 1.49× [1.48–1.50] | 5711279.33 → 1660372.81 |
+| `mixed256-10000` | 51170210.03 [50218265.13–51570490.86] | 5774132.62 [5734429.46–5827028.65] | 8.86× [8.80–8.97] | 42126762.76 → 2218139.58 |
+| `mixed1-10000` | 492826.03 [490061.26–495956.37] | 528714.72 [515057.95–546083.56] | 0.93× [0.93–0.94] | 671354.45 → 551302.79 |
+| `mixed2-10000` | 698245.63 [683202.28–715605.59] | 588385.67 [576989.93–600730.59] | 1.19× [1.17–1.21] | 833922.73 → 552386.37 |
+| `mixed4-10000` | 1105539.50 [1085360.31–1127304.21] | 704825.24 [701472.40–709169.56] | 1.57× [1.56–1.58] | 1159061.61 → 554625.56 |
+| `mixed16-10000` | 3557402.08 [3497115.43–3691079.14] | 2148122.37 [2120306.85–2180743.96] | 1.66× [1.64–1.68] | 3109961.90 → 926843.73 |
+| `mixed64-10000` | 13433444.12 [13071911.33–13873595.04] | 5656201.47 [5599792.22–5712116.35] | 2.38× [2.37–2.38] | 10913277.09 → 2043322.36 |
+| `mixed8-256` | 50512.53 [48654.39–51183.21] | 26412.32 [26019.24–26607.19] | 1.91× [1.89–1.93] | 64515.75 → 26464.32 |
+| `mixed32-256` | 178874.31 [172403.02–180870.82] | 108799.11 [107204.41–111321.72] | 1.64× [1.63–1.67] | 210354.10 → 84745.28 |
+| `batch8-10000` | 1888111.57 [1862804.25–1908933.79] | 982452.58 [969749.98–1005147.42] | 1.92× [1.89–1.96] | 1821189.43 → 570665.01 |
+| `batch32-10000` | 6589128.47 [6539993.22–6645974.46] | 4831137.07 [4733673.90–4908647.12] | 1.36× [1.35–1.38] | 5758525.63 → 1729440.38 |
+| `batch64-10000` | 13069148.42 [12771337.71–13629331.05] | 5979749.17 [5917904.20–6090357.89] | 2.19× [2.17–2.21] | 11007625.07 → 2161869.99 |
+| `batch256-10000` | 51054958.30 [50558990.77–51371212.48] | 7429611.17 [7228105.87–7828720.28] | 6.87× [6.74–7.03] | 42504650.97 → 2806127.09 |
+
+Adjacent inversions measured 7.93× [7.71–8.16] at 256 turns and 208.78× [203.30–216.40] at 10000 with 162343 → 727 B/op in the larger window. At 10000 turns the 253 ms skew measured 278.17× [271.68–289.26] when warm. With construction included, one report measured 1.70× [1.66–1.74], 32 measured 1.75× [1.69–1.82] and 256 measured 10.35× [9.98–10.56].
+
+The larger shuffled window reached 216.08× [204.64–222.71] once warm, with 162568 → 879 B/op. Counting construction and restore, the first shuffled report cost 492.83 → 528.71 µs (+7.3%) and 671354 → 551303 bytes. Two measured 1.19×, eight 1.99× and 256 measured 8.86×. With eight commits per report, 8 and 256 reports measured 1.92× and 6.87×. The three ordered controls across both sizes measured 0.95–1.01× with unchanged allocation. In particular, ordered overlap at 10000 turns took 139.07 → 146.15 ns in the moving test (+5.1%). The large steady gains require enough disordered reports to finish building the index. They exclude transport, model calls and speech recognition.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `reversed-10000` | A | `Long.compare` (74) | `Object[]` | 16 | 23.11 |
+| `reversed-10000` | B | `IntervalCoverage.update` (132) | `Object[]` | 17 | 25.18 |
+| `32-10000` | A | `TimSort.mergeLo` (61) | `Object[]` | 13 | 19.32 |
+| `32-10000` | B | `IntervalCoverage.update` (68) | `int[]` | 7 | 11.10 |
+
+**Heap retained between evaluations.** [DurationFootprint](../validation/DurationFootprint.java), SHA-256 `47f99521dd05e6dbaacf13fdb9c42fe0734d551fe00fb0b9cc5353ea4709f84c`, uses the same two JARs in eight other Java 17 JVMs (ABBA, BAAB). For each row, run the entire case once for warmup, then once for measurement. Each evaluation follows an adjacent reversal of an 8 ms turn with 10 ms spacing. Speakers alternate or every retained turn has its own speaker. The driver checks the reported union, duration, speaker count, first speaker duration, score, window size and evictions. Live heap is sampled after explicit collections with Serial GC compacting on every full collection immediately before and after closing the evaluators. References to sessions and the common starting snapshot stay live across both samples. One more sample uses the same input with no evaluations. Each pair shows **additional live heap over input only / bytes released by close** per session, across four JVMs per side. Each sample includes 64 small or 4 large sessions. A keeps a cached snapshot and metrics in its window after close. This noisy diagnostic includes JVM heap variation, separate from JMH allocation per operation. It cannot size a deployment.
+
+| Turns | Speakers | Reports | A bytes | B bytes |
+| ---: | ---: | ---: | --- | --- |
+| 256 | 2 | 1 | 1654/384, 1657/384, 1654/384, 1660/384 | 592/584, 594/584, 594/584, 594/584 |
+| 256 | 2 | 64 | 1651/384, 1660/384, 1667/384, 1656/384 | 37160/37152, 37160/37152, 37160/37152, 37160/37152 |
+| 256 | 256 | 1 | 5665/384, 5665/384, 5665/384, 5665/384 | 5689/5688, 5689/5688, 5689/5688, 5689/5688 |
+| 256 | 256 | 64 | 5664/384, 5664/384, 5664/384, 5664/384 | 137584/137584, 137584/137584, 137584/137584, 137584/137584 |
+| 10000 | 2 | 1 | 40624/384, 40624/384, 40624/384, 40624/384 | 584/584, 584/584, 584/584, 584/584 |
+| 10000 | 2 | 64 | 40624/384, 40624/384, 40624/384, 40624/384 | 1426584/1426584, 1426584/1426584, 1426584/1426584, 1426584/1426584 |
+| 10000 | 10000 | 1 | 200544/384, 200544/384, 200544/384, 200544/384 | 200568/200568, 200568/200568, 200568/200568, 200568/200568 |
+| 10000 | 10000 | 64 | 200544/384, 200544/384, 200544/384, 200544/384 | 5338824/5338824, 5338824/5338824, 5338824/5338824, 5338824/5338824 |
+
+On the two-speaker 10000-turn case, B required 584 additional bytes at the first report and 1426584 after 64. With one speaker per retained turn the latter rose to 5338824 bytes. In both cases close released those additional bytes in this diagnostic. A used 40624 and 200544 bytes after 64 respectively. Many speakers remain a memory optimization opportunity. Use the smallest sufficient window and budget for the retained state separately from per-call allocation.
+
+```sh
+git worktree add --detach reports/local/time-order-base 26cb39ca2451529b2a800f6d57c8487c61010f69
+(cd reports/local/time-order-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for trial in time-order time-series; do
+  python3 scripts/paired_workload.py "reports/local/$trial.json" --base reports/local/time-order-base --collect "$trial"
+  python3 scripts/paired_workload.py "reports/performance-audit/$trial-2027-01-01/paired.json"
+done
+mkdir -p reports/local/time-order-heap
+a=reports/local/time-order-base/ominicat-server/target/ominicat-server.jar
+b=ominicat-server/target/ominicat-server.jar
+javac --release 17 -cp "$a" -d reports/local/time-order-heap validation/DurationFootprint.java
+for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
+  java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/time-order-heap:$jar" DurationFootprint
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

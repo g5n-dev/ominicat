@@ -23,8 +23,7 @@ final class RollingEvaluation {
     private int removed;
     private int pending;
     private int selected;
-    private int inversions;
-    private OrderedIntervals intervals;
+    private final WindowIntervals intervals;
 
     static boolean supports(List<PolicyRule> rules) {
         if (rules.isEmpty() || rules.size() > MAX_INDEXED_RULES) return false;
@@ -50,7 +49,7 @@ final class RollingEvaluation {
         this.capacity = window.capacity();
         this.rules = new Matches[rules.size()];
         for (int i = 0; i < rules.size(); i++) this.rules[i] = new Matches((PolicyRules.Indexed) rules.get(i));
-        if (window.size() > 0) intervals = new OrderedIntervals();
+        this.intervals = new WindowIntervals(window);
         for (int i = 0; i < window.size(); i++) include(i);
         pending = window.size();
         if (this.rules.length >= MIN_PHRASES && selected >= MIN_TURNS) seedPhrases();
@@ -92,8 +91,6 @@ final class RollingEvaluation {
                 selected--;
                 for (Matches matches : rules) matches.expire(expiring);
             }
-            if (window.size() > 1 && !OrderedIntervals.follows(expiring, window.turn(0))) inversions--;
-            if (intervals != null) intervals.remove(expiring);
             removed = Math.min(capacity, removed + 1);
         }
         include(window.size() - 1);
@@ -103,11 +100,7 @@ final class RollingEvaluation {
 
     private void include(int index) {
         Turn turn = window.turn(index);
-        if (index > 0 && !OrderedIntervals.follows(window.turn(index - 1), turn)) {
-            inversions++;
-            intervals = null;
-        }
-        if (intervals != null) intervals.add(turn);
+        intervals.include(index, turn, expiring);
         if (turn.speaker().equals(target)) selected++;
     }
 
@@ -120,14 +113,7 @@ final class RollingEvaluation {
     }
 
     ConversationMetrics metrics() {
-        int size = window.size();
-        // Out-of-order starts require the full union until every inversion leaves.
-        if (inversions > 0 || size == 0) return window.snapshot().metrics();
-        if (intervals == null) {
-            intervals = new OrderedIntervals();
-            for (int i = 0; i < size; i++) intervals.add(window.turn(i));
-        }
-        return intervals.metrics(window.turn(0).startMillis());
+        return intervals.metrics();
     }
 
     private final class Matches {
