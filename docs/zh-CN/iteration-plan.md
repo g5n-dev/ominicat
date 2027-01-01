@@ -677,6 +677,28 @@ Java 17 覆盖率和 SBOM 通过 842 项测试及 512 个压力种子。Java 21 
 
 Java 17 覆盖率和 SBOM 通过 851 项测试及 512 个压力种子。Java 21 通过 138 项定向测试。`WriteCompletionTest` 跨重连打乱完成顺序，覆盖同步成功、失败、取消和重复通知。
 
+## Studio 延迟事件与套接字截止时间
+
+迟到的关闭事件可能掩盖 [Studio](studio.md) 的超时。打断和 `end` 均已超时时，收到消息还可能误报更晚的排空超时。计时器、关闭、错误、接收和每次发送现统一检查最早到期的等待项。客户端不会自动重试。
+
+Chromium 检查使用 macOS 26.3 arm64、Google Chrome 159.0.8154.113、Java 17.0.21.1 及真实回环回显套接字。临时页面脚本推迟计时回调，将发出的 `end` 暂留 15.2 秒，并将两条控制消息从界面拦下。两版的套接字均以 1000 关闭。A 版 `9b5336f` 在 15.207 秒后显示正常关闭。B 版在 15.207 秒后显示打断确认超时。两个等待重叠时，A 启动两个计时器，B 只启动一个。正常对照和手动重连均通过。每项均用全新浏览器做一次无预热的功能检查，不据此推算吞吐量。另用静默 HTTP 夹具保留真实的 120 秒排空时限，经 120.013 秒到期后成功复用唯一会话名额。
+
+改动前有四个 Node 测试失败，改动后全部 92 项通过。Java 17 覆盖率和 SBOM 通过 851 项测试及 512 个压力种子。Java 21 通过 105 项定向测试。按顺序拼接 `validation/studio/waits.js`、`scripts/verify_waits.py` 和 `scripts/studio_browser.py` 后的 SHA-256 为 `3046285970692c7ca0ed21976861ed79554d02b04d197483bdca6d77a5d27307`。
+
+| 版本 | `console.js` SHA-256 | 服务端 JAR SHA-256 |
+| --- | --- | --- |
+| A | `94a805991b41557796af3b030f665a13934a31d1ad04e27defc420f0dcb68ba2` | `093ad27e466e8275daaa6fb9c67bb6e4ff4ad052763387813d2f706cc161e6c3` |
+| B | `0345d0577a7ad7323dcedf6d429402e503816e14fe5cba8053351557308cc8e4` | `e560945be202d37c2f2d23885b6106e14256bf78c7ef5e4515170b7de7b3f4d9` |
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_waits.py /path/to/chromium
+python3 scripts/verify_interrupt.py /path/to/chromium
+python3 scripts/verify_turn.py /path/to/chromium
+python3 scripts/verify_drain.py /path/to/chromium
+```
+
 ## 就绪队列
 
 ### 时间与注释语义

@@ -677,6 +677,28 @@ A second Java 25 run passed all six ordering cases and exposed a reconnect race 
 
 Java 17 coverage and SBOM passed 851 tests with 512 stress seeds. Java 21 passed 138 focused tests. `WriteCompletionTest` resolves promises out of order across a reconnect with synchronous success, failure, cancellation and duplicate notifications.
 
+## Studio socket deadlines across delayed events
+
+A late close could hide a [Studio](studio.md) timeout. If both a pending interrupt and an `end` were overdue, a message could also report the later drain timeout. The earliest outstanding deadline now governs timers, close, error, delivery and each send. The client keeps no automatic retry queue.
+
+The Chromium check used Google Chrome 159.0.8154.113 on macOS 26.3 arm64, Java 17.0.21.1 and a real loopback echo socket. A temporary page driver delayed the timer callback, held the outbound `end` for 15.2 s and withheld the two control messages from the UI. Both sockets closed with 1000. A at `9b5336f` reported a normal close after 15.207 s. B reported the expired interrupt after 15.207 s. Overlapping waits armed two timers in A and one in B. Normal controls and manual reconnect completed on both. Each is a single functional run with a fresh browser, without warmup or a throughput claim. The separate silent HTTP fixture reached its unmodified 120 s drain in 120.013 s and recovered the sole session slot.
+
+Four Node tests failed before the change. All 92 now pass. Java 17 coverage and SBOM passed 851 tests with 512 stress seeds. Java 21 passed 105 focused tests. The SHA-256 of `validation/studio/waits.js`, `scripts/verify_waits.py` and `scripts/studio_browser.py` concatenated in that order is `3046285970692c7ca0ed21976861ed79554d02b04d197483bdca6d77a5d27307`.
+
+| Side | `console.js` SHA-256 | Server JAR SHA-256 |
+| --- | --- | --- |
+| A | `94a805991b41557796af3b030f665a13934a31d1ad04e27defc420f0dcb68ba2` | `093ad27e466e8275daaa6fb9c67bb6e4ff4ad052763387813d2f706cc161e6c3` |
+| B | `0345d0577a7ad7323dcedf6d429402e503816e14fe5cba8053351557308cc8e4` | `e560945be202d37c2f2d23885b6106e14256bf78c7ef5e4515170b7de7b3f4d9` |
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_waits.py /path/to/chromium
+python3 scripts/verify_interrupt.py /path/to/chromium
+python3 scripts/verify_turn.py /path/to/chromium
+python3 scripts/verify_drain.py /path/to/chromium
+```
+
 ## Ready queue
 
 ### Temporal and annotation semantics

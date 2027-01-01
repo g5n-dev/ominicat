@@ -31,15 +31,16 @@
   let animationId = 0, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
   const playback = createPlayback();
-  const handshake = socketDeadline(() => {
+  const socketClock = socketDeadlines();
+  const handshake = socketClock.wait(() => {
     disconnect('连接超时 · 可重试');
     log('LOCAL', 'connection', 'WebSocket 握手超时，已断开，可尝试重新连接。', 'err');
   });
-  const drain = socketDeadline(() => {
+  const drain = socketClock.wait(() => {
     disconnect('等待排空超时 · 已断开，请核实处理结果');
     log('LOCAL', 'end', '未能按时确认服务端关闭。已释放本地资源，不会自动重发。', 'err');
   });
-  const interrupts = interruptReplies(() => disconnect('中断确认超时 · 已断开，请重新连接'));
+  const interrupts = interruptReplies(socketClock.wait(() => disconnect('中断确认超时 · 已断开，请重新连接')));
   const short = (value, max = LIMIT.preview) => String(value ?? '').slice(0, max);
   const known = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const number = value => known(value) ? value.toLocaleString('en-US') : '—';
@@ -186,7 +187,7 @@
   function sendControl(type) { return transmit({type}, false); }
   function sendTurn(frame) { return transmit(frame, true); }
   function transmit(frame, turn) {
-    if (interrupts.expireIfDue() || drain.expireIfDue()) return false;
+    if (socketClock.expireIfDue()) return false;
     if (!isOpen()) { toast('请先连接运行时', true); return false; }
     const socket = state.socket, started = now(), context = requestContext();
     const nanos = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(started * 1000000));
@@ -204,20 +205,28 @@
     if (socket.bufferedAmount + bytes > LIMIT.outgoingBytes) {
       toast('客户端发送缓冲已满，请等待后再发', true); return false;
     }
-    let written = 0;
+    function incomplete() {
+      // The server can already own the payload. Never retry a partial turn.
+      log('LOCAL', 'turn_end', '轮次边界发送失败，前一帧可能已被处理。未自动重发。', 'err');
+    }
+    let written = false;
     try {
       for (const part of packets) {
         if (socket.readyState !== WebSocket.OPEN) throw new Error('socket closed');
+        // Encoding and the first send can both consume the remaining ACK budget.
+        if (socketClock.expireIfDue()) {
+          if (written) incomplete();
+          return false;
+        }
         socket.send(part.json);
-        written++;
+        written = true;
+        state.sent++;
+        state.bytes += part.bytes;
       }
     } catch (_) {
       if (written) {
-        // The old session may already own the payload. Never append another
-        // utterance to it or resend an operation with an unknown outcome.
-        state.sent++; state.bytes += packets[0].bytes;
         disconnect('轮次发送不完整 · 已断开，请确认处理结果后再试');
-        log('LOCAL', 'turn_end', '轮次边界发送失败，前一帧可能已被处理。未自动重发。', 'err');
+        incomplete();
       } else toast('发送失败，请检查连接状态', true);
       return false;
     }
@@ -231,7 +240,6 @@
       state.lastRtt = null;
       if (context.envelope) state.pending.track(context.correlationId, started);
     }
-    state.sent += packets.length; state.bytes += bytes;
     for (const part of packets) {
       log('TX ↑', part.frame.type, preview(part.frame));
       pulse('sent');
@@ -616,38 +624,54 @@
       if (state.pendingCapture === capture) { state.pendingCapture = null; controls(); }
     }
   }
-  // One monotonic wait per socket phase. A cleared timer may already be
-  // queued. A delayed timer must not authorize a late message or a new send.
-  function socketDeadline(onTimeout) {
+  // A socket has three fixed waits. END can overlap an unacknowledged
+  // interrupt. A delayed timer, close, error or message must agree on which
+  // wait expired first. Retiring it cannot renew any other deadline.
+  function socketDeadlines() {
+    const waits = [];
     let ticket = null;
-    function clear() {
+    function schedule() {
+      let first = null;
+      for (const wait of waits) {
+        if (wait.deadline !== null && (!first || wait.deadline < first.deadline)) first = wait;
+      }
+      if (ticket && ticket.wait === first && ticket.at === first.deadline) return;
       if (ticket) clearTimeout(ticket.timer);
       ticket = null;
+      if (!first) return;
+      const next = {wait: first, at: first.deadline};
+      ticket = next;
+      next.timer = setTimeout(() => {
+        if (ticket !== next) return;
+        if (!expireIfDue()) { ticket = null; schedule(); }
+      }, Math.max(0, Math.ceil(next.at - now())));
+    }
+    function clear() {
+      for (const wait of waits) wait.deadline = null;
+      schedule();
     }
     function expireIfDue() {
-      if (!ticket || now() < ticket.deadline) return false;
+      if (!ticket || now() < ticket.at) return false;
+      const expired = ticket.wait;
       clear();
-      onTimeout();
+      expired.onTimeout();
       return true;
     }
-    function startAt(deadline) {
-      clear();
-      const next = {deadline};
-      ticket = next;
-      function arm() {
-        next.timer = setTimeout(() => {
-          if (ticket === next && !expireIfDue()) arm();
-        }, Math.max(0, Math.ceil(deadline - now())));
-      }
-      arm();
+    function wait(onTimeout) {
+      const entry = {deadline: null, onTimeout};
+      waits.push(entry);
+      return {
+        startAt(at) { entry.deadline = at; schedule(); },
+        clear() { entry.deadline = null; schedule(); },
+        get waiting() { return entry.deadline !== null; }
+      };
     }
-    return {startAt, clear, expireIfDue, get waiting() { return ticket !== null; }};
+    return {wait, clear, expireIfDue};
   }
 
   // A queued reply can still arrive after local stop. The server orders its
   // interrupt acknowledgment after every such write. Hold no PCM or command list.
-  function interruptReplies(onTimeout) {
-    const wait = socketDeadline(onTimeout);
+  function interruptReplies(wait) {
     let pending = null;
     function clear() {
       wait.clear();
@@ -673,7 +697,7 @@
       } else if (wire.type === 'interrupt') pending.raw--;
       if (pending.envelope === null && !pending.raw) clear();
     }
-    return {sent, observe, clear, expireIfDue: wait.expireIfDue, get waiting() { return pending !== null; }};
+    return {sent, observe, clear, get waiting() { return pending !== null; }};
   }
   function requestInterrupt() {
     if (!sendControl('interrupt')) {
@@ -688,8 +712,7 @@
 
   function disconnect(reason = '会话已断开') {
     const socket = state.socket;
-    handshake.clear();
-    drain.clear();
+    socketClock.clear();
     interrupts.clear();
     state.socket = null; state.sessionEpoch++; state.connectedAt = 0;
     state.pending.clear(); cancelMedia(); controls(); clientMetrics(); text('status', reason);
@@ -711,20 +734,24 @@
     handshake.startAt(deadline);
     socket.onopen = () => {
       if (state.socket !== socket) { socket.close(); return; }
-      if (handshake.expireIfDue()) return;
+      if (socketClock.expireIfDue()) return;
       handshake.clear();
       state.connectedAt = now(); text('status', '已连接 · /ws'); controls();
       log('LOCAL', 'connected', '会话已建立。配置处理器与节点示意见中央画布。', 'system');
       sendControl('start'); refreshSoon(); refreshActivity();
     };
     socket.onclose = event => {
-      if (state.socket !== socket) return;
+      if (state.socket !== socket || socketClock.expireIfDue()) return;
       disconnect('连接关闭 · ' + event.code);
       log('LOCAL', 'closed', 'WebSocket ' + event.code + (event.reason ? ' · ' + short(event.reason, 140) : ''), 'system');
     };
-    socket.onerror = () => { if (state.socket === socket) { toast('连接失败，请检查令牌与运行时', true); log('LOCAL', 'connection', 'WebSocket 连接失败；不会显示令牌。', 'err'); } };
+    socket.onerror = () => {
+      if (state.socket !== socket || socketClock.expireIfDue()) return;
+      toast('连接失败，请检查令牌与运行时', true);
+      log('LOCAL', 'connection', 'WebSocket 连接失败；不会显示令牌。', 'err');
+    };
     socket.onmessage = event => {
-      if (state.socket !== socket || drain.expireIfDue() || interrupts.expireIfDue()) return;
+      if (state.socket !== socket || socketClock.expireIfDue()) return;
       try {
         if (typeof event.data !== 'string' || event.data.length > LIMIT.frameBytes * 2) throw new Error('返回帧超出本页大小限制');
         const wire = JSON.parse(event.data), frame = wire.type === 'envelope' ? wire.frame : wire;
