@@ -45,6 +45,8 @@ stages:
       value: "[event] "
 ```
 
+Use `ProcessorFactory.isValidType(name)` to check a type before registration. A type has 1 to 64 ASCII characters, begins with a lowercase letter and may continue with lowercase letters, digits, `.`, `_` or `-`. Stage configuration and capability descriptions apply the same check. A valid name can still be unregistered.
+
 The registry rejects duplicate plugin names. Factories must create fresh processor state per session, reject unknown/invalid options and release resources in `close()`. The server performs create/close preflight before binding. Avoid network requests during construction; perform owned I/O during processing/startup callbacks instead.
 
 Before binding, preflight runs synchronously. After upgrade, a fresh session worker invokes the factories. Give each blocking operation its own deadline. A turn `interrupt` clears queued input and schedules a reset before replacement input runs, allowing the session factory to finish. Session cancellation interrupts construction and checks for closure between stages. A factory that throws must release resources it has acquired. The server closes previously returned processors in reverse order. A factory that ignores cancellation retains admission until cleanup finishes.

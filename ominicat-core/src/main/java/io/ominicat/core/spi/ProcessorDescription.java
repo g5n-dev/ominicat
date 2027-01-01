@@ -12,14 +12,13 @@ import java.util.regex.Pattern;
  */
 public record ProcessorDescription(String type, Optional<String> implementationVersion,
                                    Map<String, Support> capabilities) {
-    private static final Pattern TYPE = Pattern.compile("[a-z][a-z0-9._-]{0,63}");
     private static final Pattern CAPABILITY = Pattern.compile("[a-z][a-z0-9]*(?:[._:-][a-z0-9]+)+");
 
     /** A plugin's declaration only; none of these values means behavior was verified. */
     public enum Support { SUPPORTED, UNSUPPORTED, UNKNOWN }
 
     public ProcessorDescription {
-        if (!TYPE.matcher(Objects.requireNonNull(type, "type")).matches()) {
+        if (!ProcessorFactory.isValidType(Objects.requireNonNull(type, "type"))) {
             throw new IllegalArgumentException("invalid processor description type");
         }
         Objects.requireNonNull(implementationVersion, "implementationVersion");

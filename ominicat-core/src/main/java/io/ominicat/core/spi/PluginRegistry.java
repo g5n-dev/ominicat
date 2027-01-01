@@ -30,7 +30,7 @@ public final class PluginRegistry {
     public PluginRegistry register(ProcessorFactory factory) {
         Objects.requireNonNull(factory, "factory");
         String type = Objects.requireNonNull(call(factory, factory::type), "factory type");
-        if (!type.matches("[a-z][a-z0-9._-]{0,63}")) {
+        if (!ProcessorFactory.isValidType(type)) {
             throw new IllegalArgumentException("invalid processor type: " + type);
         }
         synchronized (factories) {

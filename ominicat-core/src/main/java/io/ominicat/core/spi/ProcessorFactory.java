@@ -11,6 +11,20 @@ import java.util.Map;
 public interface ProcessorFactory {
     /** Stable configuration type, such as {@code echo} or {@code acme-inspection}. */
     String type();
+
+    /** Check the ASCII type syntax shared by registration, declarations and stage configuration. */
+    static boolean isValidType(String value) {
+        if (value == null || value.isEmpty() || value.length() > 64) return false;
+        char first = value.charAt(0);
+        if (first < 'a' || first > 'z') return false;
+        for (int i = 1; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') continue;
+            return false;
+        }
+        return true;
+    }
+
     /** Create a new stage from an immutable options snapshot. */
     Processor create(Map<String, String> options);
 }

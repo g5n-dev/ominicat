@@ -2427,6 +2427,31 @@ python3 scripts/paired_transport.py reports/local/yaml.json --base reports/local
 python3 scripts/paired_transport.py reports/performance-audit/yaml-settings-2027-01-01/paired.json
 ```
 
+## 处理器类型名校验
+
+`PluginTypeProbe` 使用 4、22 或 64 个 ASCII 字符的名称构造一个真实 `RuntimeConfig.Stage`，或构造 64 个不同阶段、64 个无能力声明的描述、含 64 个旧式工厂的注册表。两个版本以同一个方法句柄调用方式创建阶段。注册包含使用空类加载器发现服务。准备阶段核对名称、类型数量及制品来源。计时操作把新对象或整批结果交给 JMH。测试未实例化处理器或传递帧。
+
+基线 `61c7d66`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/plugin-types-2027-01-01/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `short` | 129.65 [123.01–134.29] | 6.33 [6.27–6.35] | 20.49× [20.21–20.85] | 1528.00 → 24.00 |
+| `ordinary` | 203.26 [195.15–208.28] | 13.38 [13.20–13.53] | 15.19× [15.16–15.27] | 1528.00 → 24.00 |
+| `limit` | 367.56 [355.20–374.99] | 17.87 [17.82–17.95] | 20.56× [20.20–20.93] | 1528.00 → 24.00 |
+| `stages` | 13345.15 [12943.54–13845.77] | 1364.03 [1344.53–1398.12] | 9.78× [9.63–9.88] | 98064.16 → 1808.02 |
+| `descriptions` | 9751.91 [8352.35–15591.45] | 1317.00 [1288.23–1334.73] | 7.41× [6.46–9.24] | 14608.11 → 1808.02 |
+| `registration` | 15167.36 [14579.51–15333.07] | 2885.57 [2825.12–2924.33] | 5.26× [5.15–5.37] | 100952.18 → 4664.03 |
+
+同一种处理器名称原来有三处校验。阶段和注册表每次校验都编译正则，描述使用预编译模式。三者现在共用 `ProcessorFactory.isValidType`。语法保持 `[a-z][a-z0-9._-]{0,63}`。一个常用长度阶段的构造测得 15.19× [15.16–15.27]。阶段批量构造为 9.78× [9.63–9.88]（98064 → 1808 B/op），描述为 7.41× [6.46–9.24]，注册为 5.26× [5.15–5.37]。单独对 64 个阶段采样时，基线 CPU 栈主要落在正则匹配，分配权重靠前的是布尔数组、整数数组和正则辅助数组。新版 CPU 主要落在共享字符检查，分配主要来自阶段及其结果数组。含启动、两次一秒预热和三次一秒测量，回收次数为 115 → 21，累计暂停为 76.42 → 20.72 毫秒。定时剖析完成的批次数不同，每批成本以 JMH 为准。
+
+```sh
+git worktree add --detach reports/local/plugin-types-base 61c7d662aa8e9990c152e2004b6f054d753e3c3f
+(cd reports/local/plugin-types-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/plugin-types.json --base reports/local/plugin-types-base --collect plugin-types
+python3 scripts/paired_workload.py reports/performance-audit/plugin-types-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。

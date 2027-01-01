@@ -495,6 +495,12 @@ Across all three extended runs (36 JVMs, nine paired blocks), mean time was 333.
 
 [Integer settings and YAML loading](performance-audit.md#integer-settings-and-yaml-loading) rejects silent truncation, null numeric overrides and repeated keys. Four negative tests failed on the baseline. Java 17 coverage and SBOM now pass 742 tests and 512 stress seeds. Java 21 passes 79 targeted tests. Voice configuration first read measured 102.64 → 105.14 ms, repeated reads 1.69×.
 
+## Processor type validation
+
+[Processor type validation](performance-audit.md#processor-type-validation) shares one allocation-free ASCII check across stage configuration, declaration and registration. Across 72 JMH forks the 64-stage batch measured 9.78× and the 64-factory registration measured 5.26×. This affects setup.
+
+Java 17 coverage and SBOM passed 745 tests and 512 stress seeds. Java 21 passed 73 focused tests. The original regular expression independently checks every UTF-16 unit in both leading and subsequent positions, plus randomized lengths and mutations. Legacy plugin binaries remain covered.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
