@@ -16,6 +16,11 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 WEB = 'ominicat-server/src/main/resources/web/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'runtime-view': dict(fixture='RuntimeView', warmup=4096, samples=8192,
+                         iterations={'http-1': (256, 512), 'http-64': (256, 512)},
+                         cases={'render-1': 1, 'render-8': 1, 'render-64': 1, 'http-1': 1, 'http-64': 1},
+                         shared=[CORE + 'WorkerThreads.java'],
+                         changed=[TRANSPORT + 'RuntimeSnapshot.java'], added=[], helpers=[], classes=[]),
     'speech-pcm': dict(fixture='SpeechRoundTrip', warmup=64, samples=128, modes=('A', 'B', 'C'),
                        iterations={'paced-1s': (2, 5), 'paced-3s': (2, 5), 'paced-5s': (2, 5)},
                        cases={'short': 3, 'one-second': {'A': 3, 'B': 52, 'C': 7},

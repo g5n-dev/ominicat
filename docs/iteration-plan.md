@@ -468,6 +468,12 @@ The [Compose runtime](voice-service-deployment.md#timeout-and-recovery-boundarie
 
 Eight deployment cases failed on the original configuration. The same 16 recovery cases now pass across both files. They interrupt or let each provider stall and also hold a response after one timed PCM chunk. The first HTTP peer remains open across replacement or reconnect. All checks use loopback with synthetic bytes. A separate Java 17 run with `-Dominicat.testVoiceExampleTimeout=true` used the configured 10 s waits. The eight stalled turns took 10005–10081 ms from submission to `1011`. Java 17 coverage and SBOM passed 721 tests with 512 stress seeds. Java 21 passed 81 focused tests. Compose configuration passed quiet validation. External model timing and proxy behavior under real traffic remain unmeasured.
 
+## Runtime status snapshots
+
+[Runtime status snapshots](performance-audit.md#runtime-status-snapshots) reuse the stage description and JVM management handles. Resource gauges and counters stay live. Across 60 fresh JVMs, rendering one and 64 stages measured 1.92× and 3.40×. The 64-stage case allocated 32.02 → 7.25 KiB/op. Complete loopback GETs measured 1.12× and 1.13× respectively.
+
+Java 17 coverage and SBOM passed 722 tests with 512 stress seeds. Java 21 passed 49 focused tests including simultaneous reads, the metadata allowlist, changing counters and connection release.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

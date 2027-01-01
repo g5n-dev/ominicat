@@ -75,6 +75,8 @@ Runtime metadata deliberately omits plugin options, model names, prompts, endpoi
 
 ## Read-only runtime API
 
+The server reuses the public stage description across polls. It samples counters and JVM gauges anew for each request. The response keeps `Cache-Control: no-store`. See [runtime status snapshots](performance-audit.md#runtime-status-snapshots).
+
 `GET /api/runtime` returns schema version 1:
 
 | Field | Contents |
