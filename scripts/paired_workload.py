@@ -497,6 +497,11 @@ WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
 WORKLOADS['events-http'] = dict(WORKLOADS['deadline'], added=[BODY + 'ChatDelta.java'])
 # Independently repeat the short speech control outside the six-case HTTP matrix.
 WORKLOADS['speech-control'] = dict(WORKLOADS['events-http'], scenarios=['speech-640'])
+WORKLOADS['echo-identity'] = dict(
+    WORKLOADS['registry'], scenarios=['echo', 'echo-8'], source=BODY + 'EchoFactory.java',
+    shared=[CORE + name + '.java' for name in ('Pipeline', 'WorkerThreads', 'spi/ProcessorFactory',
+                                               'spi/ConcurrentProcessorFactory', 'spi/PluginRegistry')]
+           + [BODY + 'Options.java'])
 WORKLOADS['journal-write'] = dict(WORKLOADS['journal'], scenarios=['append', 'rolling'])
 WORKLOADS['rolling'] = dict(WORKLOADS['evaluation'], added=[
     CONVERSATION + 'RollingEvaluation.java', CONVERSATION + 'DisjointIntervals.java'])

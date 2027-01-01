@@ -27,20 +27,21 @@ public final class SessionRoundTrip {
         };
         var stage = new RuntimeConfig.Stage("test-echo", Map.of());
         var config = new RuntimeConfig("127.0.0.1", 0, 4, 1, 4096, 15, null, Collections.nCopies(stages, stage));
-        boolean extended = args.length == 2 && args[1].equals("drain-tail");
-        if (extended || (args.length == 2 && args[1].equals("drain"))) {
+        String profile = args.length == 2 ? args[1] : "";
+        boolean extended = profile.equals("drain-tail") || profile.equals("overlap-tail");
+        if (profile.equals("drain") || profile.equals("drain-tail")) {
             config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
                     config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
                     config.maxConnections(), 10);
             check(config.drainTimeoutSeconds() == 10 && config.initializationTimeoutSeconds() == 0);
-        } else if (args.length == 2 && args[1].equals("overlap")) {
+        } else if (profile.equals("overlap") || profile.equals("overlap-tail")) {
             config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
                     config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
                     config.maxConnections(), 10, 10, 10);
             check(config.initializationTimeoutSeconds() == 10 && config.resetTimeoutSeconds() == 10
                     && config.drainTimeoutSeconds() == 10);
         } else if (args.length > 1) {
-            check(args.length == 2 && args[1].equals("deadline"));
+            check(profile.equals("deadline"));
             config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
                     config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
                     config.maxConnections(), config.drainTimeoutSeconds(), 10);

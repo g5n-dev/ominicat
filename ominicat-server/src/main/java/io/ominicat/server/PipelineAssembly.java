@@ -28,7 +28,7 @@ final class PipelineAssembly {
 
     Pipeline create(ActivitySession activity, BooleanSupplier stopped, SessionDeadline startup,
                     DeadlineStage.Check check) {
-        List<Processor> processors = new ArrayList<>(stages.size());
+        Processor[] processors = new Processor[stages.size()];
         try {
             var builder = Pipeline.builder();
             for (int index = 0; index < stages.size(); index++) {
@@ -36,7 +36,7 @@ final class PipelineAssembly {
                 if (startup != null) startup.check();
                 RuntimeConfig.Stage stage = stages.get(index);
                 Processor processor = plugins.createInterruptibly(stage.type(), stage.options());
-                processors.add(processor);
+                claim(processors, index, processor);
                 Processor decorated = EnvelopeProcessor.wrap(processor);
                 if (activity != null) decorated = activity.wrap(decorated, index, stage.type());
                 builder.add(DeadlineStage.wrap(decorated, check));
@@ -52,8 +52,9 @@ final class PipelineAssembly {
                 interrupted = true;
                 failure = new CancellationException("interrupted during initialization").initCause(failure);
             }
-            for (int index = processors.size() - 1; index >= 0; index--) {
-                Processor processor = processors.get(index);
+            for (int index = processors.length - 1; index >= 0; index--) {
+                Processor processor = processors[index];
+                if (processor == null) continue;
                 try { processor.close(); }
                 catch (Throwable cleanup) {
                     if (cleanup instanceof InterruptedException) interrupted = true;
@@ -67,22 +68,45 @@ final class PipelineAssembly {
         }
     }
 
+    // A fresh decorator would hide a duplicate from Pipeline.Builder. Claim
+    // each raw identity once, before wrapping or taking cleanup responsibility.
+    private static void claim(Processor[] owned, int index, Processor processor) {
+        // RuntimeConfig limits a chain to 64 stages. Never call plugin equals or hashCode.
+        // The new slot ends the scan. Remove it on a match so only the first owner closes it.
+        owned[index] = processor;
+        int first = 0;
+        while (owned[first] != processor) first++;
+        if (first < index) {
+            owned[index] = null;
+            throw new ReusedProcessorException(index, first);
+        }
+    }
+
+    private static final class ReusedProcessorException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        ReusedProcessorException(int index, int previous) {
+            super("Configuration rejected by stage #" + (index + 1) + " because its factory reused the processor"
+                    + " from stage #" + (previous + 1) + ". Return a fresh instance for each stage.");
+        }
+    }
+
     void preflight() {
-        List<Processor> instances = new ArrayList<>();
+        Processor[] instances = new Processor[stages.size()];
         List<Throwable> problems = new ArrayList<>();
         int rejectedStage = -1;
         int stageIndex = 0;
         try {
             for (RuntimeConfig.Stage stage : stages) {
-                instances.add(plugins.create(stage.type(), stage.options()));
+                claim(instances, stageIndex, plugins.create(stage.type(), stage.options()));
                 stageIndex++;
             }
         } catch (Throwable rejected) {
             problems.add(rejected);
             rejectedStage = stageIndex;
         } finally {
-            for (int index = instances.size() - 1; index >= 0; index--) {
-                try { instances.get(index).close(); }
+            for (int index = stageIndex - 1; index >= 0; index--) {
+                try { instances[index].close(); }
                 catch (Throwable cleanupFailure) {
                     if (cleanupFailure instanceof InterruptedException) Thread.currentThread().interrupt();
                     problems.add(cleanupFailure);
@@ -96,7 +120,12 @@ final class PipelineAssembly {
                 throw fatal;
             }
         }
-        if (!problems.isEmpty()) throw configurationError(rejectedStage);
+        if (problems.isEmpty()) return;
+        // Report the two indices without attaching plugin or cleanup exceptions.
+        if (problems.get(0) instanceof ReusedProcessorException duplicate) {
+            throw new IllegalArgumentException(duplicate.getMessage());
+        }
+        throw configurationError(rejectedStage);
     }
 
     private IllegalArgumentException configurationError(int index) {

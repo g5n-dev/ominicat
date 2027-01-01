@@ -58,7 +58,7 @@ class ServerAdversarialTest {
     }
 
     @Test void pingFloodAgainstNonreadingTcpPeerIsBoundedAndRecovers() throws Exception {
-        try (var server = server(1, 1024, 60, () -> (frame, next) -> next.accept(frame)).start();
+        try (var server = server(1, 1024, 60, PassThrough::new).start();
                 var slow = new RawWebSocketClient(server.port())) {
             assertEquals(101, slow.status);
             Thread writer = WorkerThreads.start("server-ping-fixture-", () -> {
@@ -75,7 +75,7 @@ class ServerAdversarialTest {
     }
 
     @Test void pingRenewsInboundIdleTimeoutAndSilenceReleasesTheSlot() throws Exception {
-        try (var server = server(1, 1024, 1, () -> (frame, next) -> next.accept(frame)).start();
+        try (var server = server(1, 1024, 1, PassThrough::new).start();
              var client = new RawWebSocketClient(server.port())) {
             assertEquals(101, client.status);
             // Remain connected beyond the original one-second deadline using pings alone.
@@ -96,7 +96,7 @@ class ServerAdversarialTest {
     @Test void rawHalfHandshakesRespectConnectionCapAndRecoverAfterClose() throws Exception {
         var config = new RuntimeConfig("127.0.0.1", 0, 8, 1, 1024, 60, null,
                 List.of(new RuntimeConfig.Stage("adversarial-test", Map.of())), 2);
-        try (var server = server(config, () -> (frame, next) -> next.accept(frame)).start();
+        try (var server = server(config, PassThrough::new).start();
                 var first = new Socket("127.0.0.1", server.port()); var second = new Socket("127.0.0.1", server.port())) {
             await(() -> server.resources().connections() == 2, Duration.ofSeconds(2));
             try (var rejected = new Socket("127.0.0.1", server.port())) {
@@ -137,7 +137,7 @@ class ServerAdversarialTest {
 
     @Test void nativeSocketChurnReleasesWorkersDescriptorsAndQueuedBytes() throws Exception {
         long beforeDescriptors = descriptors();
-        try (var server = server(16, 4096, 10, () -> (frame, next) -> next.accept(frame)).start()) {
+        try (var server = server(16, 4096, 10, PassThrough::new).start()) {
             for (int index = 0; index < 250; index++) {
                 try (var client = new RawWebSocketClient(server.port())) {
                     assertEquals(101, client.status);
@@ -240,7 +240,7 @@ class ServerAdversarialTest {
         return bean instanceof com.sun.management.UnixOperatingSystemMXBean unix ? unix.getOpenFileDescriptorCount() : -1;
     }
 
-    private static void await(java.util.function.BooleanSupplier done, Duration timeout) throws InterruptedException {
+    static void await(java.util.function.BooleanSupplier done, Duration timeout) throws InterruptedException {
         long until = System.nanoTime() + timeout.toNanos();
         while (!done.getAsBoolean() && System.nanoTime() < until) Thread.sleep(10);
         assertTrue(done.getAsBoolean(), "Condition did not become true within " + timeout);

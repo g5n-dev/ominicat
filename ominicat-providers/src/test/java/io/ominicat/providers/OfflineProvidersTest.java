@@ -3,6 +3,7 @@ package io.ominicat.providers;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.ominicat.core.Frame;
+import io.ominicat.core.Pipeline;
 import io.ominicat.core.Processor;
 import io.ominicat.core.spi.PluginRegistry;
 import java.nio.ByteBuffer;
@@ -13,6 +14,19 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class OfflineProvidersTest {
+    @Test
+    void repeatedEchoStagesCanShareConfigurationWithoutSharingIdentity() throws Exception {
+        var registry = new PluginRegistry();
+        try (var first = registry.create("echo", Map.of());
+             var second = registry.createInterruptibly("echo", Map.of())) {
+            var chain = Pipeline.builder().add(first).add(second).build();
+            var input = new Frame.Text("hello");
+            var outputs = new ArrayList<Frame>();
+            chain.process(input, outputs::add);
+            assertEquals(1, outputs.size());
+            assertSame(input, outputs.get(0));
+        }
+    }
     @Test
     void echoPreservesAnyFrameIncludingApplicationExtensions() throws Exception {
         record Extension(int value) implements Frame {}

@@ -723,6 +723,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [Write alarms](performance-audit.md#one-alarm-per-pending-flush) share one timer among pending writes from the same flush. A stopped reader with a 1 MiB write and 256 queued replies held 42 scheduled tasks instead of 258. Only the idle timer remained after reading. In 300 fresh Java 17 JVMs, the synthetic 512-write cycle used 81920.01 → 33792.01 B. Check the separate TCP controls for latency costs. Java 17 coverage and SBOM passed 863 tests, Java 21 passed 150 focused tests. The write limit and force-close interval are unchanged.
 
+## Ownership before decoration
+
+[Processor ownership](performance-audit.md#ownership-before-decoration) now covers repeated echo stages, preflight and session assembly. Duplicate raw instances fail before wrapping and close once. Java 17 coverage and SBOM passed 867 tests with 512 stress seeds. Java 21 passed 164 focused tests and Java 25 passed 13. The comparison used 192 fresh JVMs. After 512 warmups, sixteen-stage loopback setup took 315.65 → 313.58 µs. The server does not track instances across sessions.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

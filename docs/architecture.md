@@ -57,6 +57,8 @@ The same Java 17 bytecode runs on Java 17, 21 and 25. `WorkerThreads` uses named
 
 Each session exclusively owns a fresh pipeline and its processor instances. Synchronous processor invocations, reset hooks and cleanup run serially on one session worker. A processor may emit zero, one or many frames synchronously. It must not retain a synchronous `FrameSink` for later use.
 
+`PipelineAssembly` checks identities before decoration. The server compares references against the acquired prefix of at most 64 stages. This avoids calling plugin equality code or retaining a global registry of live processors. The same check protects preflight and worker initialization even though the latter adds session-specific wrappers.
+
 `AsyncProcessor` is the separate callback contract. Its emitter queues continuations at the next stage, with the originating cancellation generation. Callback threads never enter downstream processors directly. Continuations share the bounded session queue; live asynchronous invocations have their own count limit. A successful `tryEmit` means queue acceptance, not downstream execution or delivery. Producers must handle rejection and eventually call `complete()` or `fail()`.
 
 ## Locking and callback boundaries

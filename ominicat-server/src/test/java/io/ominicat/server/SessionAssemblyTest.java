@@ -378,7 +378,7 @@ class SessionAssemblyTest {
         }
 
         @Override public Processor get() {
-            if (calls.incrementAndGet() <= preflight) return (input, next) -> next.accept(input);
+            if (calls.incrementAndGet() <= preflight) return new PassThrough();
             creator.set(Thread.currentThread());
             entered.countDown();
             while (release.getCount() != 0) {

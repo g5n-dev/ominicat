@@ -4390,6 +4390,81 @@ python3 scripts/paired_transport.py reports/local/write-clock-repeat.json --base
 python3 scripts/paired_transport.py reports/performance-audit/write-clock-repeat-2027-01-01/paired.json
 ```
 
+## Ownership before decoration
+
+The built-in `EchoFactory` returned a shared stateless lambda on the tested JVM. Adding the two results to `Pipeline.builder()` failed at `c9c7c67` (A). In the server, a new decorator for each stage concealed a duplicate returned by a custom factory. Preflight could close the same object twice. A session could acquire it for two stages after a successful preflight.
+
+B creates a new echo for every call. `PipelineAssembly` compares raw references before adding a decorator. It compares at most 64 stages and invokes no plugin equality code. The failed third acquisition closes the first two once in reverse order. The session test checks `1011`, slot reuse, a valid three-stage echo and `1000`. A separate test interrupts and resumes a 64-stage echo pipeline. A factory must still isolate different sessions.
+
+The [factory probe](../reports/performance-audit/echo-identity-2027-01-01/paired.json) times lookup, creation, class checks and close. `echo` runs one call. `echo-8` includes submitting and joining eight tasks with 256 calls each. JMH 1.37 uses one caller and the GC profiler. Each fork warms up for 3 × 500 ms and measures 5 × 500 ms. The sixth iteration including worker teardown is archived separately. The probe checks class and count. The direct pipeline test checks instance identity and output.
+
+The [connection probe](../reports/performance-audit/owned-stages-2027-01-01/paired.json) uses the same before and after server JARs. It repeats the [setup comparison](#deadlines-between-processor-calls) with counting factories, 64 warmups and 192 measured loopback connections per JVM. These rows include the raw identity check, worker, client and server.
+
+The [preflight matrix](../reports/performance-audit/echo-preflight-2027-01-01/paired.json) calls `EchoFactory` with 1, 16 and 64 stages. Each preflight retains the instances through reverse cleanup. Every JVM also checks rejection of unknown options, then warms up for 4096 batches and measures 8192 more. Each batch runs 32 preflights. The table reports time, CPU and allocation per preflight. The class-only probe above can eliminate unused objects.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each row runs in 12 fresh JVMs in ABBA, BAAB, ABBA order. Times show means and ranges of six process means per side. Ratios use three paired blocks. Arrows show mean A → B. All five archives include the source and artifact hashes.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `echo` | 8.92 [8.79–9.13] | 4.34 [4.32–4.38] | 2.05× [2.04–2.07] | 40.00 → 0.00 |
+| `echo-8` | 36000.26 [35841.76–36167.83] | 22750.33 [22284.29–23160.55] | 1.58× [1.57–1.61] | 82717.12 → 734.49 |
+
+| Stages | A ns | B ns | A/B | CPU ns | Bytes per preflight |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `one` | 100.00 [88.83–141.92] | 38.30 [27.39–44.46] | 2.61 [2.55–2.68] | 203.55 → 77.51 | 161.99 → 69.58 |
+| `sixteen` | 237.58 [236.06–239.40] | 127.10 [125.75–127.98] | 1.87 [1.86–1.88] | 241.10 → 139.32 | 672.00 → 360.00 |
+| `sixty-four` | 786.67 [778.75–798.56] | 872.41 [867.81–877.31] | 0.90 [0.90–0.91] | 811.87 → 887.76 | 2504.00 → 1320.00 |
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 741.49 [733.92–757.77] | 733.75 [720.63–744.62] | 1.01 [1.00–1.03] | 540.50 → 535.81 | 1326.50 → 1393.76 | 1774.36 → 1719.23 | 31.56 → 31.52 | 46.17 → 46.42 |
+| `four` | 741.83 [726.83–753.17] | 749.58 [721.18–805.20] | 0.99 [0.96–1.02] | 542.76 → 547.26 | 1410.51 → 1717.66 | 1763.74 → 1789.76 | 32.12 → 32.12 | 45.98 → 46.82 |
+| `sixteen` | 729.17 [715.25–741.13] | 743.37 [721.76–762.70] | 0.98 [0.97–1.00] | 530.99 → 543.43 | 1270.33 → 1595.97 | 1831.53 → 1935.10 | 34.59 → 34.53 | 46.42 → 45.92 |
+| `delay` | 8953.31 [8820.50–9036.28] | 8948.93 [8879.49–9008.76] | 1.00 [1.00–1.01] | 1425.23 → 1435.37 | 11994.57 → 12695.24 | 4604.45 → 4733.16 | 31.54 → 31.55 | 52.68 → 54.07 |
+
+The [second setup run](../reports/performance-audit/owned-stages-repeat-2027-01-01/paired.json) repeats all four rows with identical sources, classes, JARs and settings. Each P99 comes from only 192 connections in one JVM. Both tables report averages of six such quantiles per side.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 739.09 [732.26–750.54] | 720.83 [670.67–747.18] | 1.03 [0.99–1.07] | 537.33 → 518.67 | 1351.60 → 1552.35 | 1769.00 → 1727.32 | 31.58 → 31.51 | 46.28 → 46.27 |
+| `four` | 738.82 [722.55–747.40] | 743.31 [728.37–753.79] | 0.99 [0.98–1.00] | 540.52 → 540.72 | 1300.19 → 1719.01 | 1727.87 → 1765.00 | 32.14 → 32.12 | 46.36 → 45.91 |
+| `sixteen` | 739.10 [716.11–758.92] | 748.25 [736.80–763.98] | 0.99 [0.96–1.01] | 540.97 → 547.98 | 1397.95 → 1656.83 | 1854.93 → 1875.70 | 34.57 → 34.55 | 46.42 → 46.15 |
+| `delay` | 8962.72 [8877.82–9067.67] | 8953.28 [8922.12–9004.12] | 1.00 [1.00–1.01] | 1455.94 → 1427.57 | 11358.75 → 11575.37 | 4745.44 → 4670.33 | 31.57 → 31.52 | 52.74 → 52.41 |
+
+The [longer run](../reports/performance-audit/owned-tail-2027-01-01/paired.json) keeps the same JARs, 10 s deadlines, ping, text, end, close and exact creation and cleanup checks. The fixture adds `overlap-tail` to run 512 warmups and 4096 measured connections in each JVM. It covers 147456 measured connections, excluding the intentionally delayed factory. Source hashes for the fixture and runner differ from those in the short runs.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 312.32 [304.86–322.36] | 311.33 [306.72–317.61] | 1.00 [0.99–1.02] | 228.42 → 227.43 | 543.52 → 537.19 | 875.31 → 884.79 | 31.26 → 31.25 | 46.03 → 46.60 |
+| `four` | 313.74 [311.65–318.27] | 316.04 [311.58–326.07] | 0.99 [0.98–1.00] | 231.12 → 231.53 | 536.47 → 553.43 | 908.22 → 918.15 | 31.76 → 31.75 | 46.32 → 46.56 |
+| `sixteen` | 315.65 [312.87–317.09] | 313.58 [310.19–319.18] | 1.01 [1.00–1.01] | 231.09 → 230.38 | 554.57 → 542.15 | 927.11 → 901.04 | 34.03 → 34.00 | 48.65 → 46.16 |
+
+Skipping option traversal for an empty map reduces allocation. Even when all instances stay live, sixteen-stage preflight is 1.87× faster. The full 64-stage scan costs 86 ns extra and saves 1184 bytes per preflight. This is a bounded cost during startup. Both short connection runs have higher four- and sixteen-stage P99. In the longer run all three means are within 1%, four-stage P99 rises 3.2% and sixteen-stage P99 falls 2.2%. Keep the two short-run regressions visible when assessing bursts of new connections.
+
+Separate JFR runs include startup. `echo-8` profiles two 1 s warmups and three 1 s measurements. `sixteen` profiles 64 warmups and 192 connections. CPU names include leading sample count. Allocation shows the highest weighted class.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `echo-8` | A | `RegistryCreateProbe.batch` (28) | `ImmutableCollections$MapN$MapNIterator` | 42 | 32.44 |
+| `echo-8` | B | `StringLatin1.hashCode` (24) | `WorkerThreads$SubmittedTask` | 2 | 3.42 |
+| `sixteen` | A | `MethodHandles$Lookup.checkSecurityManager` (1) | `byte[]` | 3 | 5.92 |
+| `sixteen` | B | `MacOSXSocketOptions.keepAliveOptionsSupported0` (1) | `byte[]` | 3 | 5.76 |
+
+```sh
+git worktree add --detach reports/local/ownership-base c9c7c67222e75adcbd44336bb12386ebb92513cf
+(cd reports/local/ownership-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/echo.json --collect echo-identity --base reports/local/ownership-base
+python3 scripts/paired_transport.py reports/local/preflight.json --collect echo-preflight --base reports/local/ownership-base
+python3 scripts/paired_transport.py reports/local/owned-stages.json --collect owned-stages --base reports/local/ownership-base
+python3 scripts/paired_transport.py reports/local/owned-tail.json --collect owned-tail --base reports/local/ownership-base
+python3 scripts/paired_workload.py reports/performance-audit/echo-identity-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/echo-preflight-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/owned-stages-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/owned-stages-repeat-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/owned-tail-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

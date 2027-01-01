@@ -156,7 +156,7 @@ class RuntimeApiTest {
                 @Override public String type() { return stage.type(); }
                 @Override public Processor create(Map<String, String> options) {
                     created.incrementAndGet();
-                    return (frame, next) -> next.accept(frame);
+                    return new PassThrough();
                 }
             });
         }
