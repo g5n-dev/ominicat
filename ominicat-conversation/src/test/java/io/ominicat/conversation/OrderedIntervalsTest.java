@@ -12,6 +12,26 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class OrderedIntervalsTest {
+    @Test void aGapDoesNotConsumeTheNextOverlapAndNestingCannotStealASuccessor() {
+        var index = new OrderedIntervals();
+        var retained = new ArrayDeque<Turn>();
+        int i = 0;
+        for (int[] span : List.of(new int[]{0, 2}, new int[]{2, 2}, new int[]{4, 12},
+                new int[]{4, 12}, new int[]{8, 32}, new int[]{8, 14}, new int[]{10, 17},
+                new int[]{14, 20}, new int[]{21, 22}, new int[]{30, 37}, new int[]{32, 37},
+                new int[]{37, 40}, new int[]{39, 39}, new int[]{39, 44})) {
+            var next = turn(i, span[0], span[1], i % 3 == 0 ? "a" : "b");
+            i++;
+            retained.addLast(next);
+            index.add(next);
+            check(index, retained);
+        }
+        while (!retained.isEmpty()) {
+            index.remove(retained.removeFirst());
+            check(index, retained);
+        }
+    }
+
     @Test void mixedGapsOverlapsAndTiesMatchMillisecondCoverageAtEveryEviction() {
         var random = new Random(0x2e9df32);
         for (int capacity : List.of(1, 2, 3, 17, 128)) {

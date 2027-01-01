@@ -395,10 +395,24 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workload.summarize(data)
 
+    def test_overlap_repeat_uses_the_same_artifacts(self):
+        observations = []
+        for name in ('adjacent', 'adjacent-repeat'):
+            path = workload.ROOT / f'reports/performance-audit/{name}-2027-01-01/paired.json'
+            data = workload.parse_json(name, workload.privacy_check(name, path.read_bytes()))
+            self.assertEqual('adjacent', data['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            observations.append(data)
+        first, second = observations
+        self.assertEqual(first['hashes'], second['hashes'])
+        self.assertNotEqual(first['rows'], second['rows'])
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
             'time-order': ('time-order-2027-01-01', 8),
+            'adjacent': ('adjacent-2027-01-01', 12),
             'coverage-size': ('coverage-size-2027-01-01', 15),
             'speaker-lookup': ('speaker-lookup-2027-01-01', 8),
             'speaker-union': ('speaker-union-2027-01-01', 11),
