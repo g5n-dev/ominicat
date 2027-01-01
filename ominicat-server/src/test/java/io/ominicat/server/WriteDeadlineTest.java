@@ -14,15 +14,24 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(18)
 class WriteDeadlineTest {
     private static final String SLOW = "{\"type\":\"text\",\"text\":\"slow\"}";
+    private static final String BURST = "{\"type\":\"text\",\"text\":\"burst\"}";
     private static final String FAST = "{\"type\":\"text\",\"text\":\"ready\"}";
     private static final OminiCatServer.Resources EMPTY = new OminiCatServer.Resources(0, 0, 0, 0, 0);
 
     @Test void inboundActivityCannotRetainOneStalledWriteOrItsAdmissionSlot() throws Exception {
+        stalled(SLOW);
+    }
+
+    @Test void aBurstOfSmallWritesStillExpiresBelowTheOutputBudget() throws Exception {
+        stalled(BURST);
+    }
+
+    private void stalled(String request) throws Exception {
         try (var server = start(1); var peer = new RawWebSocketClient(server.port())) {
             assertEquals(101, peer.status);
-            peer.text(SLOW);
+            peer.text(request);
             await(() -> server.resources().pendingOutputBytes() > 0);
-            // A single queued message is below the byte cap. No further replies,
+            // All scheduled data fits below the byte cap. No further replies,
             // no end and no silence on the inbound side to trigger other limits.
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
             while (!server.resources().equals(EMPTY) && System.nanoTime() < until) {
@@ -83,6 +92,9 @@ class WriteDeadlineTest {
         return ServerAdversarialTest.server(config, () -> (frame, next) -> {
             if (frame instanceof Frame.Text text && text.text().equals("slow")) {
                 next.accept(new Frame.Text("x".repeat(8 * 1024 * 1024)));
+            } else if (frame instanceof Frame.Text input && input.text().equals("burst")) {
+                var part = new Frame.Text("x".repeat(2048));
+                for (int i = 0; i < 4096; i++) next.accept(part);
             } else next.accept(frame);
         }).start();
     }

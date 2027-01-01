@@ -12,6 +12,8 @@ final class WriteDeadline extends ChannelOutboundHandlerAdapter {
     private final int seconds;
     private final Runnable expire;
     private ChannelPromise awaitingFlush;
+    private ChannelPromise[] earlier;
+    private int count;
 
     WriteDeadline(int seconds, Runnable expire) {
         this.seconds = seconds;
@@ -24,18 +26,35 @@ final class WriteDeadline extends ChannelOutboundHandlerAdapter {
             context.write(message, promise);
             return;
         }
-        var previous = awaitingFlush;
-        awaitingFlush = promise.unvoid();
-        context.write(message, awaitingFlush);
-        // The endpoint uses writeAndFlush. If multiple messages are ever
-        // queued before a flush, start the earlier clock without extending it.
-        if (previous != null) watch(context, previous);
+        var pending = promise.unvoid();
+        if (awaitingFlush != null) {
+            // The usual single write needs no array. Keep bounded storage for
+            // a group. Extra unflushed writes start individual clocks directly.
+            if (earlier == null) earlier = new ChannelPromise[WebSocketWrites.FLUSH_INTERVAL - 1];
+            if (count < earlier.length) earlier[count++] = awaitingFlush;
+            else watch(context, awaitingFlush);
+        }
+        awaitingFlush = pending;
+        context.write(message, pending);
     }
 
     @Override public void flush(ChannelHandlerContext context) {
         var pending = awaitingFlush;
         awaitingFlush = null;
+        // A synchronous completion can start another write. Detach this
+        // group before passing the flush to the next handler.
+        var group = earlier;
+        int size = count;
+        if (size > 0) {
+            earlier = null;
+            count = 0;
+        }
         context.flush();
+        for (int i = 0; i < size; i++) {
+            watch(context, group[i]);
+            group[i] = null;
+        }
+        if (earlier == null) earlier = group;
         if (pending != null) watch(context, pending);
     }
 

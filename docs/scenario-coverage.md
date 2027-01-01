@@ -70,6 +70,8 @@ Session generation fences reject stale downstream emissions; they do not retract
 
 `END` is an application marker, not a barrier for independent delayed callbacks. For embedded asynchronous processing, `completion()` after `finish()` is the drain barrier. Providers must use finite deadlines, honor rejection/cancellation and release owned resources. Cooperative cancellation cannot guarantee termination of arbitrary Java code.
 
+`BurstOrderTest` stops the channel loop, submits old output, an interrupt, new output and end, then checks exact order, total reserved bytes and reuse after peer loss. `WriteClockTest` advances the embedded channel clock to check that only writes still pending after flush start independent deadlines.
+
 ## Supporting abstractions and extension points
 
 These mechanisms support specific interactions without requiring every integration to adopt one task state machine or one global media timeline.
