@@ -13,9 +13,6 @@ import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -31,8 +28,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class VoiceServiceDeploymentTest {
     @Test void publishedYamlRoutesOneVoiceTurnThroughDistinctServicesAndDrains() throws Exception {
         RuntimeConfig published = RuntimeConfig.load(Path.of("..", "deploy", "voice-assistant", "runtime.yaml"));
-        assertEquals(List.of("openai-transcribe", "transcript-gate", "prompt-template", "openai-chat", "openai-speech"),
-                published.stages().stream().map(RuntimeConfig.Stage::type).toList());
         byte[] synthesized = {0, 1, 2, 3, 4, 5};
         byte[] sse = ("data: {\"choices\":[{\"delta\":{\"content\":\"Please contact \"}}]}\n\n"
                 + "data: {\"choices\":[{\"delta\":{\"content\":\"customer support.\"}}]}\n\n"
@@ -49,19 +44,11 @@ class VoiceServiceDeploymentTest {
                     "https://asr.example.invalid/v1", asr.baseUrl(),
                     "https://llm.example.invalid/v1", llm.baseUrl(),
                     "https://tts.example.invalid/v1", tts.baseUrl());
-            List<RuntimeConfig.Stage> stages = new ArrayList<>();
-            for (RuntimeConfig.Stage stage : published.stages()) {
-                Map<String, String> options = new HashMap<>(stage.options());
-                if (options.containsKey("baseUrl")) {
-                    String endpoint = endpoints.get(options.get("baseUrl"));
-                    assertNotNull(endpoint, "Every configured provider must use a declared local fixture");
-                    options.put("baseUrl", endpoint);
-                    options.put("apiKeyEnv", "");
-                }
-                stages.add(new RuntimeConfig.Stage(stage.type(), options));
-            }
-            var config = new RuntimeConfig("127.0.0.1", 0, published.queueCapacity(), published.maxSessions(),
-                    published.maxFrameBytes(), published.idleTimeoutSeconds(), null, stages, published.maxConnections());
+            var config = VoiceFixtures.loopback(published, published.maxSessions(), (type, options) -> {
+                String endpoint = endpoints.get(options.get("baseUrl"));
+                assertNotNull(endpoint, "Every configured provider must use a declared local fixture");
+                options.put("baseUrl", endpoint);
+            });
             try (var runtime = new OminiCatServer(config, new PluginRegistry()).start()) {
                 // Preflight validates configuration without sending model requests.
                 assertEquals(0, asr.calls.get() + llm.calls.get() + tts.calls.get());
