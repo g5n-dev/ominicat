@@ -9,6 +9,7 @@ import java.util.Objects;
 
 /** Session-confined, bounded final-transcript state. Deduplication covers the retained window. */
 public final class ConversationWindow {
+    static final int MAX_TURNS = 10_000;
     public static final int DEFAULT_MAX_TURNS = 256;
     public static final int DEFAULT_MAX_TEXT_CHARS = 8192;
 
@@ -25,8 +26,8 @@ public final class ConversationWindow {
     private ConversationSnapshot cachedSnapshot;
 
     public ConversationWindow(int maxTurns, int maxTextChars) {
-        if (maxTurns < 1 || maxTurns > 10_000) {
-            throw new IllegalArgumentException("maxTurns must be between 1 and 10000");
+        if (maxTurns < 1 || maxTurns > MAX_TURNS) {
+            throw new IllegalArgumentException("maxTurns must be between 1 and " + MAX_TURNS);
         }
         if (maxTextChars < 1 || maxTextChars > 1_048_576) {
             throw new IllegalArgumentException("maxTextChars must be between 1 and 1048576");

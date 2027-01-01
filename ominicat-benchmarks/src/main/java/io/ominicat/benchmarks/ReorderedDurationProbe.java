@@ -34,12 +34,13 @@ public class ReorderedDurationProbe implements FrameSink {
             "mixed-256", "mixed-10000", "mixed8-10000", "mixed32-10000", "mixed256-10000",
             "mixed1-10000", "mixed2-10000", "mixed4-10000", "mixed16-10000", "mixed64-10000",
             "mixed8-256", "mixed32-256", "batch8-10000", "batch32-10000", "batch64-10000",
-            "batch256-10000"})
+            "batch256-10000", "many-256", "many-10000", "many64-10000"})
     public String scenario;
 
     private ConversationMetrics[] expected;
     private boolean shuffled;
     private boolean batch;
+    private boolean many;
     private ConversationSnapshot initial;
     private ConversationEvaluatorProcessor evaluator;
     private int series;
@@ -53,7 +54,8 @@ public class ReorderedDurationProbe implements FrameSink {
         String[] parts = scenario.split("-");
         batch = parts[0].startsWith("batch");
         shuffled = batch || parts[0].startsWith("mixed");
-        String count = shuffled ? parts[0].substring(5) : parts[0];
+        many = parts[0].startsWith("many");
+        String count = shuffled ? parts[0].substring(5) : many ? parts[0].substring(4) : parts[0];
         series = !count.isEmpty() && Character.isDigit(count.charAt(0)) ? Integer.parseInt(count) : 0;
         offset = parts[0].equals("ties") ? 30 : 253;
         capacity = Integer.parseInt(parts[1]);
@@ -61,7 +63,7 @@ public class ReorderedDurationProbe implements FrameSink {
         for (int i = 0; i < capacity; i++) window.add(input(i));
         initial = window.snapshot();
         // Each phase repeats by translation. Outside the measured loop,
-        // check each against a millisecond occupancy oracle independent of the unions.
+        // check each against an occupancy or closed-form oracle independent of the unions.
         expected = new ConversationMetrics[shuffled ? 16 : 2];
         for (int i = 0; i < expected.length; i++) {
             expected[i] = coverage(i + 1);
@@ -73,6 +75,14 @@ public class ReorderedDurationProbe implements FrameSink {
     }
 
     private ConversationMetrics coverage(int from) {
+        if (many) {
+            // One 8 ms turn per speaker, spaced 10 ms apart. Swapping adjacent
+            // pairs changes only the outer bounds of odd-starting windows.
+            var durations = new HashMap<String, Long>();
+            for (int i = 0; i < capacity; i++) durations.put(i == 0 ? "a" : "s" + i, 8L);
+            long duration = 10L * capacity + (from % 2 == 0 ? -2 : 18);
+            return new ConversationMetrics(duration, 8L * capacity, duration - 8L * capacity, durations);
+        }
         BitSet all = new BitSet();
         var own = new HashMap<String, BitSet>();
         int first = Integer.MAX_VALUE;
@@ -100,6 +110,12 @@ public class ReorderedDurationProbe implements FrameSink {
     }
 
     private Frame.Transcript input(long i) {
+        if (many) {
+            long start = 10 * (i ^ 1);
+            long slot = i % capacity;
+            return new Frame.Transcript("ok", slot == 0 ? "a" : "s" + slot, start, start + 8, true, -1,
+                    "id-" + i, 0, "speaker");
+        }
         if (shuffled) {
             long slot = (i & ~15L) + ((7 * i) & 15);
             long start = 10 * slot;

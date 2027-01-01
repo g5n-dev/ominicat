@@ -35,6 +35,16 @@ REORDERED = dict(
         'ConversationEvaluatorProcessor', 'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')],
     added=[CONVERSATION + cls + '.java' for cls in ('WindowIntervals', 'UnorderedIntervals', 'IntervalCoverage')])
 WORKLOADS = {
+    'coverage-size': dict(
+        fixture='ReorderedDurationProbe', method='evaluate', parameter='scenario',
+        scenarios=['skew-256', 'skew-10000', 'ties-256', 'ties-10000', 'mixed-256', 'mixed-10000',
+                   '1-10000', '8-10000', '32-10000', '256-10000', 'mixed32-10000', 'batch32-10000',
+                   'many-256', 'many-10000', 'many64-10000'],
+        variants={'A': None, 'B': None}, source=CONVERSATION + 'IntervalCoverage.java',
+        shared=[CONVERSATION + name + '.java' for name in (
+            'Turn', 'ConversationWindow', 'ConversationSnapshot', 'ConversationMetrics',
+            'RollingEvaluation', 'WindowIntervals', 'OrderedIntervals', 'UnorderedIntervals',
+            'ConversationEvaluatorProcessor', 'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')]),
     'time-order': dict(REORDERED, fixture='WindowIntervalProbe', scenarios=[
         f'{kind}-{n}' for n in (256, 10000) for kind in ('gap', 'overlap', 'nested', 'reversed')]),
     'time-series': dict(REORDERED, fixture='ReorderedDurationProbe', scenarios=[

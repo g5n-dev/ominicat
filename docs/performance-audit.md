@@ -3636,6 +3636,72 @@ for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
 done
 ```
 
+## Space used by the duration index
+
+Keep just the first immutable turn for a speaker until the second arrives. Each endpoint stores a depth change and a reference count in one interleaved short array. The window holds at most 10000 turns, so even 20000 coincident endpoints fit. The aggregate sums and timestamp arithmetic retain their original widths.
+
+The 180 Java 17 forks repeat a subset of the [out-of-order trials](#out-of-order-speech-durations) using the same moving and finite definitions. The new `many` rows assign every retained turn to a different speaker. They exchange adjacent positions of 8 ms turns spaced 10 ms apart. The independent oracle checks the entire duration map, 8 ms of speech per turn, and the alternating outer bounds. `many64` includes construction, restore, 64 reports and close. The other `many` rows measure each report after 64 steps.
+
+Baseline `63a0fc9` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/coverage-size-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `skew-256` | 580.97 [550.88–594.46] | 544.89 [533.34–554.94] | 1.07× [1.03–1.09] | 726.51 → 696.51 |
+| `skew-10000` | 825.58 [789.01–873.03] | 786.55 [775.56–803.80] | 1.05× [1.02–1.07] | 726.51 → 696.51 |
+| `ties-256` | 543.83 [531.41–550.91] | 524.60 [520.00–527.81] | 1.04× [1.03–1.04] | 726.51 → 696.51 |
+| `ties-10000` | 759.09 [726.75–799.54] | 725.28 [716.13–732.02] | 1.05× [1.02–1.09] | 726.51 → 696.51 |
+| `mixed-256` | 715.91 [700.25–727.81] | 696.92 [685.79–709.53] | 1.03× [1.02–1.03] | 878.51 → 848.51 |
+| `mixed-10000` | 910.14 [894.00–924.01] | 893.16 [881.68–903.98] | 1.02× [1.00–1.03] | 878.51 → 848.51 |
+| `1-10000` | 316978.62 [304710.86–331317.49] | 319040.51 [307370.18–332605.36] | 0.99× [0.97–1.04] | 467502.41 → 467502.29 |
+| `8-10000` | 917215.41 [901001.01–932685.40] | 936776.25 [925436.01–972743.61] | 0.98× [0.96–0.99] | 515227.97 → 515132.60 |
+| `32-10000` | 4377759.23 [4344459.27–4412487.69] | 4322376.82 [4248594.51–4449373.59] | 1.01× [1.01–1.02] | 1610435.08 → 1384282.24 |
+| `256-10000` | 5687651.90 [5598705.66–5739802.36] | 5900170.21 [5725360.49–6087738.15] | 0.96× [0.95–0.97] | 2134042.66 → 1827348.88 |
+| `mixed32-10000` | 4478897.61 [4400736.97–4536090.61] | 4365079.47 [4313824.29–4405217.29] | 1.03× [1.02–1.03] | 1660372.16 → 1434130.89 |
+| `batch32-10000` | 4832537.85 [4714626.25–5195901.40] | 4704545.11 [4638071.74–4807519.70] | 1.03× [1.01–1.04] | 1729605.67 → 1498494.76 |
+| `many-256` | 7951.95 [7581.62–8162.34] | 7895.50 [7708.20–8181.31] | 1.01× [0.98–1.02] | 14375.16 → 13976.16 |
+| `many-10000` | 499161.78 [470234.47–536600.67] | 501885.25 [470964.91–514787.08] | 1.00× [0.94–1.04] | 521133.67 → 520734.14 |
+| `many64-10000` | 36941273.07 [36679172.03–37937419.32] | 36302361.90 [35907565.53–36686316.06] | 1.02× [1.01–1.02] | 73696332.33 → 69696575.33 |
+
+After 64 reports on 10000 turns, extra live heap measured 1426584 → 1126416 B (−21.0%) for two speakers and 5338824 → 1348784 B (−74.7%) for one per turn. Moving evaluation in the latter measured 1.00× [0.94–1.04] with 521134 → 520734 B/op. Including setup and close for all 64 reports gave 1.02× [1.01–1.02]. At 10000 turns, two skewed tracks measured 1.05× [1.02–1.07] and three shuffled speakers 1.02× [1.00–1.03]. With construction and 32 reports on two tracks the ratio was 1.01× [1.01–1.02] with 1573 → 1352 KiB/op. The biggest increase was 3.7% on `256-10000`.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `many-10000` | A | `StringLatin1.hashCode` (120) | `Object[]` | 17 | 32.78 |
+| `many-10000` | B | `StringLatin1.hashCode` (123) | `Map$Entry[]` | 20 | 36.25 |
+
+Repeat the [live heap diagnostic](#out-of-order-speech-durations) using `DurationFootprint` (SHA-256 `47f99521dd05e6dbaacf13fdb9c42fe0734d551fe00fb0b9cc5353ea4709f84c`) and these JARs. Each pair gives extra heap over input alone / bytes released at close per session, four JVMs per side, in ABBA and BAAB order. Run this after building the two JARs as shown below.
+
+| Turns | Speakers | Reports | A bytes | B bytes |
+| ---: | ---: | ---: | --- | --- |
+| 256 | 2 | 1 | 587/584, 588/584, 588/584, 588/584 | 591/584, 592/584, 587/584, 590/584 |
+| 256 | 2 | 64 | 37159/37152, 37160/37152, 37160/37152, 37160/37152 | 29504/29496, 29504/29496, 29500/29496, 29504/29496 |
+| 256 | 256 | 1 | 5689/5688, 5689/5688, 5689/5688, 5689/5688 | 5689/5688, 5689/5688, 5689/5688, 5689/5688 |
+| 256 | 256 | 64 | 137584/137584, 137584/137584, 137586/137584, 137584/137584 | 35448/35448, 35448/35448, 35448/35448, 35448/35448 |
+| 10000 | 2 | 1 | 584/584, 584/584, 584/584, 584/584 | 584/584, 584/584, 584/584, 584/584 |
+| 10000 | 2 | 64 | 1426584/1426584, 1426584/1426584, 1426584/1426584, 1426584/1426584 | 1126416/1126416, 1126416/1126416, 1126416/1126416, 1126416/1126416 |
+| 10000 | 10000 | 1 | 200568/200568, 200568/200568, 200568/200568, 200568/200568 | 200568/200568, 200568/200568, 200568/200568, 200568/200568 |
+| 10000 | 10000 | 64 | 5338824/5338824, 5338824/5338824, 5338824/5338824, 5338824/5338824 | 1348784/1348784, 1348784/1348784, 1348784/1348784, 1348784/1348784 |
+
+```sh
+mkdir -p reports/local/coverage-size-heap
+a=reports/local/coverage-size-base/ominicat-server/target/ominicat-server.jar
+b=ominicat-server/target/ominicat-server.jar
+javac --release 17 -cp "$a" -d reports/local/coverage-size-heap validation/DurationFootprint.java
+for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
+  java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/coverage-size-heap:$jar" DurationFootprint
+done
+```
+
+```sh
+git worktree add --detach reports/local/coverage-size-base 63a0fc97595a363c0973ee0395d274234c49bd19
+(cd reports/local/coverage-size-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/coverage-size.json --base reports/local/coverage-size-base --collect coverage-size
+python3 scripts/paired_workload.py reports/performance-audit/coverage-size-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
