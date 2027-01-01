@@ -2154,3 +2154,102 @@ for (const rate of [8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000]) {
     assert.ok(actual.equals(referencePcm(input, rate)), 'PCM bytes differ at ' + rate);
   });
 }
+
+
+test('a late close or socket error cannot erase an expired browser deadline', async t => {
+  for (const [phase, budget, reason] of [
+    ['handshake', 15000, /连接超时/], ['interrupt', 15000, /中断确认超时/], ['finish', 120000, /排空超时/]
+  ]) {
+    for (const event of ['close', 'error']) {
+      const h = await harness({delayFetch: true}); t.after(() => h.dispose());
+      if (phase === 'handshake') {
+        await h.element('debug-tab').click(); await h.element('connect').click();
+      } else {
+        await connect(h);
+        await h.element(phase).click();
+      }
+      const first = h.sockets[0];
+      h.time.now += budget; // Advance the monotonic clock without firing timers.
+      if (event === 'close') await first.close();
+      else await first.emit('error');
+      assert.match(h.element('status').textContent, reason, phase + ' ' + event);
+      assert.equal(first.readyState, 3);
+      const replacement = await connect(h);
+      await first.emit('close', {code: 1000});
+      assert.deepEqual(replacement.sent.map(payload).map(f => f.type), ['start']);
+      assert.equal(replacement.readyState, 1);
+    }
+  }
+});
+
+test('the interrupt expires first when an END and its acknowledgement are both overdue', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('interrupt').click();
+  await h.element('finish').click();
+  h.time.now += 120000;
+  await socket.message({type: 'end'});
+  assert.match(h.element('status').textContent, /中断确认超时/);
+  assert.equal(socket.readyState, 3);
+});
+
+test('one socket alarm moves to the original END deadline when an interrupt is acknowledged', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('interrupt').click();
+  const interrupt = socket.sent.at(-1);
+  const alarmAt = at => [...h.time.timers.values()].find(timer => timer.at === at);
+  const old = alarmAt(15000);
+  assert.ok(old);
+  await h.time.tick(500);
+  await h.element('finish').click();
+  assert.equal(alarmAt(120500), undefined);
+  assert.equal(alarmAt(15000), old);
+  await h.time.tick(1000);
+  await socket.message(interrupt);
+  assert.equal(alarmAt(15000), undefined);
+  assert.ok(alarmAt(120500));
+  await h.time.tick(118999);
+  old.callback();
+  assert.equal(socket.readyState, 1);
+  await h.time.tick(1);
+  assert.match(h.element('status').textContent, /排空超时/);
+  assert.equal(socket.readyState, 3);
+});
+
+test('a prompt close still wins just before the drain expires', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('finish').click();
+  const old = [...h.time.timers.values()].find(timer => timer.at === 120000);
+  h.time.now += 119999;
+  await socket.close();
+  h.time.now++;
+  old.callback();
+  assert.match(h.element('status').textContent, /连接关闭 · 1000/);
+});
+
+test('expiry during packet preparation or between writes prevents the next send', async t => {
+  for (const step of ['preparation', 'boundary']) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    await h.element('interrupt').click();
+    h.time.now += 14999;
+    if (step === 'preparation') {
+      Object.defineProperty(socket, 'bufferedAmount', {get() { h.time.now++; return 0; }});
+    } else {
+      const send = socket.send.bind(socket);
+      socket.send = data => { send(data); h.time.now++; };
+    }
+    await submit(h, 'do not retry');
+    const expected = ['start', 'interrupt'];
+    if (step === 'boundary') expected.push('text');
+    assert.deepEqual(socket.sent.map(payload).map(f => f.type), expected);
+    assert.match(h.element('status').textContent, /中断确认超时/);
+    assert.equal(h.element('sent-total').textContent, expected.length + ' frames');
+    assert.equal(h.element('message').value, 'do not retry');
+    assert.equal(socket.readyState, 3);
+    const replacement = await connect(h);
+    assert.deepEqual(replacement.sent.map(payload).map(f => f.type), ['start']);
+  }
+});
