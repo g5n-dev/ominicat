@@ -454,6 +454,10 @@ Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed
 
 [Studio PCM scheduling](performance-audit.md#contiguous-pcm-playback) now keeps all 150 positioned 20 ms messages of a 3-second burst in 19 scheduled sources with a running clock, preserving the 32-buffer and 15-second limits. All 73 Node checks and six Chromium cases passed. Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 51 focused tests.
 
+## Studio media encoding
+
+[Studio media encoding](performance-audit.md#studio-media-encoding) uses the native byte array method when available. Node tests force both code paths through the image handler, including padding and the 600000-byte cap. In 12 Chrome processes, the largest file action through both local submissions measured 6.94×. All 75 Node checks and six playback checks passed. Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 51 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -2203,6 +2203,29 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_playback.py /path/to/chromium
 ```
 
+## Studio 媒体编码
+
+Studio 在支持的浏览器中使用 `Uint8Array.toBase64()`，并为旧环境保留分块 `btoa` 路径。麦克风、图片和令牌共用这一编码函数。[浏览器测量](../../reports/performance-audit/studio-media-2027-01-01/browser.json)只使用合成字节。对照 `cbc19a9`（A）与 B，平台为 Apple M2 Pro、macOS 26.3 arm64、Google Chrome 159.0.8154.113。HTML 与 CSS 相同。
+
+12 个独立浏览器进程分别顺序执行五个场景，每组预热三批、测量七批。`encode` 仅在临时页面副本中暴露内部编码函数。`file` 包含文件变更处理、立即就绪的缓冲区、序列化、尺寸检查、DOM 更新以及向模拟套接字提交图片与轮次边界。每批计时结束后逐条比对独立参考编码，并核实两帧及其关联标识。下表按微秒每次操作给出两个版本各六个进程的均值与范围，再列出三个区组比值的均值及范围（ABBA、BAAB、ABBA）。不含文件读取、真实套接字、麦克风采集和推理。未测量浏览器内存分配。
+
+| 操作与字节数 | 每批次数 | A 微秒 | B 微秒 | A/B |
+| --- | ---: | ---: | ---: | ---: |
+| `encode-640` | 4096 | 11.636 [11.537–11.726] | 0.167 [0.164–0.174] | 69.755 [68.969–70.274] |
+| `encode-480000` | 32 | 8475.893 [8426.339–8562.054] | 52.827 [51.786–53.571] | 160.459 [158.138–162.308] |
+| `encode-600000` | 32 | 10577.455 [10459.821–10660.714] | 67.336 [65.179–75.446] | 157.315 [148.233–162.153] |
+| `file-65536` | 20 | 1988.571 [1925.000–2012.857] | 746.429 [730.000–781.429] | 2.666 [2.559–2.749] |
+| `file-600000` | 6 | 12969.048 [12769.048–13057.143] | 1871.032 [1819.048–1938.095] | 6.935 [6.688–7.073] |
+
+对 600000 字节输入，编码本身测得 157.31×。包含 JSON、字节计数和页面更新的图片发送操作测得 6.94×。
+
+```sh
+git worktree add --detach reports/local/studio-media-base cbc19a992a70f638b710bf2fb89d8965a93b2359
+node --test scripts/test_console.cjs
+python3 scripts/paired_media.py reports/local/studio-media.json --base reports/local/studio-media-base --browser /path/to/chromium
+python3 scripts/paired_media.py reports/performance-audit/studio-media-2027-01-01/browser.json
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。
