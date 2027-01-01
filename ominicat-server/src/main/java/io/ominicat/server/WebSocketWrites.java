@@ -3,6 +3,7 @@ package io.ominicat.server;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.DefaultChannelPromise;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -94,14 +95,18 @@ final class WebSocketWrites implements Runnable {
         }
     }
 
-    /** Own a single reservation until its write resolves or enqueue fails. */
-    private final class Delivery implements ChannelFutureListener, Runnable {
+    /**
+     * A delivery is its own Netty write promise. Register the release before
+     * submitting so even a synchronous completion retires exactly this frame.
+     */
+    private final class Delivery extends DefaultChannelPromise implements ChannelFutureListener, Runnable {
         private WebSocketFrame frame;
         private final int bytes;
         private final ActivityJournal.Description description;
         private Delivery next;
 
         Delivery(WebSocketFrame frame, int bytes, ActivityJournal.Description description) {
+            super(WebSocketWrites.this.channel);
             this.frame = frame;
             this.bytes = bytes;
             this.description = description;
@@ -115,7 +120,9 @@ final class WebSocketWrites implements Runnable {
         void write(boolean flush) {
             var message = frame;
             frame = null;
-            (flush ? channel.writeAndFlush(message) : channel.write(message)).addListener(this);
+            addListener(this);
+            if (flush) channel.writeAndFlush(message, this);
+            else channel.write(message, this);
         }
 
         void discard(String reason) {

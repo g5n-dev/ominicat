@@ -3968,6 +3968,69 @@ python3 scripts/paired_transport.py reports/local/burst-reset.json --base report
 python3 scripts/paired_transport.py reports/performance-audit/burst-reset-2027-01-01/paired.json
 ```
 
+## A single completion per WebSocket frame
+
+The object carrying a reserved frame now serves as its Netty `DefaultChannelPromise` as well. A listener registered before the write returns the reservation once, even for a synchronous failure. Message order, group size, flush intervals, per-write clocks and interrupt handling are unchanged.
+
+Five comparisons use the [same fixtures and parameters](#ordered-websocket-write-groups) on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, 512 MiB heap. The first three series isolate the completion change from grouped writes at `e27cf99` (A). The last two compare the combined implementation directly with per-message flushing at `3d0f1d1` (A). Each uses the same B build. The timed series enable a 10 s write limit. Across 300 fresh JVMs, each case runs in ABBA, BAAB, ABBA order with 768 warmups and 2048 measured exchanges or 1024 and 4096 for resets. Each column averages six process observations per side. Ratios show the mean and range across the three blocks. CPU and allocation cover the loopback peer too. Source, JAR and fixture hashes and individual rows are in the following archives.
+
+[off](../reports/performance-audit/reply-cost-2027-01-01/paired.json) · [10s](../reports/performance-audit/reply-timed-2027-01-01/paired.json) · [reset](../reports/performance-audit/reply-reset-2027-01-01/paired.json) · [combined](../reports/performance-audit/reply-combined-2027-01-01/paired.json) · [combined-10s](../reports/performance-audit/reply-both-2027-01-01/paired.json)
+
+| Scope / replies | First µs A → B | First P99 µs A → B | Complete µs A → B | Complete P99 µs A → B | Complete A/B [range] | CPU µs A → B | B A → B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `off/one` | 56.38 → 55.76 | 128.82 → 123.57 | 56.38 → 55.76 | 128.82 → 123.57 | 1.01 [1.00–1.03] | 200.83 → 200.64 | 572.08 → 554.31 |
+| `off/four` | 56.21 → 55.28 | 112.69 → 103.74 | 58.14 → 57.01 | 125.88 → 112.74 | 1.02 [1.00–1.05] | 235.16 → 232.31 | 1239.72 → 1172.91 |
+| `off/sixteen` | 54.55 → 54.21 | 105.41 → 102.67 | 69.62 → 65.74 | 140.24 → 132.29 | 1.06 [1.03–1.09] | 297.43 → 280.02 | 3911.85 → 3654.74 |
+| `off/sixty-four` | 47.47 → 47.29 | 105.77 → 102.89 | 124.35 → 120.42 | 267.19 → 261.59 | 1.03 [1.02–1.05] | 485.45 → 449.22 | 14604.19 → 13572.32 |
+| `off/audio` | 62.19 → 59.24 | 133.28 → 122.31 | 91.25 → 87.99 | 183.84 → 176.88 | 1.04 [0.98–1.13] | 412.28 → 397.81 | 34012.95 → 33625.97 |
+| `10s/one` | 55.94 → 55.38 | 126.97 → 121.99 | 55.94 → 55.38 | 126.97 → 121.99 | 1.01 [0.99–1.02] | 206.11 → 202.01 | 575.66 → 554.56 |
+| `10s/four` | 54.72 → 55.72 | 104.91 → 105.83 | 56.70 → 57.78 | 114.17 → 119.18 | 0.98 [0.95–1.01] | 233.07 → 238.12 | 1259.17 → 1176.33 |
+| `10s/sixteen` | 54.34 → 54.68 | 104.08 → 111.36 | 69.60 → 68.37 | 138.10 → 140.40 | 1.02 [0.97–1.09] | 297.02 → 291.40 | 3994.51 → 3653.80 |
+| `10s/sixty-four` | 47.84 → 47.37 | 108.10 → 108.14 | 127.09 → 126.54 | 270.48 → 265.51 | 1.00 [0.99–1.01] | 512.53 → 490.28 | 14872.55 → 13563.44 |
+| `10s/audio` | 67.34 → 57.42 | 161.07 → 116.32 | 98.27 → 85.98 | 228.65 → 160.36 | 1.14 [1.05–1.24] | 433.60 → 390.44 | 33910.78 → 33532.29 |
+| `reset/disabled` | 46.31 → 45.42 | 86.72 → 85.06 | 59.54 → 58.68 | 115.16 → 114.51 | 1.01 [1.00–1.02] | 244.27 → 238.56 | 1378.38 → 1345.84 |
+| `reset/one` | 46.37 → 46.85 | 87.10 → 86.44 | 60.08 → 60.28 | 114.83 → 114.81 | 1.00 [0.99–1.00] | 241.83 → 244.29 | 1513.63 → 1483.86 |
+| `reset/sixteen` | 47.23 → 46.95 | 90.36 → 91.81 | 61.18 → 60.89 | 120.29 → 125.33 | 1.01 [0.98–1.02] | 248.43 → 250.51 | 2043.77 → 2012.02 |
+| `reset/cancel` | 47.14 → 47.78 | 90.22 → 91.92 | 61.51 → 63.02 | 122.90 → 123.60 | 0.98 [0.95–1.00] | 245.60 → 249.82 | 1557.28 → 1522.44 |
+| `reset/repeated` | 51.71 → 52.08 | 102.55 → 107.26 | 92.97 → 93.10 | 161.44 → 163.97 | 1.00 [0.99–1.01] | 364.38 → 369.38 | 3428.02 → 3335.76 |
+| `combined/one` | 56.66 → 55.54 | 130.73 → 125.64 | 56.66 → 55.54 | 130.73 → 125.64 | 1.02 [0.98–1.06] | 204.15 → 200.34 | 561.32 → 552.05 |
+| `combined/four` | 54.47 → 54.34 | 105.51 → 106.65 | 60.35 → 56.02 | 119.51 → 115.81 | 1.08 [1.07–1.08] | 250.44 → 224.28 | 1208.12 → 1173.43 |
+| `combined/sixteen` | 52.75 → 55.88 | 104.12 → 110.78 | 92.74 → 69.33 | 176.43 → 144.30 | 1.34 [1.25–1.44] | 404.32 → 293.93 | 3775.73 → 3661.72 |
+| `combined/sixty-four` | 49.03 → 47.71 | 98.24 → 109.43 | 185.78 → 122.00 | 349.49 → 266.28 | 1.52 [1.49–1.56] | 468.62 → 480.44 | 14374.46 → 13562.47 |
+| `combined/audio` | 57.65 → 58.64 | 122.54 → 117.94 | 105.88 → 86.88 | 213.47 → 167.14 | 1.22 [1.17–1.27] | 480.96 → 394.07 | 33560.25 → 33768.10 |
+| `combined-10s/one` | 55.89 → 55.51 | 124.92 → 120.41 | 55.89 → 55.51 | 124.92 → 120.41 | 1.01 [0.96–1.04] | 206.15 → 202.85 | 562.39 → 551.87 |
+| `combined-10s/four` | 56.10 → 54.96 | 112.80 → 106.82 | 63.57 → 56.82 | 133.50 → 117.28 | 1.12 [1.11–1.13] | 264.92 → 233.31 | 1207.21 → 1174.90 |
+| `combined-10s/sixteen` | 52.86 → 55.23 | 108.03 → 108.92 | 93.23 → 69.07 | 174.54 → 141.39 | 1.35 [1.31–1.40] | 404.71 → 295.37 | 3778.29 → 3654.70 |
+| `combined-10s/sixty-four` | 49.57 → 48.19 | 100.76 → 114.88 | 192.61 → 127.45 | 362.41 → 276.08 | 1.51 [1.47–1.54] | 515.65 → 533.81 | 14371.87 → 13567.27 |
+| `combined-10s/audio` | 57.09 → 59.89 | 115.11 → 125.60 | 106.66 → 88.30 | 201.25 → 170.68 | 1.21 [1.19–1.23] | 484.44 → 402.80 | 33656.75 → 33732.08 |
+
+Reusing the promise reduced allocation in all 15 incremental controls. For 64 timed replies it saved 8.8% with almost identical first P99. Four timed replies and cancellation took 1.9% and 2.5% longer. Compared directly with the original flush policy, 64 timed replies completed 1.51× faster with 5.6% less allocation. First P99 rose 14.12 µs and CPU rose 3.5%. With the timer off, first P99 also rose 11.19 µs. Timed audio completion improved 1.21× but the first audio message took an extra 2.80 µs and allocation grew 0.2%. Grouping still favors completion over the tail of the first message.
+
+Separate JFR recordings for the timed 64-reply case include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `sixty-four` | A | `LambdaFormEditor.getInCache` (1) | `byte[]` | 2 | 3.75 |
+| `sixty-four` | B | `AtomicReferenceArray.getAndSet` (1) | `byte[]` | 2 | 4.19 |
+
+```sh
+git worktree add --detach reports/local/reply-base e27cf990b0cad824a28e09ae02f8833a2e903cf6
+git worktree add --detach reports/local/direct-base 3d0f1d1305e9b4e68fcae04d52190ec6812224f8
+(cd reports/local/reply-base && ./mvnw -B -ntp -DskipTests package)
+(cd reports/local/direct-base && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+python3 scripts/paired_transport.py reports/local/off.json --base reports/local/reply-base --collect reply-cost
+python3 scripts/paired_transport.py reports/performance-audit/reply-cost-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/10s.json --base reports/local/reply-base --collect reply-timed
+python3 scripts/paired_transport.py reports/performance-audit/reply-timed-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/reset.json --base reports/local/reply-base --collect reply-reset
+python3 scripts/paired_transport.py reports/performance-audit/reply-reset-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/combined.json --base reports/local/direct-base --collect burst-writes
+python3 scripts/paired_transport.py reports/performance-audit/reply-combined-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/combined-10s.json --base reports/local/direct-base --collect burst-timed
+python3 scripts/paired_transport.py reports/performance-audit/reply-both-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

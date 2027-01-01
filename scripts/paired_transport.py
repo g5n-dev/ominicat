@@ -146,6 +146,10 @@ WORKLOADS['burst-writes'] = dict(
     flags=['writes', 'A'], **_HANDOFF)
 WORKLOADS['burst-timed'] = dict(WORKLOADS['burst-writes'], flags=['writes', 'C'])
 WORKLOADS['burst-reset'] = dict(WORKLOADS['control-reset'], **_HANDOFF)
+# In the second comparison both servers already group WebSocket replies.
+for _before, _after in [('burst-writes', 'reply-cost'), ('burst-timed', 'reply-timed'), ('burst-reset', 'reply-reset')]:
+    WORKLOADS[_after] = dict(WORKLOADS[_before], shared=_HANDOFF['shared'] + _HANDOFF['changed'],
+                             changed=[TRANSPORT + 'WebSocketWrites.java'], added=[])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

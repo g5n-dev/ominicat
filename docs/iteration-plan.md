@@ -671,6 +671,12 @@ The first Java 25 CI run exhausted a shared 20 s test timeout as the third liste
 
 A second Java 25 run passed all six ordering cases and exposed a reconnect race in a capacity test. Holding processor cleanup reproduced HTTP 503 after the close handshake. The test now requires 503 during cleanup, then a successful first upgrade after the admission gauge reaches zero. It passed 150 repetitions and a 40-test server subset on each of Java 17, 21 and 25.
 
+## A single completion per WebSocket frame
+
+[One completion per frame](performance-audit.md#a-single-completion-per-websocket-frame) keeps the reservation and Netty write result together. In timed bursts of 64 replies the incremental allocation was 14872.55 → 13563.44 B. From the original direct writes, completion measured 192.61 → 127.45 µs and first P99 measured 100.76 → 114.88 µs. The 300-process study also measures single frames, audio and interrupts.
+
+Java 17 coverage and SBOM passed 851 tests with 512 stress seeds. Java 21 passed 138 focused tests. `WriteCompletionTest` resolves promises out of order across a reconnect with synchronous success, failure, cancellation and duplicate notifications.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
