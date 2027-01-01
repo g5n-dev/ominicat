@@ -567,6 +567,12 @@ Java 17 coverage and SBOM passed 791 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 794 tests with 512 seeds. Java 21 passed 35 targeted tests.
 
+## First and later policy evaluations
+
+[First and later policy evaluations](performance-audit.md#first-and-later-policy-evaluations) replace per-slot membership bits with a cursor for each rule. Tests compare independent full reports through unseen evictions, restore close to the maximum eviction counter and rejected overflow. Across 252 JMH forks the first two reports including 10000 long turns measured 22.96× [20.06–25.84]. A single fresh turn measured 1.06× [1.03–1.09]. Steady evaluation at 256 turns measured 1.12× [1.08–1.15]. The largest mean increase was 12.8% in `one-excerpt-10000`. The largest mean increase was 0.1% in `repeat-wide-256`.
+
+Java 17 coverage and SBOM passed 796 tests and 512 stress seeds. Java 21 passed 43 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

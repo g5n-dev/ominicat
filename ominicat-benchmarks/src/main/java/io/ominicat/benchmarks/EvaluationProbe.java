@@ -35,12 +35,18 @@ public class EvaluationProbe implements FrameSink {
     private static final String OTHER = "This is a secret customer request.";
     @Param({"early", "late", "absent", "missing", "ratio", "turn-256", "turn-10000", "dense-10000", "repeat-10000",
             "wide-256", "wide-10000", "repeat-wide-256", "repeat-wide-10000", "dense-256",
-            "excerpt-256", "excerpt-10000"})
+            "excerpt-256", "excerpt-10000",
+            "one-live-256", "one-turn-256", "one-turn-10000", "one-dense-10000", "one-wide-10000", "one-excerpt-10000",
+            "two-live-256", "two-turn-256", "two-turn-10000", "two-dense-10000", "two-wide-10000", "two-excerpt-10000"})
     public String scenario;
 
     private ConversationEvaluatorProcessor processor;
     private ConversationSnapshot snapshot;
     private PolicyRule rule;
+    private static final List<String> LIVE_ORDER = List.of("order", "secret", "questions");
+    private List<PolicyRule> configuration;
+    private int initialReports;
+    private boolean live;
     private Frame.Transcript[] ring;
     private long next;
     private boolean dense, repeat, late, missing;
@@ -54,8 +60,11 @@ public class EvaluationProbe implements FrameSink {
         DeploymentProbe.verify(EvaluationProbe.class, ConversationEvaluatorProcessor.class);
         int n = scenario.endsWith("-256") ? 256 : 10_000;
         ring = new Frame.Transcript[n];
-        boolean excerpt = scenario.startsWith("excerpt-");
-        dense = scenario.startsWith("dense-") || excerpt;
+        if (scenario.startsWith("one-")) initialReports = 1;
+        else if (scenario.startsWith("two-")) initialReports = 2;
+        live = scenario.contains("-live-");
+        boolean excerpt = scenario.contains("excerpt-");
+        dense = scenario.contains("dense-") || excerpt;
         if (excerpt) {
             String padding = "x".repeat(4096);
             question = padding + QUESTION;
@@ -90,8 +99,10 @@ public class EvaluationProbe implements FrameSink {
             case "ratio" -> rules.get(2);
             default -> null;
         };
-        processor = new ConversationEvaluatorProcessor("agent", rules, n, excerpt ? 8192 : 512, true, "test");
-        for (int i = 0; i < n; i++) append();
+        configuration = List.copyOf(rules);
+        if (initialReports > 0) return;
+        begin();
+        for (int i = 0; i < ring.length; i++) append();
         if (rule != null) snapshot = processor.snapshot();
     }
 
@@ -103,6 +114,12 @@ public class EvaluationProbe implements FrameSink {
         if (q < 0 || s < 0) throw new IllegalStateException("missing word");
         expectedExcerpts.put(word, List.of("…" + "x".repeat(60 - q) + QUESTION,
                 "…" + "x".repeat(60 - s) + STATEMENT));
+    }
+
+    private void begin() {
+        processor = new ConversationEvaluatorProcessor("agent", configuration, ring.length,
+                expectedExcerpts.isEmpty() ? 512 : 8192, true, "test");
+        next = 0;
     }
 
     private void append() throws Exception {
@@ -127,10 +144,28 @@ public class EvaluationProbe implements FrameSink {
             } else check(result);
             return result;
         }
+        if (initialReports == 0) return boundary();
+        // Time construction and all commits. A second boundary always has
+        // a new transcript and a real eviction. A warmed JVM runs each trial.
+        begin();
+        try {
+            if (!live) {
+                for (int i = 0; i < ring.length; i++) append();
+            }
+            if (initialReports == 2) boundary();
+            return boundary();
+        } finally { processor.close(); }
+    }
+
+    private EvaluationFrame boundary() throws Exception {
         if (!repeat) append();
         expected = END;
         evaluation = null;
         processor.process(END, this);
+        if (live) {
+            checkLive();
+            return evaluation;
+        }
         if (evaluation == null || expected != null || evaluation.score() != 1.0
                 || evaluation.results().size() != (dense ? 8 : wideRuleIds == null ? 3 : wideRuleIds.length)
                 || evaluation.retainedTurns() != ring.length || evaluation.evictedTurns() != next - ring.length) {
@@ -153,13 +188,34 @@ public class EvaluationProbe implements FrameSink {
         return evaluation;
     }
 
+    // A fresh 256-turn processor receives only one or two transcripts.
+    private void checkLive() {
+        if (evaluation == null || expected != null || evaluation.score() != 1.0
+                || evaluation.results().size() != 3 || evaluation.retainedTurns() != next
+                || evaluation.evictedTurns() != 0) throw new IllegalStateException("fresh session");
+        var metrics = evaluation.metrics();
+        if (metrics.durationMillis() != next * 10 - 2 || metrics.speechMillis() != next * 8
+                || metrics.silenceMillis() != next * 2 - 2 || metrics.speakerSpeechMillis().size() != next
+                || metrics.speakerSpeechMillis().get("agent") != 8
+                || next == 2 && metrics.speakerSpeechMillis().get("caller") != 8) {
+            throw new IllegalStateException("fresh intervals");
+        }
+        int index = 0;
+        for (RuleResult result : evaluation.results()) {
+            if (!LIVE_ORDER.get(index++).equals(result.ruleId())) {
+                throw new IllegalStateException("wrong order");
+            }
+            check(result);
+        }
+    }
+
     private void check(RuleResult result) {
-        int count = result.ruleId().startsWith("secret") ? 0 : late ? 1 : 8;
+        int count = result.ruleId().startsWith("secret") ? 0 : late || live ? 1 : 8;
         if (result.status() != RuleResult.Status.PASS || result.score() != 1.0 || result.evidence().size() != count) {
             throw new IllegalStateException("wrong rule outcome");
         }
         int stride = result.ruleId().equals("questions") ? 4 : 2;
-        long oldest = next - ring.length;
+        long oldest = live ? 0 : next - ring.length;
         long first = late ? ring.length - 2 : ((oldest + stride - 1) / stride) * stride;
         for (int i = 0; i < count; i++) {
             var source = ring[(int) ((first + (long) i * stride) % ring.length)];
@@ -180,5 +236,5 @@ public class EvaluationProbe implements FrameSink {
         else throw new IllegalStateException("unexpected output order");
     }
 
-    @TearDown(Level.Trial) public void close() throws Exception { processor.close(); }
+    @TearDown(Level.Trial) public void close() throws Exception { if (initialReports == 0) processor.close(); }
 }

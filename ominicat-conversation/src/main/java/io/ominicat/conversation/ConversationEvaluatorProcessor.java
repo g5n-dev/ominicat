@@ -15,7 +15,6 @@ public final class ConversationEvaluatorProcessor implements Processor {
     private final boolean evaluateOnTurnEnd;
     private final String policyVersion;
     private final boolean indexable;
-    private boolean evaluated;
     private RollingEvaluation rolling;
     private EvaluationFrame cachedReport;
 
@@ -63,8 +62,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
         // Only the bounded, pure built-ins can share an immutable report. A custom
         // rule still runs on every request, including two identical boundaries.
         if (cachedReport != null) return cachedReport;
-        // Pay no indexing cost for a one-shot evaluation.
-        if (indexable && evaluated) {
+        if (indexable) {
             if (rolling == null) {
                 rolling = new RollingEvaluation(targetSpeaker, rules, window);
             }
@@ -75,7 +73,6 @@ public final class ConversationEvaluatorProcessor implements Processor {
         for (PolicyRule rule : rules) {
             results.add(Objects.requireNonNull(rule.evaluate(snapshot, targetSpeaker), "null rule result"));
         }
-        evaluated = true;
         return report(results, snapshot.metrics(), snapshot.turns().size(), snapshot.evictedTurns());
     }
 
@@ -109,6 +106,5 @@ public final class ConversationEvaluatorProcessor implements Processor {
     private void discardIndex() {
         cachedReport = null;
         rolling = null;
-        evaluated = false;
     }
 }
