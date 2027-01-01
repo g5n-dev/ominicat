@@ -13,7 +13,7 @@ class TransportEvidenceTest(unittest.TestCase):
                     'reset-limit': 'reset-deadline-2026-12-30',
                     'wildcard': 'wildcard-port-2026-12-30',
                     'startup': 'session-initialization-2026-12-30',
-                    'assets': 'studio-assets-2026-12-30'}
+                    'assets': 'studio-assets-2026-12-30', 'flush': 'transport-flush-2027-01-01'}
         for workload, label in archives.items():
             path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'
             data = trial.parse_json(label, trial.privacy_check(label, path.read_bytes()))
@@ -21,7 +21,7 @@ class TransportEvidenceTest(unittest.TestCase):
             with redirect_stdout(StringIO()):
                 trial.summarize(data)
             for mutate in (lambda d: d['rows'].pop(),
-                           lambda d: d['hashes']['B'].pop(trial.SERVER),
+                           lambda d: d['hashes'].get('B', d['hashes'].get('runtime')).pop(trial.SERVER),
                            lambda d: d['compiled'].clear(),
                            lambda d: d['rows'][0].update(samples=1),
                            lambda d: d['rows'][0].update(allocatedBytes=0),

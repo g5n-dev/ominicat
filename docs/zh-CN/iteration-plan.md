@@ -436,6 +436,10 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_drain.py /path/to/chromium
 ```
 
+## WebSocket 刷出时机的取舍
+
+[WebSocket 刷出时机的取舍](performance-audit.md#websocket-刷出时机的取舍)使用 90 个新 JVM，对比五组载荷相同的本机 TCP 场景。合并刷出使 64 条文本回复整批平均提速 1.68 倍，但首帧等待和两项 P99 均上升。保留现有运行时策略。后续候选还需对比接收端停读、取消和待写字节额度的释放。
+
 ## 就绪队列
 
 ### 时间与注释语义
