@@ -7,59 +7,78 @@ import java.util.regex.Pattern;
 /** Compiled once per processor. Dynamic text is always appended literally. */
 final class PromptTemplate {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{([A-Za-z][A-Za-z0-9_]*)}}");
-    private enum Kind { LITERAL, TRANSCRIPT, HISTORY }
-    private record Part(Kind kind, String literal) {
-        static final Part TRANSCRIPT = new Part(Kind.TRANSCRIPT, "");
-        static final Part HISTORY = new Part(Kind.HISTORY, "");
-        static Part literal(String value) { return new Part(Kind.LITERAL, value); }
+    private record Slot(String prefix, boolean history) {
+        private static final Slot HISTORY = new Slot("", true);
+        private static final Slot TRANSCRIPT = new Slot("", false);
+
+        static Slot after(StringBuilder prefix, boolean history) {
+            if (prefix.isEmpty()) return history ? HISTORY : TRANSCRIPT;
+            return new Slot(prefix.toString(), history);
+        }
     }
 
-    private final Part[] parts;
+    private final Slot[] slots;
+    private final String suffix;
     private final long fixedLength;
     private final int transcriptUses;
     private final int historyUses;
     private final int limit;
 
     PromptTemplate(String source, String speaker, String role, String context, String instruction, int limit) {
-        var parsed = new ArrayList<Part>();
+        var compiled = new ArrayList<Slot>();
+        var prefix = new StringBuilder();
+        this.limit = limit;
         Matcher matcher = PLACEHOLDER.matcher(source);
         int cursor = 0;
+        int histories = 0;
+        long fixed = 0;
         while (matcher.find()) {
-            if (cursor < matcher.start()) parsed.add(Part.literal(source.substring(cursor, matcher.start())));
+            fixed += matcher.start() - cursor;
+            if (fixed <= limit) prefix.append(source, cursor, matcher.start());
             String name = matcher.group(1);
-            parsed.add(switch (name) {
-                case "role" -> Part.literal(role);
-                case "context" -> Part.literal(context);
-                case "instruction" -> Part.literal(instruction);
-                case "speaker" -> Part.literal(speaker);
-                case "transcript" -> Part.TRANSCRIPT;
-                case "history" -> Part.HISTORY;
-                default -> throw new IllegalArgumentException("unknown template variable: " + name);
-            });
+            switch (name) {
+                case "history", "transcript" -> {
+                    boolean history = name.equals("history");
+                    if (history) histories++;
+                    if (fixed <= limit) compiled.add(Slot.after(prefix, history));
+                    prefix.setLength(0);
+                }
+                default -> {
+                    String value = switch (name) {
+                        case "role" -> role;
+                        case "context" -> context;
+                        case "instruction" -> instruction;
+                        case "speaker" -> speaker;
+                        default -> throw new IllegalArgumentException("unknown template variable: " + name);
+                    };
+                    fixed += value.length();
+                    if (fixed <= limit) prefix.append(value);
+                }
+            }
             cursor = matcher.end();
         }
-        if (cursor < source.length()) parsed.add(Part.literal(source.substring(cursor)));
-        parts = parsed.toArray(Part[]::new);
-        long fixed = 0;
-        int texts = 0;
-        int histories = 0;
-        for (Part part : parts) {
-            switch (part.kind) {
-                case LITERAL -> fixed += part.literal.length();
-                case TRANSCRIPT -> texts++;
-                case HISTORY -> histories++;
-            }
+        fixedLength = fixed + source.length() - cursor;
+        if (fixedLength > limit) {
+            slots = new Slot[0];
+            suffix = "";
+            historyUses = 0;
+            transcriptUses = 0;
+        } else {
+            slots = compiled.toArray(Slot[]::new);
+            suffix = prefix.append(source, cursor, source.length()).toString();
+            historyUses = histories;
+            transcriptUses = slots.length - histories;
         }
-        this.limit = limit;
-        fixedLength = fixed;
-        transcriptUses = texts;
-        historyUses = histories;
     }
 
     String render(String text, ConversationWindow window) {
         // Reject oversize expansions before allocating any expanded text.
         long base = fixedLength + (long) transcriptUses * text.length();
         if (base > limit) throw new IllegalArgumentException("prompt exceeds maxPromptChars even without history");
+        if (slots.length == 0) return suffix;
+        if (historyUses == 0 && transcriptUses == 1) {
+            return fixedLength == 0 ? text : slots[0].prefix + text + suffix;
+        }
         int length = (int) base;
         int first = window.size();
         if (historyUses != 0) {
@@ -77,16 +96,40 @@ final class PromptTemplate {
                 first--;
             }
             length += used * historyUses;
-        }
-        StringBuilder result = new StringBuilder(length);
-        for (Part part : parts) {
-            switch (part.kind) {
-                case LITERAL -> result.append(part.literal);
-                case TRANSCRIPT -> result.append(text);
-                case HISTORY -> appendHistory(result, window, first);
+            // Reuse one history string within this render. Avoid allocating
+            // join storage proportional to a long run of empty substitutions.
+            if (historyUses > 1 && slots.length <= length) {
+                var history = new StringBuilder(used);
+                appendHistory(history, window, first);
+                return join(text, history.toString());
             }
         }
-        return result.toString();
+        if (transcriptUses == 0 && historyUses == 1 && first == window.size() - 1) {
+            Turn turn = window.turn(first);
+            return slots[0].prefix + turn.speaker() + ": " + turn.text() + suffix;
+        }
+        return expand(text, window, first, length);
+    }
+
+    private String expand(String text, ConversationWindow window, int first, int length) {
+        StringBuilder result = new StringBuilder(length);
+        for (Slot slot : slots) {
+            result.append(slot.prefix);
+            if (slot.history) appendHistory(result, window, first);
+            else result.append(text);
+        }
+        return result.append(suffix).toString();
+    }
+
+    private String join(String text, String history) {
+        String[] parts = new String[slots.length * 2 + 1];
+        int offset = 0;
+        for (Slot slot : slots) {
+            parts[offset++] = slot.prefix;
+            parts[offset++] = slot.history ? history : text;
+        }
+        parts[offset] = suffix;
+        return String.join("", parts);
     }
 
     private static void appendHistory(StringBuilder result, ConversationWindow window, int first) {

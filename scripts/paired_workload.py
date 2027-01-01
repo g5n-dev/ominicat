@@ -53,6 +53,12 @@ WORKLOADS = {
                       shared=[CONVERSATION + cls + '.java' for cls in ('ConversationWindow', 'ConversationMetrics',
                               'ConversationEvaluatorProcessor', 'PolicyRules', 'LiteralSearch', 'Evidence')],
                       removed=[CONVERSATION + 'DisjointIntervals.java'], added=[CONVERSATION + 'OrderedIntervals.java']),
+    'short-templates': dict(fixture='ShortPromptProbe', method='render', parameter='scenario',
+                            scenarios=['fresh-voice', 'fresh-latest', 'fresh-multiple', 'voice',
+                                       'latest', 'multiple', 'eight', 'transcript'],
+                            variants={'A': None, 'B': None}, source=CONVERSATION + 'PromptTemplate.java',
+                            shared=[CONVERSATION + name + '.java' for name in (
+                                'ConversationWindow', 'PromptTemplateProcessor', 'Turn', 'ConversationSnapshot')]),
     'window-prompt': dict(fixture='PromptRenderProbe', method='render', parameter='scenario',
                           scenarios=[f'{n}-{history}' for n in (32, 256, 10000)
                                      for history in ('none', 'full', 'trimmed')],

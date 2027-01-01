@@ -3348,6 +3348,57 @@ python3 scripts/paired_workload.py reports/local/numbered-setup.json --base repo
 python3 scripts/paired_workload.py reports/performance-audit/numbered-setup-2027-01-01/paired.json
 ```
 
+## Compiled prompt literals
+
+The template joins adjacent literals and fixed substitutions at construction. Only transcript and history vary by input. The compiler still validates every variable, including names after an oversized constant. Rendering checks the total fixed and transcript length before building a prompt. It only includes complete history lines.
+
+The [short templates](../reports/performance-audit/short-templates-2027-01-01/paired.json) and [moving histories](../reports/performance-audit/template-history-2027-01-01/paired.json) include all measurements and source and artifact hashes. The two matrices compare `c50bd35` (A) to B with the same two server JARs and one JMH 1.37 probe JAR. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, GC profiler, one caller, 204 fresh JVMs. Each used 3 × 500 ms warmup and 5 × 500 ms measurement. Time gives the mean and range of six fork means per side. Ratios show mean and range across three blocks (ABBA, BAAB, ABBA).
+
+`ShortPromptProbe` checks complete prompts with Chinese, an emoji, a dollar sign and a literal placeholder. Fresh cases include processor creation, one committed turn and close. The remaining short cases replace one of 16 turns. Voice uses the supplied voice template settings, latest places text between fixed values, multiple repeats transcript and history twice, eight repeats the history eight times, transcript returns the latest text alone. `PromptRenderProbe` includes eviction and exact comparisons at three window sizes. No provider or network work is included.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `fresh-voice` | 1134.19 [1122.48–1155.73] | 1096.67 [1091.73–1103.45] | 1.03× [1.03–1.04] | 3224.01 → 2192.01 |
+| `fresh-latest` | 667.10 [632.72–694.87] | 642.24 [626.19–660.03] | 1.04× [1.02–1.07] | 2252.01 → 1704.01 |
+| `fresh-multiple` | 734.02 [693.95–748.09] | 755.91 [747.80–761.14] | 0.97× [0.95–0.98] | 2372.01 → 2096.01 |
+| `voice` | 635.29 [520.57–669.82] | 550.84 [544.51–564.48] | 1.15× [1.07–1.21] | 4868.01 → 4864.01 |
+| `latest` | 126.91 [126.15–128.28] | 69.20 [68.58–70.32] | 1.83× [1.82–1.85] | 880.00 → 456.00 |
+| `multiple` | 929.18 [916.74–940.09] | 626.90 [622.70–629.90] | 1.48× [1.48–1.49] | 7640.01 → 6360.01 |
+| `eight` | 2856.36 [2473.79–3236.02] | 1095.10 [1089.87–1101.58] | 2.61× [2.26–2.94] | 28028.03 → 13224.01 |
+| `transcript` | 74.22 [71.14–77.73] | 63.53 [59.21–67.52] | 1.17× [1.15–1.19] | 512.00 → 232.00 |
+| `32-none` | 118.40 [115.88–121.36] | 75.18 [73.98–76.39] | 1.58× [1.56–1.60] | 600.01 → 432.00 |
+| `32-full` | 664.78 [633.15–684.58] | 624.04 [587.88–644.45] | 1.07× [1.06–1.07] | 3112.03 → 3128.03 |
+| `32-trimmed` | 165.07 [163.05–167.77] | 123.74 [122.68–125.47] | 1.33× [1.32–1.35] | 760.01 → 760.01 |
+| `256-none` | 126.28 [122.15–129.42] | 79.47 [77.95–80.75] | 1.59× [1.57–1.62] | 600.01 → 432.00 |
+| `256-full` | 4382.64 [4276.93–4508.22] | 4076.22 [3866.48–4478.67] | 1.08× [1.05–1.12] | 20592.22 → 20592.20 |
+| `256-trimmed` | 174.98 [172.26–176.04] | 132.23 [129.35–136.51] | 1.32× [1.29–1.35] | 760.01 → 760.01 |
+| `10000-none` | 132.28 [130.84–133.75] | 85.74 [83.20–88.46] | 1.54× [1.52–1.56] | 600.01 → 432.01 |
+| `10000-full` | 157478.84 [157027.93–157862.44] | 157386.47 [155838.75–159290.38] | 1.00× [0.99–1.01] | 780652.56 → 780652.51 |
+| `10000-trimmed` | 174.74 [171.27–178.46] | 137.33 [130.54–141.79] | 1.27× [1.23–1.32] | 760.01 → 760.01 |
+
+Fresh voice measured 1.03× [1.03–1.04] and moving voice 1.15× [1.07–1.21]. A single substitution measured 1.83× [1.82–1.85] and 880 → 456 B/op. The bare transcript measured 1.17× [1.15–1.19], and repeated substitutions 1.48× [1.48–1.49]. At 10000 turns, omitted, trimmed and full history measured 1.54× [1.52–1.56], 1.27× [1.23–1.32] and 1.00× [0.99–1.01].  Repeated references can reuse one fitting history string within the render. Eight references measured 2.61× [2.26–2.94], with 28028 → 13224 B/op. A freshly created template with two references took 734 → 756 ns despite a reduction from 2372 to 2096 B/op. The full 10000-turn output still allocates about 781 kB per call. Voice samples still spend time assembling the lines, while builder creation and ID handling remain visible for the trimmed case. The same-duration profiles include more collections on B. Their allocation samples include startup and change with the total number of completed prompts.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `voice` | A | `Arrays.copyOf` (82) | `byte[]` | 111 | 75.70 |
+| `voice` | B | `PromptTemplate.appendHistory` (143) | `byte[]` | 128 | 85.41 |
+| `10000-trimmed` | A | `PromptTemplate.appendHistory` (62) | `String` | 65 | 70.88 |
+| `10000-trimmed` | B | `AbstractStringBuilder.<init>` (64) | `String` | 81 | 86.20 |
+
+```sh
+git worktree add --detach reports/local/prompt-parts-base c50bd3533d2a7ba7a4e2093892ae767d5044719a
+(cd reports/local/prompt-parts-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in short-templates window-prompt; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/prompt-parts-base --collect "$key"
+done
+for name in short-templates template-history; do
+  python3 scripts/paired_workload.py "reports/performance-audit/$name-2027-01-01/paired.json"
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
