@@ -4220,6 +4220,43 @@ for workload in free-loop rate-loop; do
 done
 ```
 
+## Socket timing at 500 scheduled starts per second
+
+With a [minimum start interval](#socket-timing-at-comparable-request-rates), different sleep durations still produced different rates. This [fixed schedule](../reports/performance-audit/fixed-loop-2027-01-01/paired.json) uses the same server artifacts, `d86f80c` (A) and `1b0eb6b` (B), in all seven cases. One validation client targets a new pair every 2 ms with `Thread.onSpinWait()`. Slow exchanges and client descheduling skip slots. No missed pair is replayed. The timer for a short request starts after the bulk echo. Complete includes verifying all remaining frames. The stopped reader withholds the same 1 MiB reply, then reads and verifies it. Every connection closes with `1000` and all reservations are released.
+
+The active wait is confined to the probe. CPU includes spinning, so it cannot estimate server CPU. Latency excludes the wait. The client sets a new time origin at the first measured pair. Each JVM measures 2048 pairs and at least 2047 intervals, so a rate slightly over 500 is possible. The archive checks elapsed time against every interval, including skipped slots. The count of skipped slots is the sum across six JVMs per side. Report P99 as the mean of six process P99s. Rates show the mean and range across those JVMs and ratios show the mean and range across three blocks. Read other columns as A → B means.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, ABBA, BAAB, ABBA per case. Each of the 84 fresh JVMs warms up with 768 pairs. Source, fixture, class and JAR hashes and individual results are in the archive. Compare within a sending policy because active waiting can also change scheduling and processor idle states.
+
+| Peer | Pairs/s A | Pairs/s B | Skipped slots | Short µs | Short P99 µs | P99 A/B [range] | Complete µs | Complete A/B [range] | CPU µs | B per pair |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alone` | 500.23 [500.22–500.23] | 500.23 [500.23–500.23] | 0 → 0 | 137.99 → 133.68 | 211.79 → 205.82 | 1.03 [0.94–1.10] | 137.99 → 133.68 | 1.03 [1.02–1.04] | 2136.51 → 2136.58 | 761.41 → 765.71 |
+| `same-128` | 499.96 [499.95–499.96] | 500.13 [499.97–500.22] | 6 → 2 | 224.28 → 113.57 | 310.19 → 164.90 | 1.88 [1.85–1.94] | 230.59 → 120.05 | 1.92 [1.91–1.93] | 2064.80 → 2059.43 | 28247.21 → 28641.19 |
+| `other-128` | 499.95 [499.95–499.96] | 500.17 [499.96–500.22] | 6 → 1 | 99.22 → 88.97 | 148.03 → 149.24 | 0.99 [0.94–1.09] | 281.93 → 102.87 | 2.74 [2.71–2.79] | 2148.37 → 2105.28 | 28248.50 → 28625.19 |
+| `same-256` | 500.16 [500.15–500.17] | 500.20 [500.20–500.21] | 0 → 0 | 606.91 → 198.14 | 681.21 → 249.50 | 2.73 [2.64–2.82] | 617.02 → 209.32 | 2.95 [2.91–3.00] | 2081.29 → 2097.56 | 55279.79 → 55755.66 |
+| `other-256` | 500.09 [499.89–500.14] | 500.21 [500.20–500.21] | 1 → 0 | 100.00 → 84.72 | 149.36 → 136.59 | 1.10 [1.00–1.24] | 807.89 → 224.21 | 3.60 [3.59–3.61] | 2310.93 → 2201.87 | 55257.23 → 55759.35 |
+| `same-stalled` | 500.15 [499.74–500.23] | 500.23 [500.23–500.23] | 2 → 0 | 112.13 → 111.40 | 194.40 → 192.85 | 1.01 [0.86–1.14] | 112.13 → 111.40 | 1.01 [0.98–1.03] | 2160.49 → 2152.06 | 759.01 → 763.39 |
+| `other-stalled` | 500.23 [500.23–500.23] | 500.23 [500.22–500.23] | 0 → 0 | 110.82 → 110.06 | 186.71 → 183.94 | 1.02 [0.96–1.05] | 110.82 → 110.06 | 1.01 [0.99–1.02] | 2168.21 → 2152.10 | 761.39 → 765.28 |
+
+All 84 processes delivered 499.74 to 500.23 pairs per second. A skipped 15 slots and B skipped 3 across 86016 measured pairs per side. At 256 replies on a shared loop, short-request P99 fell from 681.21 to 249.50 µs and complete time improved 2.95×. On a separate loop, short-request P99 fell by 12.77 µs. At 128 on separate loops the difference was +1.21 µs and paired ratios spanned 1. Both stopped-reader controls had nearly unchanged mean latency. Allocation rose by about 0.9% at 256 replies.
+
+The higher independent-loop tails seen with other sending policies did not consistently reproduce at this rate. Matching the rate also changed how the client waited. These trials cannot assign the difference to rate alone or predict latency under another scheduler.
+
+Separate JFR recordings for the fixed 256-frame case on another loop include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `other-256` | A | `SharedLoopRoundTrip$1.prepare` (7) | `byte[]` | 3 | 6.36 |
+| `other-256` | B | `SharedLoopRoundTrip$1.prepare` (13) | `byte[]` | 3 | 6.08 |
+
+```sh
+git worktree add --detach reports/local/before-groups d86f80ce42350ebf055e35acc6729086882227c2
+(cd reports/local/before-groups && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+python3 scripts/paired_transport.py reports/local/fixed-loop.json --base reports/local/before-groups --collect fixed-loop
+python3 scripts/paired_transport.py reports/performance-audit/fixed-loop-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

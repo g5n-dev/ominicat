@@ -711,6 +711,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [Socket request rate](performance-audit.md#socket-timing-at-comparable-request-rates) compares two send policies across 168 fresh JVMs and 344064 measured exchanges, holding both server artifacts fixed. With 128 replies on another loop, short P99 was 104.90 → 155.72 µs with no pacing and 468.60 → 463.91 µs with at least 1.5 ms between starts. Compare tails at the intended rate, including a stopped reader.
 
+## Socket timing at 500 scheduled starts per second
+
+[Scheduled starts](performance-audit.md#socket-timing-at-500-scheduled-starts-per-second) compare the same two builds over 172032 measured WebSocket exchanges. With 256 replies on another event loop, the observed rate was 500.09 → 500.21 pairs/s, with 1 → 0 skipped starts. Short P99 was 149.36 → 136.59 µs. With a shared loop it was 681.21 → 249.50 µs. Keep the rate and the client waiting policy with these results. The active wait is only in the measurement client.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

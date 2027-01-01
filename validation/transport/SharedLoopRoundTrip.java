@@ -22,13 +22,16 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
     private static final int SAMPLES = 2048;
     private static final int STALL_BYTES = 1024 * 1024;
     private final Frame.Text[] replies;
-    private final long spacingNanos;
+    private static final long PERIOD = 2_000_000L;
+    private final boolean spaced;
+    private final boolean fixed;
     private final FrameCodec codec = new FrameCodec();
     private final byte[] expected;
     private final byte[] buffer;
 
-    private SharedLoopRoundTrip(int count, long spacingNanos) throws Exception {
-        this.spacingNanos = spacingNanos;
+    private SharedLoopRoundTrip(int count, boolean spaced, boolean fixed) throws Exception {
+        this.spaced = spaced;
+        this.fixed = fixed;
         replies = new Frame.Text[count];
         var output = new ByteArrayOutputStream();
         for (int i = 0; i < count; i++) {
@@ -60,7 +63,8 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
 
     public static void main(String[] args) throws Exception {
         boolean spaced = args.length == 2 && args[1].equals("spaced");
-        if (!spaced && args.length != 1) throw new IllegalArgumentException("unexpected scenario options");
+        boolean fixed = args.length == 2 && args[1].equals("fixed");
+        if (!spaced && !fixed && args.length != 1) throw new IllegalArgumentException("unexpected scenario options");
         int count = switch (args[0]) {
             case "alone", "same-stalled", "other-stalled" -> 0;
             case "same-64", "other-64" -> 64;
@@ -68,7 +72,7 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
             case "same-256", "other-256" -> 256;
             default -> throw new IllegalArgumentException("unknown scenario");
         };
-        new SharedLoopRoundTrip(count, spaced ? 1_500_000L : 0).exercise(args[0]);
+        new SharedLoopRoundTrip(count, spaced, fixed).exercise(args[0]);
     }
 
     private void exercise(String scenario) throws Exception {
@@ -132,21 +136,41 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
         }
         var input = bulk.socket.getInputStream();
         TransportTrial.run(scenario, replies.length + 1, WARMUP, SAMPLES, new TransportTrial.Exchange() {
-            private long lastStart;
+            private long start;
+            private long skipped;
+
+            @Override public long skippedSlots() { return skipped; }
 
             @Override public void prepare(int i) throws IOException, InterruptedException {
-                // No catch-up bursts. A slow exchange delays the entire next pair.
-                if (spacingNanos != 0) {
-                    if (i > 0) {
-                        long remaining;
-                        while ((remaining = spacingNanos - (System.nanoTime() - lastStart)) > 0) {
-                            LockSupport.parkNanos(remaining);
+                if (fixed) {
+                    // Reset the origin so a missed warmup slot cannot affect the measured rate.
+                    if (i == 0 || i == WARMUP) {
+                        start = System.nanoTime();
+                        skipped = 0;
+                    } else {
+                        start += PERIOD;
+                        // A slow response can prevent us from issuing one or more starts.
+                        long late = System.nanoTime() - start;
+                        if (late > 0) skip(1 + (late - 1) / PERIOD);
+                        // Only this validation client spins. Sleeping can overshoot
+                        // differently on the two builds when the prior burst was long.
+                        while (start - System.nanoTime() > 0) {
+                            Thread.onSpinWait();
                             if (Thread.interrupted()) throw new InterruptedException();
                         }
+                        // A descheduled client can itself miss slots. Never send a catch-up burst.
+                        skip((System.nanoTime() - start) / PERIOD);
                     }
-                    lastStart = System.nanoTime();
+                } else if (spaced) {
+                    if (i > 0) waitUntil(start + 1_500_000L);
+                    start = System.nanoTime();
                 }
                 if (replies.length > 0) echo(bulk, requests[i]);
+            }
+
+            private void skip(long slots) {
+                skipped += slots;
+                start += slots * PERIOD;
             }
 
             @Override public long run(int i) throws IOException {
@@ -157,6 +181,14 @@ public final class SharedLoopRoundTrip implements ProcessorFactory {
                 return first;
             }
         });
+    }
+
+    private static void waitUntil(long scheduled) throws InterruptedException {
+        long remaining;
+        while ((remaining = scheduled - System.nanoTime()) > 0) {
+            LockSupport.parkNanos(remaining);
+            if (Thread.interrupted()) throw new InterruptedException();
+        }
     }
 
     // No read-ahead on the busy connection. The server might already have sent some or all later frames.
