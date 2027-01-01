@@ -17,6 +17,7 @@ import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
 import io.ominicat.core.PipelineSession;
 import io.ominicat.core.SessionOptions;
+import io.ominicat.server.WebSocketWrites.OutputKind;
 import java.io.IOException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -52,14 +53,13 @@ final class WebSocketEndpoint {
         });
     }
 
-    private enum OutputKind { CONTROL, PIPELINE, INTERRUPT_ACK }
-
     private final class WsHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
         private final ActivitySession activity;
         private final ServerCapacity.Session admission;
         private final AtomicBoolean terminating = new AtomicBoolean();
         private final Object outputLock = new Object();
         private volatile PipelineSession pipeline;
+        private WebSocketWrites writes;
         private volatile Channel channel;
         private volatile ScheduledFuture<?> closeDeadline;
         // The output lock orders each interrupt, its acknowledgment and reset completion.
@@ -78,6 +78,7 @@ final class WebSocketEndpoint {
         }
 
         private void open(Channel connection) {
+            writes = new WebSocketWrites(connection, admission, activity, () -> terminate(1011, "Output failed"));
             channel = connection;
             if (terminating.get() || !connection.isActive() || !admission.startWorker()) return;
             try {
@@ -346,43 +347,8 @@ final class WebSocketEndpoint {
                 }
                 metrics.submitted(size);
                 if (description != null) activity.transport("transport_output_queued", description, "queued");
-                if (kind == OutputKind.INTERRUPT_ACK) {
-                    // Inline event-loop writes could overtake worker writes already
-                    // submitted to the loop. Enqueue the ACK in their order.
-                    try {
-                        connection.eventLoop().execute(() -> {
-                            // Closing stops new output submissions. A previously
-                            // reserved ACK still precedes the queued close frame.
-                            if (!connection.isActive()) {
-                                frame.release();
-                                admission.releaseOutput(size);
-                                recordOutputFailure(description, "closed");
-                                return;
-                            }
-                            writeOutput(connection, frame, size, description);
-                        });
-                    } catch (RejectedExecutionException stopping) {
-                        frame.release();
-                        admission.releaseOutput(size);
-                        recordOutputFailure(description, "write_failed");
-                        connection.close();
-                    }
-                } else {
-                    writeOutput(connection, frame, size, description);
-                }
+                writes.submit(frame, size, description, kind);
             }
-        }
-
-        private void writeOutput(Channel connection, WebSocketFrame frame, int size, ActivityJournal.Description description) {
-            connection.writeAndFlush(frame).addListener(future -> {
-                admission.releaseOutput(size);
-                if (future.isSuccess()) {
-                    if (description != null) activity.transport("transport_output_written", description, "netty_write");
-                } else {
-                    recordOutputFailure(description, "write_failed");
-                    terminate(1011, "Output failed");
-                }
-            });
         }
 
         private void recordOutputFailure(ActivityJournal.Description description, String reason) {

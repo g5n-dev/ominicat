@@ -131,6 +131,21 @@ _WORKER_BOUNDARY = dict(
     changed=[TRANSPORT + 'PipelineAssembly.java', TRANSPORT + 'WebSocketEndpoint.java'], added=[])
 WORKLOADS['assembly-drain'] = dict(WORKLOADS['drain-late'], **_WORKER_BOUNDARY)
 WORKLOADS['reset-drain'] = dict(WORKLOADS['worker-expiry'], **_WORKER_BOUNDARY)
+# Use the same burst and interrupt fixtures on both revisions. In the burst
+# fixture, A means no write timer and C selects the deployed ten-second timer.
+_HANDOFF = dict(
+    shared=[*[TRANSPORT + name + '.java' for name in (
+        'FrameCodec', 'ServerCapacity', 'ServerMetrics', 'RuntimeSnapshot', 'SessionDeadline', 'PlainText',
+        'InboundFrames', 'OutboundFrames', 'MediaOutput', 'MediaBytes', 'ControlFrames', 'ActivitySession')],
+        *[CORE + name + '.java' for name in ('Frame', 'FrameEnvelope', 'Pipeline', 'PipelineSession',
+                                             'SessionQueue', 'WorkerThreads', 'EnvelopeProcessor')]],
+    changed=[TRANSPORT + 'WebSocketEndpoint.java', TRANSPORT + 'WriteDeadline.java'],
+    added=[TRANSPORT + 'WebSocketWrites.java'])
+WORKLOADS['burst-writes'] = dict(
+    {key: value for key, value in WORKLOADS['flush'].items() if key != 'modes'},
+    flags=['writes', 'A'], **_HANDOFF)
+WORKLOADS['burst-timed'] = dict(WORKLOADS['burst-writes'], flags=['writes', 'C'])
+WORKLOADS['burst-reset'] = dict(WORKLOADS['control-reset'], **_HANDOFF)
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

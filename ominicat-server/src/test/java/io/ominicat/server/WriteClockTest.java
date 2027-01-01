@@ -57,6 +57,37 @@ class WriteClockTest {
         assertEquals(1, expirations.get());
     }
 
+    @Test void theWholeWriteGroupGetsItsOwnClockAtFlush() {
+        channel.freezeTime();
+        var group = new ChannelPromise[8];
+        for (int i = 0; i < group.length; i++) {
+            group[i] = channel.newPromise();
+            channel.write("part-" + i, group[i]);
+        }
+        advance(1500);
+        assertEquals(0, expirations.get(), "an unflushed group is not waiting on the socket");
+        channel.flush();
+        advance(750);
+        for (int i = 0; i < group.length; i++) {
+            if (i != 3) group[i].setSuccess();
+        }
+        var later = channel.newPromise();
+        var last = channel.newPromise();
+        channel.write("next", later);
+        channel.writeAndFlush("last", last);
+        last.setSuccess();
+        advance(250);
+        assertEquals(1, expirations.get());
+        group[3].setSuccess();
+        advance(749);
+        assertEquals(1, expirations.get());
+        advance(1);
+        assertEquals(2, expirations.get());
+        later.setSuccess();
+        advance(1500);
+        assertEquals(2, expirations.get());
+    }
+
     @Test void anAlreadyCompletedWriteCannotStartAnAlarm() {
         channel.freezeTime();
         var first = channel.newPromise();

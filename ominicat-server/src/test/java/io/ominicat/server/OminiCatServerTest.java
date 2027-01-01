@@ -476,16 +476,47 @@ class OminiCatServerTest {
         }
     }
 
-    @Test void capacityRejectsSecondConnectionAndIsReleasedOnClose() throws Exception {
+    @Test void capacityIsReleasedAfterSocketCloseAndWorkerCleanup() throws Exception {
         var config = new RuntimeConfig("127.0.0.1", 0, 8, 1, 4096, 60, null, stages());
-        try (var server = server(config, () -> (frame, next) -> next.accept(frame)).start(); var http = TestHttpClient.create()) {
-            var first = new Inbox(); var a = connect(http, server, first);
-            CompletionException failure = assertThrows(CompletionException.class, () -> connect(http, server, new Inbox()));
-            assertInstanceOf(WebSocketHandshakeException.class, failure.getCause());
-            assertEquals(503, ((WebSocketHandshakeException) failure.getCause()).getResponse().statusCode());
-            a.sendClose(1000, "done").join(); first.closed.get(5, TimeUnit.SECONDS);
-            var next = new Inbox(); var b = connect(http, server, next); b.abort();
-        }
+        var closing = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var server = server(config, () -> new Processor() {
+            private boolean used;
+
+            @Override public void process(Frame frame, io.ominicat.core.FrameSink next) throws Exception {
+                used = true;
+                next.accept(frame);
+            }
+
+            @Override public void close() throws Exception {
+                if (!used) return; // Preflight and the replacement socket have no work to drain.
+                closing.countDown();
+                if (!release.await(8, TimeUnit.SECONDS)) throw new IllegalStateException("cleanup gate timed out");
+            }
+        }).start(); var http = TestHttpClient.create()) {
+            var first = new Inbox();
+            var socket = connect(http, server, first);
+            String input = "{\"type\":\"text\",\"text\":\"ready\"}";
+            socket.sendText(input, true).join();
+            assertEquals(input, first.next());
+            assertAtCapacity(http, server);
+            socket.sendClose(1000, "done").join();
+            assertEquals(1000, first.closed.get(5, TimeUnit.SECONDS));
+            assertTrue(closing.await(3, TimeUnit.SECONDS));
+            // The close handshake can finish while the processor still owns the worker.
+            assertAtCapacity(http, server);
+            release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (server.resources().admittedSessions() != 0 && System.nanoTime() < deadline) Thread.sleep(2);
+            assertEquals(0, server.resources().admittedSessions());
+            connect(http, server, new Inbox()).abort();
+        } finally { release.countDown(); }
+    }
+
+    private static void assertAtCapacity(TestHttpClient http, OminiCatServer server) {
+        var failure = assertThrows(CompletionException.class, () -> connect(http, server, new Inbox()));
+        var handshake = assertInstanceOf(WebSocketHandshakeException.class, failure.getCause());
+        assertEquals(503, handshake.getResponse().statusCode());
     }
 
     @Test void oversizedOutputIsClosedBeforeQueueingIt() throws Exception {

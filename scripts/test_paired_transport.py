@@ -24,6 +24,9 @@ ARCHIVES = {
     'worker-expiry': 'worker-expiry-2027-01-01',
     'assembly-drain': 'assembly-drain-2027-01-01',
     'reset-drain': 'reset-drain-2027-01-01',
+    'burst-writes': 'burst-writes-2027-01-01',
+    'burst-timed': 'burst-timed-2027-01-01',
+    'burst-reset': 'burst-reset-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -81,6 +84,26 @@ class TransportEvidenceTest(unittest.TestCase):
             self.assertEqual(original, self.matrix_metadata(key, key + '-repeat-2027-01-01'))
             self.assertEqual(['overlap'], trial.WORKLOADS[key]['flags'])
             self.assertFalse(trial.WORKLOADS[key].get('candidate_args'))
+
+    def test_queued_write_comparisons_use_the_same_artifacts_and_fixtures(self):
+        baseline = self.matrix_metadata('burst-writes')
+        a, b = (baseline['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.TRANSPORT + 'WebSocketWrites.java'}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WebSocketEndpoint.java',
+                          trial.TRANSPORT + 'WriteDeadline.java'}, {key for key in a if a[key] != b[key]})
+        for name, flags in [('burst-writes', ['writes', 'A']), ('burst-timed', ['writes', 'C']),
+                            ('burst-reset', ['deadline'])]:
+            data = self.matrix_metadata(name)
+            for side in 'AB':
+                self.assertEqual(baseline['hashes'][side], data['hashes'][side])
+            spec = trial.WORKLOADS[name]
+            self.assertEqual(flags, spec['flags'])
+            self.assertFalse(spec.get('candidate_args'))
+            if name != 'burst-reset':
+                self.assertEqual(baseline['compiled'], data['compiled'])
+                self.assertEqual(trial.WORKLOADS['flush']['cases'], spec['cases'])
+            else:
+                self.assertEqual(trial.WORKLOADS['control-reset']['cases'], spec['cases'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

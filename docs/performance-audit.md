@@ -2120,7 +2120,7 @@ The [process summaries and hashes](../reports/performance-audit/transport-flush-
 | sixty-four | 313.73 / 1380.24 / 512.76 | 829.34 / 1641.56 / 974.89 | 828.32 / 625.90 / 629.06 | 14.04 / 14.19 / 14.20 | 9.28 / 8.55 / 8.41 |
 | audio | 594.19 / 446.59 / 1524.41 | 860.26 / 554.19 / 1659.67 | 658.10 / 666.12 / 562.12 | 35.39 / 35.57 / 35.72 | 9.31 / 8.83 / 8.78 |
 
-Retain the immediate flush for the shared endpoint. In the 64-frame exchange both alternatives cut mean completion from 444 µs to about 266 µs and reduced CPU time, at slightly higher allocation. Mean time to the first reply rose by 57 µs for B and 12 µs for C. First-reply P99 increased from 314 µs to 1,380 and 513 µs. In audio, B lowered completion P99 but delayed the first reply by 39 µs on average. C had the highest audio P99. Both audio completion ratio ranges cross one. None of the three modes consistently wins across latency, tail and CPU.
+This experiment retained immediate flushing. A [later comparison](#ordered-websocket-write-groups) uses only already reserved messages. In the 64-frame exchange both alternatives cut mean completion from 444 µs to about 266 µs and reduced CPU time, at slightly higher allocation. Mean time to the first reply rose by 57 µs for B and 12 µs for C. First-reply P99 increased from 314 µs to 1,380 and 513 µs. In audio, B lowered completion P99 but delayed the first reply by 39 µs on average. C had the highest audio P99. Both audio completion ratio ranges cross one. None of the three modes consistently wins across latency, tail and CPU.
 
 ```sh
 ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
@@ -3921,9 +3921,56 @@ python3 scripts/paired_workload.py reports/local/live-rules.json --base reports/
 python3 scripts/paired_workload.py reports/performance-audit/live-rules-2027-01-01/paired.json
 ```
 
+## Ordered WebSocket write groups
+
+`WebSocketWrites` accepts only already reserved pipeline output, with at most 32 frames and 16 KiB in a group. The channel thread detaches it before any write. It flushes the first frame immediately, then every eight frames and the last partial group. A full group or a large direct write closes the group to further appends. An interrupt seals the preceding group before enqueuing the acknowledgement. The channel does not wait for new data. Each frame keeps its own write completion and byte reservation.
+
+Compare `3d0f1d1` (A) with B on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, 512 MiB fixed heap. Run three ABBA, BAAB, ABBA blocks per case, 180 fresh JVMs in all. `BurstRoundTrip` checks every reply on one real loopback socket, including distinct audio positions. The [disabled](../reports/performance-audit/burst-writes-2027-01-01/paired.json) and [10 s write deadline](../reports/performance-audit/burst-timed-2027-01-01/paired.json) comparisons run 768 warmups and 2048 measured exchanges per JVM. The [interrupt controls](../reports/performance-audit/burst-reset-2027-01-01/paired.json) use `ResetRoundTrip` with 1024 warmups and 4096 measurements. They retain the same reset settings across revisions. Both fixtures check normal closure and final resource counts. No model or external network is involved.
+
+Means are across six processes per side. First and complete time run from input to the verified first or last reply. P99 is the mean of process P99s. Complete ratios show the mean and range of three paired ratios. CPU and allocation include the peer. Source, fixture and JAR hashes, startup observations and per-process tails are in the archives.
+
+| Limit / replies | First µs A → B | First P99 µs A → B | Complete µs A → B | Complete P99 µs A → B | Complete A/B [range] | CPU µs A → B | KiB A → B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `off/one` | 56.37 → 56.64 | 132.54 → 124.30 | 56.37 → 56.64 | 132.54 → 124.30 | 1.00 [0.99–1.01] | 208.60 → 207.86 | 0.55 → 0.56 |
+| `off/four` | 56.88 → 54.83 | 116.62 → 105.08 | 64.15 → 56.63 | 134.88 → 114.18 | 1.13 [1.08–1.16] | 264.11 → 229.22 | 1.18 → 1.21 |
+| `off/sixteen` | 53.33 → 54.57 | 110.71 → 105.60 | 94.51 → 69.55 | 181.86 → 142.15 | 1.36 [1.29–1.43] | 411.74 → 298.18 | 3.68 → 3.82 |
+| `off/sixty-four` | 49.79 → 48.50 | 100.52 → 115.33 | 192.12 → 125.02 | 368.38 → 273.55 | 1.54 [1.51–1.56] | 555.21 → 521.41 | 14.05 → 14.25 |
+| `off/audio` | 57.59 → 62.00 | 131.08 → 128.94 | 106.96 → 93.14 | 226.92 → 186.61 | 1.15 [1.09–1.21] | 482.82 → 419.60 | 32.84 → 33.23 |
+| `10s/one` | 55.65 → 56.03 | 122.48 → 122.68 | 55.65 → 56.03 | 122.48 → 122.68 | 0.99 [0.98–1.00] | 205.50 → 205.02 | 0.55 → 0.56 |
+| `10s/four` | 56.08 → 54.42 | 110.74 → 105.60 | 63.05 → 56.50 | 129.05 → 115.35 | 1.12 [1.11–1.12] | 261.79 → 233.45 | 1.18 → 1.23 |
+| `10s/sixteen` | 52.45 → 54.22 | 105.62 → 103.49 | 93.20 → 66.58 | 178.22 → 131.85 | 1.40 [1.37–1.46] | 404.74 → 283.87 | 3.69 → 3.90 |
+| `10s/sixty-four` | 49.29 → 47.36 | 97.12 → 106.84 | 192.86 → 127.30 | 361.06 → 273.62 | 1.52 [1.47–1.55] | 512.98 → 518.05 | 14.04 → 14.52 |
+| `10s/audio` | 59.37 → 62.96 | 120.31 → 131.91 | 109.76 → 93.16 | 204.44 → 187.70 | 1.18 [1.14–1.22] | 493.70 → 418.92 | 32.92 → 33.25 |
+| `reset/disabled` | 45.72 → 45.87 | 86.65 → 84.53 | 58.31 → 59.28 | 114.38 → 113.83 | 0.98 [0.98–0.99] | 240.76 → 240.94 | 1.36 → 1.34 |
+| `reset/one` | 46.64 → 46.66 | 87.96 → 86.81 | 60.30 → 60.09 | 118.34 → 116.32 | 1.00 [0.99–1.01] | 250.07 → 246.89 | 1.49 → 1.48 |
+| `reset/sixteen` | 46.71 → 46.17 | 86.72 → 87.27 | 60.30 → 59.91 | 115.68 → 116.19 | 1.01 [0.99–1.03] | 246.11 → 247.00 | 2.01 → 2.00 |
+| `reset/cancel` | 46.98 → 46.76 | 87.92 → 89.41 | 61.59 → 61.96 | 118.93 → 120.28 | 0.99 [0.99–1.01] | 250.28 → 247.88 | 1.53 → 1.52 |
+| `reset/repeated` | 52.89 → 52.90 | 112.31 → 109.37 | 95.05 → 94.17 | 175.50 → 166.58 | 1.01 [1.01–1.01] | 379.82 → 375.75 | 3.43 → 3.35 |
+
+Completion improved for all multi-frame bursts. With a 10 s write budget, the 64-reply mean fell 34% and complete P99 fell 24%. Mean time to the first of 64 improved slightly, but first P99 rose by 9.72 µs with the clock enabled and 14.81 µs without it. The first audio message cost an extra 3.59–4.41 µs on average. The timed 16-reply case used 30% less CPU, while the timed 64-reply case used 1% more and allocated 3.5% more. Reset completion stayed within 2% of the old mean. These results favor finishing bursts and leave room to improve first-message tails.
+
+Separate JFR recordings for the timed 64-reply case include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `sixty-four` | A | `ObjectMapper._serializerProvider` (1) | `byte[]` | 2 | 3.68 |
+| `sixty-four` | B | `StringConcatHelper.newString` (1) | `byte[]` | 2 | 3.97 |
+
+```sh
+git worktree add --detach reports/local/burst-base 3d0f1d1305e9b4e68fcae04d52190ec6812224f8
+(cd reports/local/burst-base && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+python3 scripts/paired_transport.py reports/local/burst-writes.json --base reports/local/burst-base --collect burst-writes
+python3 scripts/paired_transport.py reports/performance-audit/burst-writes-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/burst-timed.json --base reports/local/burst-base --collect burst-timed
+python3 scripts/paired_transport.py reports/performance-audit/burst-timed-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/burst-reset.json --base reports/local/burst-base --collect burst-reset
+python3 scripts/paired_transport.py reports/performance-audit/burst-reset-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
-A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
+For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
 
 ## Acceptance and follow-up
 
