@@ -667,7 +667,7 @@ Java 17 coverage and SBOM passed 842 tests with 512 stress seeds. Java 21 passed
 
 [Ordered WebSocket writes](performance-audit.md#ordered-websocket-write-groups) keep a separate reservation per frame and seal the previous group before an interrupt acknowledgement or direct large frame. With the write deadline enabled, 64-reply completion measured 192.86 → 127.30 µs, first P99 97.12 → 106.84 µs, single-frame P99 122.48 → 122.68 µs. Four consecutive interrupts measured 95.05 → 94.17 µs through the final echo. See all 180 JVMs for the other costs.
 
-Java 17 coverage and SBOM passed 846 tests with 512 stress seeds. Java 21 passed 122 targeted tests. The socket, ordering and clock cases include stopped readers, lost peers, byte release and reconnection.
+The first Java 25 CI run exhausted a shared 20 s test timeout as the third listener started. The six scenarios now have independent time limits. Only peers that need to drain the ordered replies receive a larger socket window. The stopped-reader tests and server limits are unchanged. The rebuilt server JAR matched the measured artifact byte for byte. Java 17 coverage and SBOM passed 850 tests with 512 stress seeds. Java 21 and 25 passed 126 and 34 targeted tests respectively. The socket, ordering and clock cases include stopped readers, lost peers, byte release and reconnection.
 
 ## Ready queue
 

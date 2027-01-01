@@ -18,8 +18,9 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Timeout(20)
 class BurstOrderTest {
@@ -27,16 +28,14 @@ class BurstOrderTest {
     private static final String END = "{\"type\":\"end\"}";
     private static final OminiCatServer.Resources EMPTY = new OminiCatServer.Resources(0, 0, 0, 0, 0);
 
-    @Test void orderedAckSeparatesTwoBurstsBeforeTheLoopCanWrite() throws Exception {
-        exercise(5, false);
-        exercise(7, false);
-        exercise(96, false);
+    @ParameterizedTest @ValueSource(ints = {5, 7, 96})
+    void orderedAckSeparatesTwoBurstsBeforeTheLoopCanWrite(int count) throws Exception {
+        exercise(count, false);
     }
 
-    @Test void socketLossBeforeTheFirstWriteReleasesEveryReservation() throws Exception {
-        exercise(5, true);
-        exercise(7, true);
-        exercise(96, true);
+    @ParameterizedTest @ValueSource(ints = {5, 7, 96})
+    void socketLossBeforeTheFirstWriteReleasesEveryReservation(int count) throws Exception {
+        exercise(count, true);
     }
 
     private static void exercise(int count, boolean disconnect) throws Exception {
@@ -63,6 +62,9 @@ class BurstOrderTest {
             var flushed = new CopyOnWriteArrayList<Integer>();
             try (var client = new RawWebSocketClient(server.port())) {
                 assertEquals(101, client.status);
+                // The raw peer defaults to a 1 KiB window for deliberate stalls.
+                // The ordering case must drain both large replies promptly.
+                if (!disconnect) client.socket.setReceiveBufferSize(65536);
                 Channel connection = channel(server);
                 connection.eventLoop().submit(() -> connection.pipeline().addBefore("websocket-session", "gate",
                         new ChannelDuplexHandler() {
