@@ -29,7 +29,10 @@ public class WireEncodeProbe {
             "mixed-64k", "emoji-64k", "escape-last", "audio-960",
             "audio-480", "audio-1920", "audio-3840", "audio-4800", "audio-7680", "image-studio", "envelope-960",
             "escaped-stream", "reject-stream", "reject-role", "reject-mime", "reject-expanded", "reject-both",
-            "start", "turn-end", "end", "interrupt", "interrupt-envelope", "speech-started"})
+            "start", "turn-end", "end", "interrupt", "interrupt-envelope", "speech-started",
+            "transcript-mixed", "transcript-envelope", "transcript-cjk", "transcript-ascii", "transcript-escape",
+            "transcript-emoji", "reject-transcript", "transcript-long-id", "transcript-260", "transcript-2080",
+            "transcript-digits", "transcript-last", "transcript-tail-emoji", "transcript-cjk-exact"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
     private Frame frame;
@@ -64,6 +67,22 @@ public class WireEncodeProbe {
         }
         frame = switch (scenario) {
             case "transcript" -> new Frame.Transcript("A short message", "agent", 0, 1, true, 1.0);
+            case "transcript-mixed" -> transcript("请问这台充电器什么时候到货？今天是6月1号。");
+            case "transcript-envelope" -> new FrameEnvelope(transcript("A short message"),
+                    "message", "session", "turn", "correlation", "", 11, 22, 33);
+            case "transcript-260" -> transcript("您好，物流订单还在运输中。".repeat(20));
+            case "transcript-2080" -> transcript("您好，物流订单还在运输中。".repeat(160));
+            case "transcript-cjk" -> transcript("您好，物流订单还在运输中。".repeat(1600));
+            case "transcript-digits" -> transcript("您好，物流订单12还在运输中。".repeat(1600));
+            case "transcript-last" -> transcript("您好，物流订单还在运输中。".repeat(1600) + "x");
+            case "transcript-tail-emoji" -> transcript("您好，物流订单还在运输中。".repeat(1600) + "👌");
+            case "transcript-cjk-exact" -> transcript("您好，物流订单还在运输中。".repeat(1600));
+            case "transcript-ascii" -> transcript("package is in transit. ".repeat(2950));
+            case "transcript-escape" -> transcript("a\n\\\"".repeat(1800));
+            case "transcript-emoji" -> transcript("我能帮你什么？👌");
+            case "reject-transcript" -> transcript("雨".repeat(640));
+            case "transcript-long-id" -> new Frame.Transcript("ok", "speaker", 0, 9, true,
+                    Math.nextDown(1.0), "段".repeat(8000), Long.MAX_VALUE, "user");
             case "reject-text" -> new Frame.Text("x".repeat(65536));
             case "ascii-64k" -> new Frame.Text("x".repeat(65_536));
             case "cjk-64k" -> new Frame.Text("中文".repeat(10_922));
@@ -110,10 +129,17 @@ public class WireEncodeProbe {
         limit = switch (scenario) {
             case "audio-960", "audio-480", "audio-1920", "audio-3840", "audio-4800", "audio-7680",
                     "envelope-960", "image-studio", "escaped-stream" -> 1_048_576;
+            case "transcript-mixed", "transcript-envelope", "transcript-cjk", "transcript-ascii",
+                    "transcript-escape", "transcript-emoji", "transcript-long-id", "transcript-260",
+                    "transcript-2080", "transcript-digits", "transcript-last", "transcript-tail-emoji" -> 1_048_576;
             default -> scenario.startsWith("reject-") ? 1024 : size;
         };
         expected = size > limit ? null : (Object) create.invokeExact(baseline);
         message();
+    }
+
+    private static Frame.Transcript transcript(String text) {
+        return new Frame.Transcript(text, "外呼", 1203, 4982, true, 0.75, "segment", 3, "坐席");
     }
 
     private static Frame.Audio speech(String id) {

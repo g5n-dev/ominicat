@@ -262,6 +262,17 @@ WORKLOADS['control-write'] = dict(
     variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
     shared=[*CONTROL_SOURCES, TRANSPORT + 'MediaOutput.java', TRANSPORT + 'MediaBytes.java'],
     extra=TRANSPORT + 'ControlFrames.java')
+WORKLOADS['transcript-write'] = dict(
+    fixture='WireEncodeProbe', method='message', parameter='scenario',
+    scenarios=['transcript', 'transcript-mixed', 'transcript-envelope', 'transcript-260',
+               'transcript-2080', 'transcript-cjk', 'transcript-ascii',
+               'transcript-digits', 'transcript-last', 'transcript-tail-emoji', 'transcript-cjk-exact',
+               'transcript-escape', 'transcript-emoji', 'transcript-long-id', 'reject-transcript', 'reject-role',
+               'text', 'audio-960', 'interrupt'],
+    variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'FrameCodec.java',
+    shared=[TRANSPORT + 'OutboundFrames.java', TRANSPORT + 'PlainText.java', TRANSPORT + 'MediaOutput.java',
+            TRANSPORT + 'MediaBytes.java', TRANSPORT + 'ControlFrames.java', CORE + 'Frame.java',
+            CORE + 'FrameEnvelope.java'], extra=TRANSPORT + 'JsonBytes.java')
 WORKLOADS['text-count'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario',
     scenarios=['text', 'bilingual', 'unicode', 'ascii-64k', 'cjk-64k', 'prose-64k', 'capital-64k',

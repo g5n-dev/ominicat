@@ -18,30 +18,43 @@ final class OutboundFrames {
         // A UTF-16 code unit needs at least one byte on this JSON path, even
         // for escaped or paired characters. This is only a lower bound.
         if (payload instanceof Frame.Text text && text.text().length() > limit) return null;
-        if (payload instanceof Frame.Transcript t && (long) t.text().length() + t.speaker().length()
-                + t.segmentId().length() + t.role().length() > limit) return null;
         if (frame instanceof Frame.Text text) {
             int bytes = PlainText.bodyBytes(text.text(), limit);
-            if (bytes == PlainText.OVERSIZE) return null;
+            if (bytes == JsonBytes.OVERSIZE) return null;
             if (bytes >= 0) return PlainText.encode(text.text(), bytes);
         }
         long minimum;
+        JsonBytes.Fields fields = null;
         if (payload instanceof Frame.Audio audio) {
             minimum = base64Length(audio.data().remaining()) + audio.streamId().length();
         } else if (payload instanceof Frame.Image image) {
             minimum = base64Length(image.data().remaining()) + image.mimeType().length();
+        } else if (payload instanceof Frame.Transcript t) {
+            if ((long) t.text().length() + t.speaker().length() + t.segmentId().length() + t.role().length() > limit) {
+                return null;
+            }
+            fields = new JsonBytes.Fields(limit);
+            fields.add(t.text());
+            fields.add(t.speaker());
+            fields.add(t.segmentId());
+            fields.add(t.role());
+            int bytes = fields.measured();
+            if (bytes == JsonBytes.OVERSIZE) return null;
+            if (bytes == JsonBytes.FALLBACK) return text(codec.encode(frame), limit);
+            minimum = bytes;
         } else return text(codec.encode(frame), limit);
         if (minimum > limit) return null;
-        // Use the same UTF-8 conversion for text and media metadata with surrogate code units.
+        // Use the same UTF-8 conversion for label and envelope surrogates.
         if (payload instanceof Frame.Audio audio && surrogate(audio.streamId())
                 || frame instanceof FrameEnvelope e && (surrogate(e.id()) || surrogate(e.sessionId())
                 || surrogate(e.turnId()) || surrogate(e.correlationId()) || surrogate(e.causationId()))) {
             return text(codec.encode(frame), limit);
         }
-        // Reserve space for the expected wire payload and common metadata.
-        // Longer labels and escaped characters may grow only to the configured cap.
-        int expected = (int) Math.min(limit, minimum + (frame == payload ? 128 : 512));
-        return MediaOutput.encode(codec, frame, Unpooled.buffer(expected, limit));
+        // Allow for field names, numbers and a typical envelope. Escaped
+        // text and larger labels may grow only up to the exact wire cap.
+        int overhead = payload instanceof Frame.Transcript ? 192 : 128;
+        int expected = (int) Math.min(limit, minimum + (frame == payload ? overhead : 512));
+        return MediaOutput.encode(codec, frame, Unpooled.buffer(expected, limit), fields);
     }
 
     private static long base64Length(int binary) { return (binary + 2L) / 3 * 4; }
@@ -54,9 +67,9 @@ final class OutboundFrames {
     }
 
     static TextWebSocketFrame text(String message, int limit) {
-        int bytes = PlainText.wireBytes(message, limit);
-        if (bytes == PlainText.OVERSIZE) return null;
-        if (bytes == PlainText.FALLBACK) return withReplacement(message, limit);
+        int bytes = JsonBytes.wireBytes(message, limit);
+        if (bytes == JsonBytes.OVERSIZE) return null;
+        if (bytes == JsonBytes.FALLBACK) return withReplacement(message, limit);
         // The String constructor would count again and reserve worst-case space.
         var content = Unpooled.buffer(bytes, bytes);
         try {
