@@ -9,13 +9,32 @@ import statistics
 import subprocess
 import tempfile
 
-from paired_workload import BODY, ROOT, SERVER, HEAP, environment, parse_json, privacy_check, schedule, sha
+from paired_workload import BODY, CONVERSATION, ROOT, SERVER, HEAP, environment, parse_json, privacy_check, schedule, sha
 
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 WEB = 'ominicat-server/src/main/resources/web/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'configured': dict(fixture='ConfiguredRoundTrip', warmup=512, samples=1024,
+                       cases={'text': 1, 'quiet': 1, 'voice': 1, 'interrupt': 3, 'image': 1, 'conversation': 3},
+                       shared=['config/demo.yaml', 'config/studio.yaml', 'config/conversation.yaml'],
+                       changed=[TRANSPORT + 'FrameCodec.java', CORE + 'PipelineSession.java', CORE + 'Pipeline.java',
+                                CORE + 'Frame.java', CORE + 'spi/PluginRegistry.java', CORE + 'spi/ProcessorFactory.java',
+                                BODY + 'EchoFactory.java', BODY + 'Options.java', BODY + 'RmsVadFactory.java', BODY + 'TranscriptGateFactory.java',
+                                CONVERSATION + 'ConversationWindow.java', CONVERSATION + 'PolicyRules.java',
+                                CONVERSATION + 'ConversationEvaluatorProcessor.java'],
+                       added=[TRANSPORT + 'BundledFrames.java', TRANSPORT + 'InboundFrames.java', TRANSPORT + 'PlainText.java', TRANSPORT + 'InlineMedia.java',
+                              TRANSPORT + 'OutboundFrames.java', TRANSPORT + 'MediaOutput.java', TRANSPORT + 'ResultOutput.java', TRANSPORT + 'MediaBytes.java', TRANSPORT + 'ControlFrames.java', TRANSPORT + 'JsonBytes.java',
+                              TRANSPORT + 'PipelineAssembly.java',
+                              TRANSPORT + 'SessionDeadline.java', TRANSPORT + 'ServerMetrics.java', TRANSPORT + 'ServerCapacity.java',
+                              TRANSPORT + 'WebSocketEndpoint.java', TRANSPORT + 'WebSocketWrites.java', TRANSPORT + 'DeadlineStage.java', TRANSPORT + 'WriteDeadline.java',
+                              CORE + 'SessionQueue.java',
+                              BODY + 'PcmEnergy.java', CONVERSATION + 'RollingEvaluation.java',
+                              CONVERSATION + 'LiteralSearch.java', CONVERSATION + 'TurnCandidates.java', CONVERSATION + 'OrderedIntervals.java',
+                              *[CONVERSATION + cls + '.java' for cls in ('WindowIntervals', 'UnorderedIntervals', 'IntervalCoverage')]],
+                       helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+                       classes=['RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
     'runtime-view': dict(fixture='RuntimeView', warmup=4096, samples=8192,
                          iterations={'http-1': (256, 512), 'http-64': (256, 512)},
                          cases={'render-1': 1, 'render-8': 1, 'render-64': 1, 'http-1': 1, 'http-64': 1},
@@ -211,6 +230,9 @@ WORKLOADS['echo-preflight'] = dict(
 WORKLOADS['owned-tail'] = dict(
     WORKLOADS['owned-stages'], warmup=512, samples=4096,
     cases={'one': 4, 'four': 4, 'sixteen': 4}, flags=['overlap-tail'])
+WORKLOADS['configured-long'] = dict(
+    WORKLOADS['configured'], cases={'quiet': 1, 'voice': 1, 'interrupt': 3, 'conversation': 3},
+    warmup=4096, samples=8192, flags=['long'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

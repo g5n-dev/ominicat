@@ -16,6 +16,8 @@ ARCHIVES = {
     'flush': 'transport-flush-2027-01-01',
     'speech-pcm': 'synthesis-frames-2027-01-01',
     'runtime-view': 'runtime-snapshot-2027-01-01',
+    'configured-long': 'offline-long-2027-01-01',
+    'configured': 'offline-configs-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -414,5 +416,17 @@ class TransportEvidenceTest(unittest.TestCase):
             row = next(r for r in variant['rows'] if r['scenario'] == case)
             self.assertNotEqual(count, row['samples'])
             row['samples'] = count
+            with self.assertRaises(ValueError):
+                trial.summarize(variant)
+
+    def test_offline_matrix_rejects_configuration_drift(self):
+        data = self.saved('configured')
+        longer = self.matrix_metadata('configured-long')
+        for side in 'AB':
+            self.assertEqual(data['hashes'][side], longer['hashes'][side])
+        self.assertEqual(8192, trial.WORKLOADS['configured-long']['samples'])
+        for source in ('config/demo.yaml', 'config/studio.yaml', 'config/conversation.yaml'):
+            variant = copy.deepcopy(data)
+            variant['hashes']['A'][source] = '1' * 64
             with self.assertRaises(ValueError):
                 trial.summarize(variant)
