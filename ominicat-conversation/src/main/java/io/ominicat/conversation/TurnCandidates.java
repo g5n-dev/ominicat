@@ -43,11 +43,8 @@ final class TurnCandidates {
     }
 
     static boolean supports(String literal) {
-        return literal.length() >= 2 && supported(literal.charAt(0)) && supported(literal.charAt(1));
-    }
-
-    private static boolean supported(char value) {
-        return value < 128 || value >= 0x4e00 && value <= 0x9fff;
+        return literal.length() >= 2 && LiteralSearch.supportsUnit(literal.charAt(0))
+                && LiteralSearch.supportsUnit(literal.charAt(1));
     }
 
     int collect(ConversationWindow window, String speaker, int base) {
@@ -73,7 +70,7 @@ final class TurnCandidates {
         long possible = -1L;
         int pair = code(literal.charAt(0));
         int limit = Math.min(literal.length(), 16);
-        for (int i = 1; i < limit && possible != 0 && supported(literal.charAt(i)); i++) {
+        for (int i = 1; i < limit && possible != 0 && LiteralSearch.supportsUnit(literal.charAt(i)); i++) {
             pair = next(pair, literal.charAt(i));
             possible &= postings[pair];
         }
@@ -87,7 +84,7 @@ final class TurnCandidates {
     // Low five bits ignore ASCII case. Preserve the simple Unicode folds
     // that can match an ASCII letter. Basic ideographs have no case pairs.
     private static int code(char value) {
-        if (!supported(value)) value = Character.toLowerCase(Character.toUpperCase(value));
+        if (!LiteralSearch.supportsUnit(value)) value = Character.toLowerCase(Character.toUpperCase(value));
         return value & 31;
     }
 }
