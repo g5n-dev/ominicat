@@ -639,6 +639,12 @@ Java 17 coverage and SBOM passed 833 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 835 tests and 512 stress seeds. Java 21 passed 59 focused tests. The maximum-size fixture puts all endpoints at the largest timestamp and removes them one by one. It also bounds both short fields against the configured window limit.
 
+## Reading an unchanged speaker table
+
+[Unchanged speaker tables](performance-audit.md#reading-an-unchanged-speaker-table) can be shared if replacement preserves the same speaker union. The steady lookup measured 13.94× [13.92–13.97] at 256 and 692.58× [632.99–732.80] at 10000, with 520816 → 576 B/op at the larger size. Reading and verifying the entire 10000-entry map measured 3.70× [3.63–3.74]. Including setup for 64 full reports measured 1.31× [1.30–1.32]. At 10000 turns the rare changes, every change and replacement cases measured 30.86× [29.99–31.58], 0.98× [0.97–1.00] and 1.02× [0.98–1.04]. The ordinary two-track skew with 256 retained turns measured 1.04× [1.02–1.06]. The largest increase was 2.2% for `mixed256-10000`.
+
+Java 17 coverage and SBOM passed 838 tests with 512 stress seeds. Java 21 passed 62 focused tests. Independent checks cover changes in global overlap, equal-length replacements that change one speaker total, retained snapshots, delayed reports and speaker rotation.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

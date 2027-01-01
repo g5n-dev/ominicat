@@ -3702,6 +3702,64 @@ python3 scripts/paired_workload.py reports/local/coverage-size.json --base repor
 python3 scripts/paired_workload.py reports/performance-audit/coverage-size-2027-01-01/paired.json
 ```
 
+## Reading an unchanged speaker table
+
+A full unordered index already computes exact speech per speaker. When a new turn replaces one by the same speaker, compare that union before and after replacement. Only an unchanged total permits reuse of the immutable table. Changing speakers, even at equal duration, invalidates it. Global duration and speech still depend on overlap across speakers. They can change independently of the table.
+
+The server at `077298e` (A) and the candidate (B) use the same probe JAR on an Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. Each of 228 fresh JMH 1.37 processes uses one caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement. Times show means and ranges over six forks per side. Ratios show means and ranges of three blocks in ABBA, BAAB, ABBA order. Each archive pins the sources and artifacts. No transport, encoding or model calls.
+
+[Full comparisons](../reports/performance-audit/speaker-union-2027-01-01/paired.json) reuse the [moving and finite tests](#space-used-by-the-duration-index). Every evaluation compares all speaker entries. In particular, `many` still reads all values, even when no entry changed.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `skew-256` | 547.26 [537.42–577.69] | 525.18 [516.29–537.08] | 1.04× [1.02–1.06] | 696.51 → 536.51 |
+| `skew-10000` | 787.34 [763.83–812.02] | 749.45 [740.42–758.01] | 1.05× [1.04–1.06] | 696.51 → 536.51 |
+| `ties-256` | 524.91 [521.88–529.07] | 500.88 [495.17–508.10] | 1.05× [1.04–1.05] | 696.51 → 536.51 |
+| `ties-10000` | 728.64 [711.07–742.93] | 687.34 [679.91–693.97] | 1.06× [1.04–1.07] | 696.51 → 536.51 |
+| `mixed-256` | 698.94 [681.14–721.21] | 680.16 [672.09–692.33] | 1.03× [1.02–1.04] | 848.51 → 770.51 |
+| `mixed-10000` | 883.95 [876.26–892.14] | 853.08 [843.39–867.88] | 1.04× [1.03–1.04] | 848.51 → 770.51 |
+| `many-256` | 7787.04 [7551.88–8107.11] | 2795.25 [2751.86–2831.35] | 2.79× [2.69–2.87] | 13976.15 → 528.10 |
+| `many-10000` | 508747.10 [495409.96–522213.54] | 137604.46 [136261.62–138945.55] | 3.70× [3.63–3.74] | 520734.85 → 537.85 |
+| `many64-10000` | 36247246.40 [35552102.79–36664867.84] | 27669033.44 [27312818.41–27895122.18] | 1.31× [1.30–1.32] | 69696593.96 → 57211727.91 |
+| `256-10000` | 5772217.92 [5628451.87–5884494.97] | 5747967.48 [5536405.95–5953575.62] | 1.00× [0.99–1.03] | 1827347.37 → 1784147.25 |
+| `mixed256-10000` | 5651449.20 [5586109.27–5723674.22] | 5773434.17 [5623654.85–6328913.81] | 0.98× [0.95–1.00] | 1911450.16 → 1892443.59 |
+
+[One-speaker lookups](../reports/performance-audit/speaker-lookup-2027-01-01/paired.json) use `SpeakerLookupProbe`. Append a distinct final transcript, evaluate the moving window, read the newest speaker and check the range, speech, silence, score, evictions, retention and table size. Check every speaker after 64 setup reports and at teardown. Each retained turn has a different speaker. Adjacent start times are exchanged. A slot repeats every window and carries an 8 ms turn. Under `variable` every slot alternates between 6 and 8 ms across windows. Under `rare` only slots divisible by 32 alternate. Under `replace` every slot except the target brings a new speaker identity. Only `steady` keeps every entry unchanged. These synthetic sizes expose the cost of building the map and do not describe typical participant counts.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `steady-256` | 5164.24 [4950.78–5396.87] | 370.41 [360.32–382.64] | 13.94× [13.92–13.97] | 14023.96 → 575.88 |
+| `steady-10000` | 339513.68 [302106.23–366583.84] | 490.76 [481.56–512.36] | 692.58× [632.99–732.80] | 520815.70 → 576.34 |
+| `variable-256` | 5100.15 [4892.26–5475.03] | 4585.53 [4471.72–4916.25] | 1.11× [1.10–1.13] | 14023.96 → 13967.95 |
+| `variable-10000` | 348539.96 [332971.47–372475.61] | 354658.26 [335859.12–370047.12] | 0.98× [0.97–1.00] | 520817.80 → 520764.43 |
+| `rare-256` | 5125.70 [4949.73–5397.45] | 537.24 [520.60–543.84] | 9.54× [9.43–9.63] | 14023.96 → 994.38 |
+| `rare-10000` | 355139.15 [333548.69–377701.86] | 11505.22 [11199.61–12159.56] | 30.86× [29.99–31.58] | 520818.97 → 16858.59 |
+| `replace-256` | 7045.16 [6855.40–7273.14] | 6992.67 [6781.54–7303.85] | 1.01× [1.00–1.02] | 14023.99 → 13971.47 |
+| `replace-10000` | 359680.06 [343293.52–376747.00] | 353876.95 [342897.29–366449.59] | 1.02× [0.98–1.04] | 520825.60 → 520748.35 |
+
+The steady lookup measured 13.94× [13.92–13.97] at 256 and 692.58× [632.99–732.80] at 10000, with 520816 → 576 B/op at the larger size. Reading and verifying the entire 10000-entry map measured 3.70× [3.63–3.74]. Including setup for 64 full reports measured 1.31× [1.30–1.32].
+
+At 10000 turns the rare changes, every change and replacement cases measured 30.86× [29.99–31.58], 0.98× [0.97–1.00] and 1.02× [0.98–1.04]. The ordinary two-track skew with 256 retained turns measured 1.04× [1.02–1.06]. The largest increase was 2.2% for `mixed256-10000`.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `many-10000` | A | `StringLatin1.hashCode` (99) | `HashMap$EntryIterator` | 18 | 33.16 |
+| `many-10000` | B | `StringLatin1.hashCode` (199) | `HashMap$Node` | 2 | 4.13 |
+| `steady-10000` | A | `ImmutableCollections$MapN.<init>` (132) | `Object[]` | 25 | 35.86 |
+| `steady-10000` | B | `IntervalCoverage.update` (140) | `String` | 20 | 30.16 |
+
+```sh
+git worktree add --detach reports/local/speaker-totals-base 077298efc6f301108b9e58df57d10444761efa2a
+(cd reports/local/speaker-totals-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for trial in speaker-union speaker-lookup; do
+  python3 scripts/paired_workload.py "reports/local/$trial.json" --base reports/local/speaker-totals-base --collect "$trial"
+  python3 scripts/paired_workload.py "reports/performance-audit/$trial-2027-01-01/paired.json"
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

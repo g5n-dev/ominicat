@@ -34,7 +34,19 @@ REORDERED = dict(
         'Turn', 'ConversationWindow', 'ConversationSnapshot', 'ConversationMetrics', 'OrderedIntervals',
         'ConversationEvaluatorProcessor', 'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')],
     added=[CONVERSATION + cls + '.java' for cls in ('WindowIntervals', 'UnorderedIntervals', 'IntervalCoverage')])
+SPEAKER_TOTALS = dict(
+    method='evaluate', parameter='scenario', variants={'A': None, 'B': None},
+    source=CONVERSATION + 'UnorderedIntervals.java',
+    shared=[CONVERSATION + name + '.java' for name in (
+        'Turn', 'ConversationWindow', 'ConversationSnapshot', 'ConversationMetrics', 'IntervalCoverage',
+        'RollingEvaluation', 'WindowIntervals', 'OrderedIntervals', 'ConversationEvaluatorProcessor',
+        'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')])
 WORKLOADS = {
+    'speaker-lookup': dict(SPEAKER_TOTALS, fixture='SpeakerLookupProbe', scenarios=[
+        f'{kind}-{n}' for kind in ('steady', 'variable', 'rare', 'replace') for n in (256, 10000)]),
+    'speaker-union': dict(SPEAKER_TOTALS, fixture='ReorderedDurationProbe', scenarios=[
+        'skew-256', 'skew-10000', 'ties-256', 'ties-10000', 'mixed-256', 'mixed-10000', 'many-256',
+        'many-10000', 'many64-10000', '256-10000', 'mixed256-10000']),
     'coverage-size': dict(
         fixture='ReorderedDurationProbe', method='evaluate', parameter='scenario',
         scenarios=['skew-256', 'skew-10000', 'ties-256', 'ties-10000', 'mixed-256', 'mixed-10000',

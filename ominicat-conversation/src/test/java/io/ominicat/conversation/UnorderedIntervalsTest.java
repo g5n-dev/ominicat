@@ -13,6 +13,82 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class UnorderedIntervalsTest {
+    @Test void equalSpeakerDurationsCanChangeTheUnionAndTheWindowExtent() {
+        var index = new UnorderedIntervals();
+        var first = turn(0, "a", 0, 10);
+        var next = turn(1, "b", 12, 22);
+        var overlap = turn(2, "a", 8, 18);
+        var shorter = turn(3, "a", 9, 11);
+        var newSpeaker = turn(4, "c", 23, 33);
+        index.add(first);
+        index.add(next);
+        var original = index.metrics();
+        check(original, List.of(first, next), 0);
+        index.replace(first, overlap);
+        var shared = index.metrics();
+        check(shared, List.of(next, overlap), 0);
+        assertEquals(original.speakerSpeechMillis(), shared.speakerSpeechMillis());
+        assertNotEquals(original.speechMillis(), shared.speechMillis());
+        assertNotEquals(original.durationMillis(), shared.durationMillis());
+        index.replace(overlap, shorter);
+        index.replace(next, newSpeaker);
+        check(index.metrics(), List.of(shorter, newSpeaker), 0);
+        check(original, List.of(first, next), 0);
+        check(shared, List.of(next, overlap), 0);
+        assertThrows(UnsupportedOperationException.class, () -> shared.speakerSpeechMillis().remove("b"));
+    }
+
+    @Test void replacingOneOfSeveralOverlappingTurnsCanChangeTheSpeakerUnion() {
+        var index = new UnorderedIntervals();
+        var first = turn(0, "a", 0, 10);
+        var second = turn(1, "a", 8, 18);
+        var last = turn(2, "a", 30, 40);
+        var point = turn(3, "b", 5, 5);
+        index.add(first);
+        index.add(second);
+        index.add(point);
+        check(index.metrics(), List.of(first, second, point), 0);
+        index.replace(first, last);
+        check(index.metrics(), List.of(second, last, point), 0);
+        index.remove(point);
+        check(index.metrics(), List.of(second, last), 0);
+        index.add(point);
+        check(index.metrics(), List.of(second, last, point), 0);
+    }
+
+    @Test void thousandsOfReplacementsAndDeferredReportsKeepOldSnapshotsImmutable() {
+        var random = new Random(700221);
+        for (int size : List.of(1, 7, 256)) {
+            var index = new UnorderedIntervals();
+            var retained = new ArrayList<Turn>();
+            for (int i = 0; i < size; i++) {
+                Turn t = turn(i, "s" + i, i, i + 4);
+                retained.add(t);
+                index.add(t);
+            }
+            ConversationMetrics previous = index.metrics();
+            List<Turn> snapshot = List.copyOf(retained);
+            for (int i = 0; i < 5000; i++) {
+                int position = random.nextInt(size);
+                Turn old = retained.get(position);
+                String speaker = i % 13 == 0 ? "s" + random.nextInt(size + 4) : old.speaker();
+                long start = random.nextInt(256);
+                long length = i % 5 == 0 ? random.nextInt(10) : old.endMillis() - old.startMillis();
+                Turn replacement = turn(size + i, speaker, start, start + length);
+                index.replace(old, replacement);
+                retained.set(position, replacement);
+                if (i % 4 == 1) continue;
+                check(index.metrics(), retained, 0);
+                check(previous, snapshot, 0);
+                if (i % 49 == 0) {
+                    previous = index.metrics();
+                    snapshot = List.copyOf(retained);
+                }
+            }
+            check(index.metrics(), retained, 0);
+        }
+    }
+
     @Test void allWindowEndpointsCanCoincideAtTheMaximumTimestamp() {
         int capacity = ConversationWindow.MAX_TURNS;
         assertTrue(capacity <= Short.MAX_VALUE / 2);
