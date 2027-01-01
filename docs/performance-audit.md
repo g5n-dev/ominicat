@@ -3474,6 +3474,70 @@ python3 scripts/paired_transport.py reports/local/worker-expiry.json --base repo
 python3 scripts/paired_transport.py reports/performance-audit/worker-expiry-2027-01-01/paired.json
 ```
 
+## Deadline checks before resuming queued work
+
+The worker checks outstanding operation deadlines between factories and before starting the assembled pipeline. After a turn reset it checks an accepted drain again before resuming input, including when `resetTimeoutSeconds` is disabled. This prevents a delayed event loop from letting queued work cross either boundary after expiry. An already running factory or hook must still cooperate with cancellation.
+
+`DelayedDeadlineTest` exposed four cases on `c96978f`. With a delayed event loop and an expired one-second drain, the processor received both queued input and `end` after a timely factory or reset returned. This included a disabled reset clock. When a reset expired inside a factory, a reset hook could still run. The new checks also cover a two-stage partial build. No further factory or hook starts, the first processor closes once, a single `1011` failure counts against the winning phase and another client can reuse the sole slot.
+
+The [construction](../reports/performance-audit/assembly-drain-2027-01-01/paired.json) and [reset](../reports/performance-audit/reset-drain-2027-01-01/paired.json) archives compare `c96978f` (A) with the guarded worker (B) on loopback TCP. Each pins source, class and JAR hashes. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Twelve independent JVMs per row, ABBA, BAAB, ABBA. Means and ranges cover six JVMs per side, ratios cover three blocks. The other columns give A → B averages. CPU and allocation include both peers. Cold time covers the first warmup.
+
+`SessionRoundTrip` uses 64 warmups and 192 measured connections per JVM. One, four or sixteen stages echo text. `delay` waits 5 ms in one factory. Each clock for initialization, reset and drain is set to ten seconds. First response is a verified pong. Total time runs from connect through the verified echo, `end`, close code `1000`, stage counts and resource release.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 751.56 [743.98–761.34] | 758.77 [747.54–774.67] | 0.99 [0.98–1.00] | 538.74 → 545.08 | 1364.58 → 1361.85 | 1841.74 → 1857.59 | 33.23 → 33.24 | 46.49 → 45.98 |
+| `four` | 752.01 [724.41–773.04] | 754.63 [734.77–778.23] | 1.00 [0.95–1.04] | 539.40 → 540.26 | 1389.72 → 1458.03 | 1849.67 → 1836.91 | 33.76 → 33.78 | 46.32 → 45.72 |
+| `sixteen` | 765.65 [754.14–782.05] | 772.31 [750.25–784.55] | 0.99 [0.99–1.00] | 550.29 → 554.80 | 1483.87 → 1675.49 | 1949.55 → 1908.89 | 35.93 → 35.89 | 45.86 → 46.21 |
+| `delay` | 8904.51 [8783.55–8999.30] | 8880.64 [8776.64–8976.05] | 1.00 [1.00–1.01] | 1359.90 → 1344.74 | 12273.23 → 11996.74 | 4637.10 → 4649.97 | 33.25 → 33.26 | 52.71 → 52.32 |
+
+`ResetRoundTrip` keeps one upgraded connection through 1024 warmups and 4096 measured exchanges per JVM. The ten-second drain remains enabled even in `disabled`, which disables only the reset clock. Other rows set reset to ten seconds. First is the first interrupt acknowledgement, total includes the replacement echo. The [interrupt matrix](#deadlines-when-a-worker-fails) describes each case.
+
+| Case | Full A µs | Full B µs | A/B | First µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `disabled` | 59.66 [58.75–60.34] | 58.84 [57.47–59.61] | 1.01 [1.00–1.03] | 46.37 → 45.84 | 116.03 → 113.76 | 245.52 → 243.87 | 1.36 → 1.38 | 1.29 → 1.26 |
+| `one` | 61.23 [59.97–63.35] | 60.41 [58.43–61.96] | 1.01 [1.00–1.02] | 47.04 → 46.53 | 120.67 → 119.58 | 254.63 → 247.60 | 1.50 → 1.50 | 1.53 → 1.45 |
+| `sixteen` | 61.54 [60.46–64.53] | 61.69 [59.13–67.71] | 1.00 [0.94–1.04] | 47.32 → 47.58 | 122.67 → 123.49 | 253.97 → 253.74 | 2.01 → 2.01 | 1.51 → 1.46 |
+| `cancel` | 62.92 [60.98–66.06] | 62.44 [61.84–63.07] | 1.01 [1.00–1.02] | 47.84 → 47.45 | 126.31 → 121.12 | 260.11 → 257.56 | 1.53 → 1.53 | 1.58 → 1.50 |
+| `repeated` | 93.72 [92.90–96.15] | 95.65 [91.77–109.98] | 0.98 [0.93–1.01] | 51.83 → 53.27 | 168.42 → 185.62 | 374.93 → 377.26 | 3.44 → 3.43 | 2.10 → 1.98 |
+
+To check the higher P99 in the first series, we repeated the complete [assembly](../reports/performance-audit/assembly-drain-repeat-2027-01-01/paired.json) and [interrupt](../reports/performance-audit/reset-drain-repeat-2027-01-01/paired.json) trials with all hashes, JVM settings, sample counts and trial order unchanged. First four rows are new connections, next five are interrupt exchanges. P99 columns show the mean of per-process percentiles for each series. Remaining columns show means and ranges from the repeat.
+
+| Case | Original P99 µs | Repeat P99 µs | Repeat A µs | Repeat B µs | A/B | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 1364.58 → 1361.85 | 1325.05 → 1432.60 | 744.11 [706.09–766.57] | 753.37 [748.50–761.62] | 0.99 [0.97–1.00] | 33.26 → 33.25 |
+| `four` | 1389.72 → 1458.03 | 1538.20 → 1336.13 | 757.88 [738.60–782.57] | 763.22 [759.12–768.61] | 0.99 [0.98–1.00] | 33.76 → 33.75 |
+| `sixteen` | 1483.87 → 1675.49 | 1680.76 → 1270.26 | 768.13 [754.76–785.62] | 757.69 [742.49–766.79] | 1.01 [1.01–1.02] | 35.91 → 35.91 |
+| `delay` | 12273.23 → 11996.74 | 12069.10 → 12214.94 | 8864.97 [8680.33–8982.21] | 8903.09 [8834.32–8996.50] | 1.00 [0.98–1.01] | 33.26 → 33.25 |
+| `disabled` | 116.03 → 113.76 | 116.76 → 113.06 | 59.21 [58.84–60.21] | 58.30 [57.24–59.75] | 1.02 [1.00–1.03] | 1.36 → 1.38 |
+| `one` | 120.67 → 119.58 | 118.99 → 140.53 | 60.80 [59.62–63.11] | 62.04 [59.99–65.36] | 0.98 [0.96–0.99] | 1.50 → 1.50 |
+| `sixteen` | 122.67 → 123.49 | 113.87 → 164.45 | 59.98 [58.07–61.29] | 66.18 [59.35–93.25] | 0.92 [0.78–0.99] | 2.01 → 2.01 |
+| `cancel` | 126.31 → 121.12 | 119.75 → 123.08 | 62.34 [61.07–63.48] | 63.15 [61.37–65.01] | 0.99 [0.96–1.01] | 1.53 → 1.54 |
+| `repeated` | 168.42 → 185.62 | 160.32 → 171.12 | 92.58 [90.96–94.23] | 93.66 [92.04–97.85] | 0.99 [0.98–1.00] | 3.43 → 3.45 |
+
+In the first 108 JVMs, 9216 new connections and 245760 interrupt exchanges, a single-stage session took 751.56 → 758.77 µs, a reset with only a drain budget 59.66 → 58.84 µs and a reset with both 61.23 → 60.41 µs. A repeat of all 108 JVMs reversed the P99 change for new sixteen-stage sessions. Four-interrupt P99 increased in both series. Medians of the six per-process P99 values were 160.38 → 161.40 and 159.44 → 161.58 µs. The repeat also had a sixteen-stage interrupt fork with a 407 µs P99. Its row averaged 59.98 → 66.18 µs. Enabling only drain added about 0.02 KiB per interrupt. The evidence supports the lifecycle fix without establishing a latency improvement.
+
+Separate full-process JFR recordings include startup and the same warmup and measurement counts. CPU names include the leading sample count. Allocation shows the top weighted class. Short recordings can have tied samples.
+
+| Case | CPU | Allocation | GC count | Pause ms |
+| --- | ---: | ---: | ---: | ---: |
+| `sixteen` | `InvokerBytecodeGenerator.emitImplicitConversion` (1) → `CodeSource.matchCerts` (1) | `byte[]` → `byte[]` | 3 → 3 | 5.6 → 6.2 |
+| `disabled` | `Frame.setInputFrameFromDescriptor` (1) → `StringLatin1.indexOf` (1) | `byte[]` → `byte[]` | 1 → 1 | 1.2 → 1.1 |
+
+```sh
+git worktree add --detach reports/local/resume-base c96978fddfd352c5482c096fd9a50ffde3e46656
+(cd reports/local/resume-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for workload in assembly-drain reset-drain; do
+  python3 scripts/paired_transport.py "reports/local/$workload.json" --base reports/local/resume-base --collect "$workload"
+  python3 scripts/paired_transport.py "reports/performance-audit/$workload-2027-01-01/paired.json"
+done
+for workload in assembly-drain reset-drain; do
+  python3 scripts/paired_transport.py "reports/local/$workload-repeat.json" --base reports/local/resume-base --collect "$workload"
+  python3 scripts/paired_transport.py "reports/performance-audit/$workload-repeat-2027-01-01/paired.json"
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

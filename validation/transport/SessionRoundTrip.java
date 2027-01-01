@@ -33,6 +33,12 @@ public final class SessionRoundTrip {
                     config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
                     config.maxConnections(), 10);
             check(config.drainTimeoutSeconds() == 10 && config.initializationTimeoutSeconds() == 0);
+        } else if (args.length == 2 && args[1].equals("overlap")) {
+            config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),
+                    config.maxFrameBytes(), config.idleTimeoutSeconds(), null, config.stages(),
+                    config.maxConnections(), 10, 10, 10);
+            check(config.initializationTimeoutSeconds() == 10 && config.resetTimeoutSeconds() == 10
+                    && config.drainTimeoutSeconds() == 10);
         } else if (args.length > 1) {
             check(args.length == 2 && args[1].equals("deadline"));
             config = new RuntimeConfig(config.host(), config.port(), config.queueCapacity(), config.maxSessions(),

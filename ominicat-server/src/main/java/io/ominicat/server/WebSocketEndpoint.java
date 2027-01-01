@@ -90,7 +90,7 @@ final class WebSocketEndpoint {
                             this::checkWorkerDeadlines);
                 }
                 pipeline = PipelineSession.openOnWorker(() -> {
-                    var chain = pipelines.create(activity, terminating::get, startup);
+                    var chain = pipelines.create(activity, this::stopConstruction, startup);
                     startup = null;
                     initialized = true;
                     return chain;
@@ -100,6 +100,14 @@ final class WebSocketEndpoint {
                 return;
             }
             pipeline.completion().whenComplete((ignored, failure) -> settled(failure));
+        }
+
+        // An interrupt or accepted end can acquire an earlier deadline while
+        // a factory is running. Check before the next stage and before dispatch.
+        private boolean stopConstruction() {
+            if (terminating.get()) return true;
+            if (config.resetTimeoutSeconds() > 0 || pastDrainDeadline()) checkWorkerDeadlines();
+            return terminating.get();
         }
 
         private void cancelStartup() {
@@ -223,8 +231,12 @@ final class WebSocketEndpoint {
 
         private void interrupt(Frame frame) throws IOException {
             synchronized (outputLock) {
-                if (config.resetTimeoutSeconds() == 0 || endAccepted) pipeline.interrupt();
-                else if (pendingReset != null && pendingReset.deadline.expired()) {
+                if (endAccepted || (config.resetTimeoutSeconds() == 0 && config.drainTimeoutSeconds() == 0)) {
+                    pipeline.interrupt();
+                } else if (config.resetTimeoutSeconds() == 0) {
+                    // An end accepted during this reset can still time out.
+                    pipeline.interruptWithResetObserver(this::stopForExpiredDrain);
+                } else if (pendingReset != null && pendingReset.deadline.expired()) {
                     checkWorkerDeadlines();
                     return;
                 } else {
@@ -234,6 +246,12 @@ final class WebSocketEndpoint {
                 if (activity != null) activity.record("interrupt", frame, "requested");
                 sendOutput(frame, OutputKind.INTERRUPT_ACK);
             }
+        }
+
+        private boolean stopForExpiredDrain() {
+            if (!pastDrainDeadline()) return false;
+            checkWorkerDeadlines();
+            return true;
         }
 
         private void cancelResetDeadline() {
@@ -260,7 +278,7 @@ final class WebSocketEndpoint {
                         pipeline.close();
                         return;
                     }
-                    if (pendingReset != this) return;
+                    if (pendingReset != this || stopForExpiredDrain()) return;
                     // The worker must not start replacement work after expiry,
                     // even when the event loop has yet to run its timer.
                     deadline.complete();
