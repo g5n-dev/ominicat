@@ -62,11 +62,11 @@ public final class ConversationEvaluatorProcessor implements Processor {
         // Only the bounded, pure built-ins can share an immutable report. A custom
         // rule still runs on every request, including two identical boundaries.
         if (cachedReport != null) return cachedReport;
-        if (indexable) {
-            if (rolling == null) {
-                rolling = new RollingEvaluation(targetSpeaker, rules, window);
-            }
-            return report(rolling.evaluate(), rolling.metrics(), window.size(), window.evictedTurns());
+        if (indexable || RollingEvaluation.useForSingleReport(rules, window.size())) {
+            var current = rolling == null ? new RollingEvaluation(targetSpeaker, rules, window) : rolling;
+            // END-only processing borrows the same scan without retaining any projection.
+            if (indexable) rolling = current;
+            return report(current.evaluate(), current.metrics(), window.size(), window.evictedTurns());
         }
         ConversationSnapshot snapshot = window.snapshot();
         List<RuleResult> results = new ArrayList<>(rules.size());
