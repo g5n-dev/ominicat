@@ -609,6 +609,12 @@ Java 17 coverage and SBOM passed 810 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 814 tests with 512 stress seeds. Java 21 passed 46 focused tests. Tests cover empty edges, unknown variables following oversized fixed values, first and trimmed history lines, exact limits, reset and repeated placeholders.
 
+## Capped result frames
+
+[Capped result frames](performance-audit.md#capped-result-frames) write bundled step and evaluation results directly to the WebSocket buffer. Across 192 JMH forks a small report measured 1.38× [1.36–1.39] with 7 → 4 KiB/op. A dense Chinese report measured 1.08× [1.07–1.09] with 2826 → 664 KiB/op. Under a 1024-byte limit rejecting the latter measured 16704.60× [16147.55–17260.33].
+
+Java 17 coverage and SBOM passed 817 tests and 512 stress seeds. Java 21 passed 94 focused tests. Coverage includes every split of valid and malformed surrogate examples, null evidence fields, exact and short limits, class-name collisions, serializer failure and buffer ownership.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

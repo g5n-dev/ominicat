@@ -16,10 +16,11 @@ import io.ominicat.core.FrameEnvelope;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.UnaryOperator;
 
 /** Explicit wire protocol: no Java class names or polymorphic deserialization from clients. */
@@ -32,13 +33,24 @@ public final class FrameCodec {
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    private final Set<Class<? extends Frame>> directResults;
+    @FunctionalInterface
+    interface ResultSize {
+        /** Initial buffer capacity, or OVERSIZE only when even a lower bound exceeds the limit. */
+        int estimate(Frame payload, int limit);
+    }
+
+    private final Map<Class<? extends Frame>, ResultSize> directResults;
 
     /** Keep the public codec independent of installed plugins. */
-    public FrameCodec() { this(Set.of()); }
+    public FrameCodec() { this(Map.of()); }
 
-    FrameCodec(Set<Class<? extends Frame>> directResults) {
-        this.directResults = Set.copyOf(directResults);
+    FrameCodec(Map<Class<? extends Frame>, ResultSize> directResults) {
+        this.directResults = Map.copyOf(directResults);
+    }
+
+    int resultCapacity(Frame payload, int limit) {
+        ResultSize size = directResults.get(payload.getClass());
+        return size == null ? JsonBytes.FALLBACK : size.estimate(payload, limit);
     }
 
     public Frame decode(String json) throws JsonProcessingException {
@@ -86,6 +98,10 @@ public final class FrameCodec {
         return mapper.writeValueAsString(outbound(frame));
     }
 
+    void writeResult(Writer output, Frame frame) throws IOException {
+        mapper.writeValue(output, outbound(frame));
+    }
+
     void writeUtf8(OutputStream output, Frame frame) throws IOException {
         mapper.writeValue(output, outbound(frame));
     }
@@ -115,6 +131,9 @@ public final class FrameCodec {
                               long revision,
                               @JsonSerialize(using = MediaOutput.StringField.class) String role) { }
 
+    @JsonPropertyOrder({"type", "data"})
+    private record Result(String type, Frame data) { }
+
     private Object outbound(Frame frame) {
         if (frame instanceof Frame.Transcript t) {
             return new Transcript("transcript", t.text(), t.speaker(), t.startMillis(), t.endMillis(),
@@ -129,6 +148,8 @@ public final class FrameCodec {
             return new Envelope("envelope", e.id(), e.sessionId(), e.turnId(), e.correlationId(), e.causationId(),
                     e.originTimeNanos(), e.ingestTimeNanos(), e.emitTimeNanos(), outbound(e.frame()));
         }
+        // Generic plugins can depend on tree normalization, including decimal scale.
+        if (directResults.containsKey(frame.getClass())) return new Result(frame.getClass().getSimpleName(), frame);
         ObjectNode node = mapper.createObjectNode();
         if (frame instanceof Frame.Text value) {
             node.put("type", "text").put("text", value.text());
@@ -142,10 +163,7 @@ public final class FrameCodec {
                     .put("scope", value.scope().name().toLowerCase(Locale.ROOT)).put("targetId", value.targetId());
         } else {
             node.put("type", frame.getClass().getSimpleName());
-            // Generic plugin values may depend on tree normalization, for example
-            // decimal scale. Only the exact configured class can skip this conversion.
-            if (directResults.contains(frame.getClass())) node.putPOJO("data", frame);
-            else node.set("data", mapper.valueToTree(frame));
+            node.set("data", mapper.valueToTree(frame));
         }
         return node;
     }

@@ -68,10 +68,35 @@ public class ResultEncodingProbe {
     }
 
     private static EvaluationFrame report(int count, int matching) {
+        return report(count, matching, "Please check the order. 今天可以取件吗？🎵");
+    }
+
+    static Frame wireFixture(String name) {
+        String simple = "A short phrase including the support policy.";
+        String chinese = "订单信息可以查询，明天中午想送过去，您看可以吗？".repeat(7);
+        return switch (name) {
+            case "step" -> new StepFlowProcessor.StepEvent("v1", "pickup", 7, false);
+            case "small" -> report(3, 2, simple);
+            case "sparse" -> report(66, 0, simple);
+            case "wide" -> report(66, 2, simple);
+            case "wrapped" -> new FrameEnvelope(report(66, 2, simple), "a", "s", "t", "r", "", 1, 2, 3);
+            case "chinese" -> report(66, 2, chinese);
+            case "mixed" -> report(129, 129, "Please check the order. 今天可以取件吗？🎵".repeat(5));
+            case "emoji" -> report(66, 2, chinese + "🧭");
+            case "dense", "reject" -> report(129, 129, simple);
+            case "dense-zh", "reject-zh", "tight-zh" -> report(129, 129, chinese);
+            case "foreign" -> new External(new BigDecimal("42.300"));
+            case "text" -> new Frame.Text("Ready");
+            case "speech" -> new Frame.Audio(java.nio.ByteBuffer.allocate(960), 24000, 1, "speech", 240);
+            default -> throw new IllegalArgumentException(name);
+        };
+    }
+
+    private static EvaluationFrame report(int count, int matching, String excerpt) {
         List<Evidence> evidence = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
             evidence.add(new Evidence("agent", 10L * i, 10L * i + 8,
-                    "Please check the order. 今天可以取件吗？🎵", "s-" + i, "support"));
+                    excerpt, "s-" + i, "support"));
         }
         List<RuleResult> rules = new ArrayList<>();
         for (int i = 0; i < count; i++) {
