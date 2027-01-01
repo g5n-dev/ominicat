@@ -150,6 +150,13 @@ WORKLOADS['burst-reset'] = dict(WORKLOADS['control-reset'], **_HANDOFF)
 for _before, _after in [('burst-writes', 'reply-cost'), ('burst-timed', 'reply-timed'), ('burst-reset', 'reply-reset')]:
     WORKLOADS[_after] = dict(WORKLOADS[_before], shared=_HANDOFF['shared'] + _HANDOFF['changed'],
                              changed=[TRANSPORT + 'WebSocketWrites.java'], added=[])
+# The original "audio" burst stops its first timer on the text echo.
+# Each PCM case includes the echo and at least one verified audio frame.
+WORKLOADS['pcm-replies'] = dict(WORKLOADS['burst-timed'], cases={
+    'pcm-16k': 17, 'pcm-1': 2, 'pcm-4': 5, 'pcm-16': 17, 'pcm-32': 33})
+WORKLOADS['pcm-replies-off'] = dict(WORKLOADS['pcm-replies'], flags=['writes', 'A'])
+WORKLOADS['long-replies'] = dict(WORKLOADS['burst-timed'], cases={
+    'text-32': 32, 'sixty-four': 64, 'text-96': 96, 'text-128': 128, 'text-256': 256})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

@@ -24,23 +24,37 @@ public final class BurstRoundTrip implements ProcessorFactory {
     private static final int SAMPLES = 2048;
     private final FrameCodec codec = new FrameCodec();
     private final Frame[] replies;
+    private final boolean timeFirstPcm;
     private final byte[][] expected;
     private final byte[] buffer = new byte[4096];
 
     private BurstRoundTrip(String scenario) throws Exception {
+        timeFirstPcm = scenario.startsWith("pcm-");
         int count = switch (scenario) {
             case "one" -> 0;
             case "four" -> 3;
             case "sixteen" -> 15;
             case "sixty-four" -> 63;
-            case "audio" -> 16;
+            case "text-32" -> 31;
+            case "text-96" -> 95;
+            case "text-128" -> 127;
+            case "text-256" -> 255;
+            case "pcm-1" -> 1;
+            case "pcm-4" -> 4;
+            case "audio", "pcm-16k", "pcm-16" -> 16;
+            case "pcm-32" -> 32;
             default -> throw new IllegalArgumentException("unknown scenario");
         };
+        int rate = switch (scenario) {
+            case "audio", "pcm-16k" -> 16000;
+            default -> timeFirstPcm ? 24000 : 0;
+        };
+        int samples = rate / 50;
         replies = new Frame[count];
         expected = new byte[count][];
         for (int i = 0; i < count; i++) {
-            replies[i] = scenario.equals("audio")
-                    ? new Frame.Audio(ByteBuffer.allocate(640), 16000, 1, "synthetic", 320L * i)
+            replies[i] = rate > 0
+                    ? new Frame.Audio(ByteBuffer.allocate(2 * samples), rate, 1, "synthetic", (long) samples * i)
                     : new Frame.Text("fixture output " + i);
             expected[i] = codec.encode(replies[i]).getBytes(StandardCharsets.UTF_8);
         }
@@ -131,8 +145,12 @@ public final class BurstRoundTrip implements ProcessorFactory {
                 TransportTrial.run(scenario, expected.length + 1, WARMUP, SAMPLES, i -> {
                     peer.text(requests[i]);
                     check(input, echoes[i]);
+                    // The legacy audio case timed the echo. PCM cases also require the
+                    // first positioned audio frame to match in full before stopping.
+                    int next = 0;
+                    if (timeFirstPcm) check(input, expected[next++]);
                     long first = System.nanoTime();
-                    for (var payload : expected) check(input, payload);
+                    while (next < expected.length) check(input, expected[next++]);
                     return first;
                 });
                 String end = "{\"type\":\"end\"}";
