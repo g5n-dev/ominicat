@@ -13,7 +13,8 @@ class TransportEvidenceTest(unittest.TestCase):
                     'reset-limit': 'reset-deadline-2026-12-30',
                     'wildcard': 'wildcard-port-2026-12-30',
                     'startup': 'session-initialization-2026-12-30',
-                    'assets': 'studio-assets-2026-12-30', 'flush': 'transport-flush-2027-01-01'}
+                    'assets': 'studio-assets-2026-12-30', 'flush': 'transport-flush-2027-01-01',
+                    'speech-pcm': 'synthesis-frames-2027-01-01'}
         for workload, label in archives.items():
             path = trial.ROOT / f'reports/performance-audit/{label}/paired.json'
             data = trial.parse_json(label, trial.privacy_check(label, path.read_bytes()))
@@ -65,3 +66,14 @@ class TransportEvidenceTest(unittest.TestCase):
                 if label == 'ordered-idle':
                     self.assertEqual(data['hashes']['fixture'], extended['hashes']['fixture'])
                     self.assertEqual(data['compiled'], extended['compiled'])
+
+    def test_synthesis_requires_the_measured_frame_count_and_pacing_profile(self):
+        path = trial.ROOT / 'reports/performance-audit/synthesis-frames-2027-01-01/paired.json'
+        data = trial.parse_json(path.name, trial.privacy_check(path.name, path.read_bytes()))
+        for field, value in (('responses', 3), ('warmup', 64), ('samples', 128)):
+            variant = copy.deepcopy(data)
+            row = next(r for r in variant['rows'] if r['scenario'] == 'paced-3s' and r['side'] == 'B')
+            self.assertNotEqual(value, row[field])
+            row[field] = value
+            with self.assertRaises(ValueError):
+                trial.summarize(variant)

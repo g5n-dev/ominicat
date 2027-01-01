@@ -440,6 +440,16 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 [WebSocket flush tradeoffs](performance-audit.md#websocket-flush-tradeoffs) cover 90 fresh JVMs and five local TCP scenarios with identical payloads. Consolidation improved the average completion time of 64 text replies by 1.68× but increased the wait for the first reply and both P99 values. Keep the current runtime policy. Future candidates need a stalled-reader and cancellation comparison with outstanding byte reservations.
 
+## Buffered speech compatibility
+
+With the new option omitted, 36 JMH forks checked [buffered delivery](performance-audit.md#buffered-speech-compatibility). The 48000 byte exchange measured 1.03× [1.00–1.06].
+
+## Speech before response completion
+
+[Speech before response completion](performance-audit.md#speech-before-response-completion) compares whole responses with 20 ms and 200 ms chunks in 108 independent JVMs. For 5 s of paced synthetic PCM, whole versus 20 ms measured 5012.91 → 29.92 ms to first audio (167.76× [160.79–176.12]) and 5012.99 → 5008.54 ms through the turn boundary. Chunk delivery uses more frames and CPU to make audio available earlier. Allocation fell for the long response and rose slightly at 1 s. It cannot shorten a provider wait for the first bytes.
+
+Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 57 focused tests. The voice example still defaults to whole responses. Checks cover delayed timers, idle expiry, exact limits, odd tails, a failed sink, interruption after first audio and reconnect before the old HTTP peer closes.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

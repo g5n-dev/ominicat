@@ -25,6 +25,11 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'speech-default': dict(fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario',
+                           worker_teardown=True, scenarios=['speech-640', 'speech-48000', 'speech-48000-idle'],
+                           variants={'A': None, 'B': None}, source=BODY + 'SpeechFactory.java',
+                           shared=[BODY + 'CompatibleClient.java', BODY + 'PublisherInputStream.java',
+                                   BODY + 'BodyDeadline.java', CORE + 'Frame.java'], extra=BODY + 'SpeechPcm.java'),
     'split': dict(fixture='ChannelSplitProbe', method='split', parameter='scenario',
                   scenarios=['1-320', 'same-320', '2-320', '6-320', '32-320', '2-16001', '6-16000', '2-64000'],
                   variants={'A': None, 'B': None}, source=BODY + 'AudioChannelSplitFactory.java',

@@ -54,7 +54,7 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "8896b3d61b812d93cd19eb6e770dd86d43eb6e89d9f1243a40d0687cad88fcca"
+      "source_sha256": "dd7b3ef5f2acc309a6fff2fb102d56b91f957832d36fca0f77a51d6996a50952"
     },
     {
       "source": "docs/configuration.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "a3c3947ea172121b070748fdc16e57831472d5ce7f605a4e86be90f1ce1a7f16"
+      "source_sha256": "c2fbd6e3a4899e3412663cee16b65912058b767fa7250ee4d90372202399884b"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "c84bbb54494f40ee75afa88924fd001c76067aed4f90a6f735de6594b7594a6d"
+      "source_sha256": "a33bb280e19d0cb0c7a53b2e1f44e60400ff33c5a26914619d4148a858bd7d71"
     },
     {
       "source": "docs/performance.md",
@@ -114,7 +114,7 @@
     {
       "source": "docs/scenario-coverage.md",
       "translation": "docs/zh-CN/scenario-coverage.md",
-      "source_sha256": "8d12dd9ec7201f44b917b8f7998a40ab2a9c590dbb76337b68e2634644bae9bf"
+      "source_sha256": "65dfd87eb69fa344be54fb6f54285d0377d1e0af148e184a6cfbc3c35563c62e"
     },
     {
       "source": "docs/studio.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "2dc0394c08ffbca1442dcff9fdd6c4ea13084cb55608dc367f015a55402134c6"
+      "source_sha256": "80b9addadbccf0630cb88043d04cd6b88b90ea20b89f0588e8d34dfbfc4cbdee"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",

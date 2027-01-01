@@ -9,13 +9,28 @@ import statistics
 import subprocess
 import tempfile
 
-from paired_workload import ROOT, SERVER, HEAP, environment, parse_json, privacy_check, schedule, sha
+from paired_workload import BODY, ROOT, SERVER, HEAP, environment, parse_json, privacy_check, schedule, sha
 
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 WEB = 'ominicat-server/src/main/resources/web/'
 PROBES = 'validation/transport/'
 WORKLOADS = {
+    'speech-pcm': dict(fixture='SpeechRoundTrip', warmup=64, samples=128, modes=('A', 'B', 'C'),
+                       iterations={'paced-1s': (2, 5), 'paced-3s': (2, 5), 'paced-5s': (2, 5)},
+                       cases={'short': 3, 'one-second': {'A': 3, 'B': 52, 'C': 7},
+                              'three-seconds': {'A': 3, 'B': 152, 'C': 17},
+                              'paced-1s': {'A': 3, 'B': 52, 'C': 7},
+                              'paced-3s': {'A': 3, 'B': 152, 'C': 17},
+                              'paced-5s': {'A': 3, 'B': 252, 'C': 27}},
+                       shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'OutboundFrames.java',
+                               TRANSPORT + 'InboundFrames.java', TRANSPORT + 'PlainText.java', TRANSPORT + 'InlineMedia.java',
+                               CORE + 'Frame.java', CORE + 'PipelineSession.java',
+                               BODY + 'SpeechFactory.java', BODY + 'SpeechPcm.java', BODY + 'CompatibleClient.java',
+                               BODY + 'PublisherInputStream.java', BODY + 'BodyDeadline.java'],
+                       helpers=['validation/transport/SynthesisPeer.java',
+                                'ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+                       classes=['SynthesisPeer.class', 'RawWebSocketClient.class', 'RawWebSocketClient$Message.class']),
     'flush': dict(fixture='BurstRoundTrip', warmup=768, samples=2048, modes=('A', 'B', 'C'),
                   cases={'one': 1, 'four': 4, 'sixteen': 16, 'sixty-four': 64, 'audio': 17},
                   shared=[TRANSPORT + 'FrameCodec.java', TRANSPORT + 'OutboundFrames.java'],
@@ -136,8 +151,12 @@ def summarize(data):
     if [(r['scenario'], r['block'], r['side']) for r in data['rows']] != order:
         raise ValueError('missing, extra or reordered measurements')
     for row in data['rows']:
-        if (row['responses'] != spec['cases'][row['scenario']] or row['samples'] != spec['samples']
-                or row['warmup'] != spec['warmup']
+        case = row['scenario']
+        replies = spec['cases'][case]
+        if isinstance(replies, dict):
+            replies = replies[row['side']]
+        warmup, samples = spec.get('iterations', {}).get(case, (spec['warmup'], spec['samples']))
+        if (row['responses'] != replies or row['samples'] != samples or row['warmup'] != warmup
                 or not all(positive(row[k]) for k in ('allocatedBytes', 'cpuNs', 'coldNs'))):
             raise ValueError('wrong workload or counters')
         for key in ('first', 'complete'):
