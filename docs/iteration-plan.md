@@ -573,6 +573,12 @@ Java 17 coverage and SBOM passed 794 tests with 512 seeds. Java 21 passed 35 tar
 
 Java 17 coverage and SBOM passed 796 tests and 512 stress seeds. Java 21 passed 43 focused tests.
 
+## First reports with many phrases
+
+[First reports with many phrases](performance-audit.md#first-reports-with-many-phrases) use bounded candidate masks and exact scans. In 264 JMH forks, 64 sparse phrases with 10000 turns measured 16.93× [16.84–17.06] including all commits. A live one-turn control measured 1.02× [1.00–1.05]. Tests cover prefix collisions, non-ASCII equivalents, cursor offsets at block boundaries, a ninth hit, interruptions in reporting, restore and repeated eviction.
+
+Java 17 coverage and SBOM passed 799 tests and 512 stress seeds. Java 21 passed 46 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

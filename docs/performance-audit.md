@@ -3024,6 +3024,64 @@ python3 scripts/paired_workload.py reports/performance-audit/first-boundaries-20
 python3 scripts/paired_workload.py reports/performance-audit/later-boundaries-2027-01-01/paired.json
 ```
 
+## First reports with many phrases
+
+The first report can share a temporary 8 KiB table across eligible phrase rules. Each entry holds a mask over at most 64 turns of the target speaker in a block. Intersecting adjacent character pairs across up to 16 supported code units rules out impossible turns. The two leading units must be ASCII or basic Chinese ideographs. The filter preserves simple case equivalents and verifies every candidate with the original scanner, including hash collisions. It stops indexing when fewer than 16 phrase searches remain. The ordinary evidence cursor resumes after the eighth hit. The question ratio keeps its complete count. END-only evaluators keep neither the table nor a persistent index. Custom rules use the full snapshot.
+
+Baseline `a697f22` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/wide-policy-start-2027-01-01/paired.json) and [second fixture](../reports/performance-audit/wide-policy-next-2027-01-01/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `sparse-8-256` | 35358.58 [34958.67–35800.30] | 35543.98 [34606.33–36087.06] | 0.99× [0.98–1.01] | 37424.42 → 37424.42 |
+| `sparse-16-256` | 71874.92 [69697.30–72759.50] | 27732.82 [27592.39–28070.81] | 2.59× [2.56–2.62] | 39256.84 → 47968.33 |
+| `sparse-64-256` | 475328.75 [465946.94–485657.65] | 33005.74 [32482.46–34676.14] | 14.41× [14.00–14.75] | 50412.69 → 60408.39 |
+| `sparse-64-10000` | 19437422.77 [19088285.18–19675473.76] | 1147781.63 [1143131.34–1155656.09] | 16.93× [16.84–17.06] | 1216935.63 → 1226613.43 |
+| `rare-64-10000` | 19857272.67 [19479701.03–20259056.17] | 1301165.97 [1291210.20–1314590.85] | 15.26× [15.08–15.51] | 1364389.89 → 1374167.28 |
+| `dense-64-10000` | 865959.98 [836955.49–952276.34] | 906711.04 [883664.49–922288.83] | 0.96× [0.92–1.00] | 1580242.15 → 1590290.64 |
+| `short-64-10000` | 8962928.32 [8545455.28–9151782.44] | 1110394.47 [1106699.21–1117074.24] | 8.07× [7.94–8.20] | 1215809.20 → 1225645.02 |
+| `cjk-64-10000` | 4317235.50 [4288055.11–4337711.59] | 751158.97 [731640.77–812370.27] | 5.75× [5.59–5.84] | 1217580.35 → 1227518.35 |
+| `mixed-64-10000` | 38306423.14 [37711193.47–39909974.55] | 1829525.41 [1819066.09–1835806.08] | 20.94× [20.69–21.18] | 1219442.04 → 1228944.60 |
+| `long-64-256` | 11191709.92 [10902325.52–11430021.48] | 2066483.56 [2064148.14–2068466.39] | 5.42× [5.40–5.43] | 54999.22 → 64801.52 |
+| `twice-64-10000` | 19246928.97 [18807585.59–19644511.43] | 1141147.64 [1128447.10–1170744.63] | 16.87× [16.70–16.98] | 1219379.68 → 1228898.10 |
+| `pairs-64-10000` | 5863125.16 [5838266.08–5900003.87] | 799394.99 [762104.04–832674.72] | 7.34× [7.06–7.65] | 1216597.79 → 1226481.17 |
+| `numbered-64-10000` | 34269312.69 [33654884.92–35802789.44] | 797214.32 [750511.18–829010.46] | 43.01× [41.46–44.49] | 1231778.65 → 1230072.82 |
+| `frequent-64-10000` | 559802.17 [552061.75–572090.13] | 569650.17 [564810.41–582372.19] | 0.98× [0.98–0.98] | 1252730.30 → 1262780.79 |
+| `end-64-256` | 454047.74 [450067.87–457891.19] | 33371.23 [32636.56–34576.89] | 13.61× [13.51–13.74] | 50491.49 → 60408.39 |
+| `end-64-10000` | 19127880.01 [18695801.87–19725421.80] | 1155572.32 [1152383.24–1160566.95] | 16.55× [16.44–16.66] | 1255988.87 → 1226613.56 |
+
+`WidePolicyProbe` measures evaluator creation, all transcript commits, the first report and closure. `twice` adds an eviction and second report. `end` uses only the final boundary. We prebuild transcripts and rules, then check every timed report against a full snapshot with independent per-rule calls, including all excerpts. The numbers in the case name give phrase count and history length. An order check and question ratio are additional. `pairs` covers two-character Chinese literals, `numbered` mixes Chinese and ASCII, `frequent` repeatedly hits the same Chinese phrase, `long` adds 8000 leading characters, and `mixed` includes multilingual content and changing numbers. The second table uses the existing `EvaluationProbe` fixtures for new and already active sessions.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one-live-256` | 424.61 [410.90–450.84] | 415.00 [402.51–434.94] | 1.02× [1.00–1.05] | 2160.00 → 2160.00 |
+| `one-turn-256` | 20843.40 [20401.06–22188.35] | 20648.30 [20210.80–22118.01] | 1.01× [1.01–1.01] | 62464.25 → 62464.24 |
+| `one-wide-10000` | 8292853.14 [8190024.30–8384458.81] | 1012846.03 [1005012.18–1017480.20] | 8.19× [8.16–8.23] | 2334232.83 → 2344099.91 |
+| `two-wide-10000` | 8303606.52 [8209052.10–8339619.73] | 1106313.70 [1078420.53–1122151.96] | 7.51× [7.41–7.61] | 2335683.41 → 2345474.11 |
+| `wide-256` | 2153.84 [2036.63–2400.71] | 2140.09 [2098.17–2223.20] | 1.01× [0.96–1.04] | 1639.55 → 1634.16 |
+| `wide-10000` | 2117.38 [2067.02–2273.51] | 2108.20 [2090.24–2126.74] | 1.00× [0.98–1.04] | 1635.80 → 1623.90 |
+
+With 64 sparse phrases the first 256-turn and 10000-turn reports measured 14.41× [14.00–14.75] and 16.93× [16.84–17.06]. The latter allocated 1188 → 1198 KiB/op. At 10000 turns the numbered Chinese literals measured 43.01× [41.46–44.49], the dense case 0.96× [0.92–1.00], and the end-only case 16.55× [16.44–16.66]. The moving 10000-turn case measured 1.00× [0.98–1.04]. No network or model time is included. For the first wide report including transcript construction, mean time fell from 8.293 to 1.013 ms (8.19× [8.16–8.23]). Mixed text with prebuilt transcripts measured 20.94× [20.69–21.18]. Short searches which already fill their eight excerpts pay for the filter. Dense and frequent hits took 4.7% and 1.8% more time. At 256 turns, 64 sparse phrases allocated about 10 KB more for a fresh evaluation. The eight-phrase control incurred no extra allocation. CPU samples on the numbered case shifted away from case folding toward string checks, window insertion and candidate collection. The trial holds only synthetic text.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `numbered-64-10000` | A | `CharacterData00.getProperties` (127) | `Turn` | 2 | 4.21 |
+| `numbered-64-10000` | B | `String.checkIndex` (84) | `Turn` | 24 | 30.22 |
+| `wide-10000` | A | `RollingEvaluation$Matches.evaluate` (108) | `Object[]` | 13 | 23.85 |
+| `wide-10000` | B | `RollingEvaluation$Matches.evaluate` (101) | `Object[]` | 13 | 24.47 |
+
+```sh
+git worktree add --detach reports/local/wide-start-base a697f227b66bf0bad8d9eb9ac22bf193da8c3710
+(cd reports/local/wide-start-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in wide-start wide-next; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/wide-start-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/wide-policy-start-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/wide-policy-next-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

@@ -13,6 +13,8 @@ final class RollingEvaluation {
     // At most 129 cursors (the two 64-phrase configuration limits and one ratio).
     // Java callers may supply more rules. They keep the full evaluation contract.
     private static final int MAX_INDEXED_RULES = 129;
+    private static final int MIN_PHRASES = 16;
+    private static final int MIN_TURNS = 32;
     private final String target;
     private final ConversationWindow window;
     private final int capacity;
@@ -32,6 +34,16 @@ final class RollingEvaluation {
         return true;
     }
 
+    static boolean useForSingleReport(List<PolicyRule> rules, int turns) {
+        if (turns < MIN_TURNS || rules.size() < MIN_PHRASES || !supports(rules)) return false;
+        int eligible = 0;
+        for (PolicyRule rule : rules) {
+            if (TurnCandidates.supports(((PolicyRules.Indexed) rule).literal())) eligible++;
+            if (eligible == MIN_PHRASES) return true;
+        }
+        return false;
+    }
+
     RollingEvaluation(String target, List<PolicyRule> rules, ConversationWindow window) {
         this.target = target;
         this.window = window;
@@ -41,7 +53,34 @@ final class RollingEvaluation {
         if (window.size() > 0) intervals = new OrderedIntervals();
         for (int i = 0; i < window.size(); i++) include(i);
         pending = window.size();
+        if (this.rules.length >= MIN_PHRASES && selected >= MIN_TURNS) seedPhrases();
         if (window.size() == capacity) expiring = window.turn(0);
+    }
+
+    // The index covers just one block at a time. Live reports and small
+    // residual rule sets keep the ordinary per-rule search cursor.
+    private void seedPhrases() {
+        record Query(Matches state, ToIntFunction<String> scan) { }
+        var queries = new Query[rules.length];
+        int active = 0;
+        for (Matches state : rules) {
+            if (!state.countAll && TurnCandidates.supports(state.rule.literal())) {
+                queries[active++] = new Query(state, state.rule.scanner());
+            }
+        }
+        if (active < MIN_PHRASES) return;
+        var filter = new TurnCandidates();
+        int base = 0;
+        while (base < window.size() && active >= MIN_PHRASES) {
+            int end = filter.collect(window, target, base);
+            for (int i = active - 1; i >= 0; i--) {
+                Query query = queries[i];
+                long candidates = filter.candidates(query.state.rule.literal());
+                if (query.state.seed(base, candidates, query.scan)) queries[i] = queries[--active];
+            }
+            base = end;
+        }
+        for (int i = 0; i < active; i++) queries[i].state.searched = base;
     }
 
     /** The processor calls this exactly once after a successful new commit. */
@@ -106,6 +145,30 @@ final class RollingEvaluation {
             countAll = rule.needsAllMatches();
         }
 
+        // Verify in increasing turn order. On the eighth hit store the exact
+        // cursor so the next eviction can resume inside the same block.
+        private boolean seed(int base, long candidates, ToIntFunction<String> scan) {
+            while (candidates != 0) {
+                int index = base + Long.numberOfTrailingZeros(candidates);
+                candidates &= candidates - 1;
+                Turn turn = window.turn(index);
+                int position = scan.applyAsInt(turn.text());
+                if (position < 0) continue;
+                add(turn, position);
+                if (excerpts.size() == PolicyRules.MAX_EVIDENCE) {
+                    searched = index + 1;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void add(Turn turn, int position) {
+            if (excerpts == null) excerpts = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
+            excerpts.add(Evidence.around(turn, position));
+            cached = null;
+        }
+
         private RuleResult evaluate() {
             ToIntFunction<String> scan = rule.scanner();
             int size = window.size();
@@ -117,9 +180,7 @@ final class RollingEvaluation {
                 int position = scan.applyAsInt(turn.text());
                 if (position < 0) continue;
                 if (countAll && searched > firstNew) hits++;
-                if (excerpts == null) excerpts = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
-                excerpts.add(Evidence.around(turn, position));
-                cached = null;
+                add(turn, position);
             }
             // Questions beyond the evidence limit still affect the ratio.
             // The loop above already counted new turns before the cursor.

@@ -288,6 +288,14 @@ WORKLOADS['policy-start'] = dict(WORKLOADS['excerpts'],
     scenarios=['one-live-256', 'one-turn-256', 'one-turn-10000', 'one-dense-10000', 'one-wide-10000', 'one-excerpt-10000',
                'two-live-256', 'two-turn-256', 'two-turn-10000', 'two-dense-10000', 'two-wide-10000', 'two-excerpt-10000'])
 WORKLOADS['policy-next'] = dict(WORKLOADS['excerpts'])
+WORKLOADS['wide-start'] = dict(WORKLOADS['excerpts'], fixture='WidePolicyProbe',
+    scenarios=['sparse-8-256', 'sparse-16-256', 'sparse-64-256', 'sparse-64-10000', 'rare-64-10000',
+               'dense-64-10000', 'short-64-10000', 'cjk-64-10000', 'mixed-64-10000', 'long-64-256',
+               'twice-64-10000', 'pairs-64-10000', 'numbered-64-10000', 'frequent-64-10000',
+               'end-64-256', 'end-64-10000'], added=[CONVERSATION + 'TurnCandidates.java'])
+WORKLOADS['wide-next'] = dict(WORKLOADS['excerpts'], added=[CONVERSATION + 'TurnCandidates.java'],
+    scenarios=['one-live-256', 'one-turn-256', 'one-wide-10000', 'two-wide-10000', 'wide-256', 'wide-10000'])
+
 WORKLOADS['release'] = dict(WORKLOADS['cancel-cycle'],
                             shared=[*WORKLOADS['cancel-cycle']['shared'], CORE + 'SessionQueue.java'])
 WORKLOADS['callback'] = dict(WORKLOADS['inbox'], scenarios=['raw-session-4', 'raw-async-4', 'envelope-async-4'],

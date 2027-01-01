@@ -40,6 +40,8 @@ public final class PolicyRules {
         // A fresh scanner belongs to one evaluation, even when sessions share a rule.
         ToIntFunction<String> scanner();
         boolean needsAllMatches();
+        // Only a known literal can eliminate turns before an exact scan.
+        default String literal() { return ""; }
         RuleResult result(int selected, int hits, List<Evidence> evidence);
 
         @Override default RuleResult evaluate(ConversationSnapshot snapshot, String speaker) {
@@ -75,6 +77,8 @@ public final class PolicyRules {
         }
 
         @Override public ToIntFunction<String> scanner() { return search.scanner(); }
+
+        @Override public String literal() { return phrase; }
 
         @Override public boolean needsAllMatches() { return false; }
 
