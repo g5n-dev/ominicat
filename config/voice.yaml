@@ -12,6 +12,8 @@ idleTimeoutSeconds: 120
 initializationTimeoutSeconds: 10
 # Acknowledging an interrupt starts no new budget while an earlier reset is pending.
 resetTimeoutSeconds: 10
+# Cap each outstanding WebSocket write even if the peer keeps sending heartbeats.
+writeTimeoutSeconds: 10
 drainTimeoutSeconds: 90
 stages:
   - type: openai-transcribe

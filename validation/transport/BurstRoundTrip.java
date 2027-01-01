@@ -4,6 +4,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.group.ChannelGroup;
 import io.netty.handler.flush.FlushConsolidationHandler;
+import io.netty.handler.timeout.WriteTimeoutHandler;
 import io.ominicat.core.Frame;
 import io.ominicat.core.Processor;
 import io.ominicat.core.spi.PluginRegistry;
@@ -57,12 +58,14 @@ public final class BurstRoundTrip implements ProcessorFactory {
     }
 
     public static void main(String[] args) throws Exception {
-        new BurstRoundTrip(args[0]).exercise(args[0], args[1]);
+        boolean writes = args.length == 3 && "writes".equals(args[1]);
+        if (!writes && args.length != 2) throw new IllegalArgumentException("unknown experiment");
+        new BurstRoundTrip(args[0]).exercise(args[0], args[writes ? 2 : 1], writes);
     }
 
     // Validation only. Attach the treatment on the channel thread after a real upgrade.
     // All variants use one deployed artifact and the same setup barrier.
-    private static void install(OminiCatServer server, String mode) throws Exception {
+    private static void install(OminiCatServer server, String mode, boolean writes) throws Exception {
         var connections = OminiCatServer.class.getDeclaredField("connections");
         connections.setAccessible(true);
         var group = (ChannelGroup) connections.get(server);
@@ -70,6 +73,16 @@ public final class BurstRoundTrip implements ProcessorFactory {
         Channel channel = group.iterator().next();
         channel.eventLoop().submit(() -> {
             if (channel.pipeline().get("websocket-session") == null) throw new IllegalStateException("upgrade missing");
+            if (writes) {
+                boolean enabled = channel.pipeline().get(WriteDeadline.class) != null;
+                if (enabled != mode.equals("C")) throw new IllegalStateException("wrong write policy");
+                switch (mode) {
+                    case "A", "C" -> { }
+                    case "B" -> channel.pipeline().addBefore("websocket-session", "eager", new WriteTimeoutHandler(10));
+                    default -> throw new IllegalArgumentException("unknown write policy");
+                }
+                return;
+            }
             switch (mode) {
                 case "A" -> { }
                 case "B" -> channel.pipeline().addFirst("combined", new FlushConsolidationHandler(16, true));
@@ -98,9 +111,10 @@ public final class BurstRoundTrip implements ProcessorFactory {
         }
     }
 
-    private void exercise(String scenario, String mode) throws Exception {
+    private void exercise(String scenario, String mode, boolean writes) throws Exception {
         var stage = new RuntimeConfig.Stage(type(), Map.of());
-        var config = new RuntimeConfig("127.0.0.1", 0, 64, 1, 65536, 30, null, List.of(stage));
+        var config = new RuntimeConfig("127.0.0.1", 0, 64, 1, 65536, 30, null, List.of(stage),
+                32, 0, 0, 0, writes && mode.equals("C") ? 10 : 0);
         var requests = new String[WARMUP + SAMPLES];
         var echoes = new byte[requests.length][];
         for (int i = 0; i < requests.length; i++) {
@@ -110,7 +124,7 @@ public final class BurstRoundTrip implements ProcessorFactory {
         try (var server = new OminiCatServer(config, new PluginRegistry().register(this)).start()) {
             try (var peer = new RawWebSocketClient(server.port())) {
                 if (peer.status != 101) throw new IllegalStateException("upgrade failed");
-                install(server, mode);
+                install(server, mode, writes);
                 peer.socket.setReceiveBufferSize(65536);
                 peer.socket.setSoTimeout(10_000);
                 var input = new BufferedInputStream(peer.socket.getInputStream(), 65536);

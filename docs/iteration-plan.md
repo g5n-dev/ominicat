@@ -487,6 +487,10 @@ The 48-JVM repeat and 12-JVM extended check used identical builds. With 4096 sam
 Across all three extended runs (36 JVMs, nine paired blocks), mean time was 333.38 → 334.77 µs, P99 569.22 → 597.37 µs. The short tail regression remains recorded.
 
 
+## Pending WebSocket writes
+
+[Pending WebSocket writes](performance-audit.md#pending-websocket-writes) can time out independently of incoming heartbeats. A single 8 MiB reply held admission past six seconds on the baseline. A one-second deadline now frees the slot after close and cleanup and permits a new echo. An embedded event loop also verifies a late completion arriving ahead of the timer callback, and a timely completion with delayed timer dispatch. The default is disabled. Both voice examples set ten seconds. Across 90 JVMs the one and sixty-four frame controls measured 1.00× and 0.97×. Java 17 coverage and SBOM passed 736 tests and 512 stress seeds. Java 21 passed 115 targeted tests and Node passed 87 checks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

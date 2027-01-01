@@ -380,6 +380,10 @@ public final class OminiCatServer implements AutoCloseable {
             channel = connection;
             if (terminating.get() || !connection.isActive() || !admission.startWorker()) return;
             try {
+                if (config.writeTimeoutSeconds() > 0) {
+                    connection.pipeline().addBefore("websocket-session", "write-timeout",
+                            new WriteDeadline(config.writeTimeoutSeconds(), () -> expire(ServerMetrics.Timeout.WRITE)));
+                }
                 if (config.initializationTimeoutSeconds() > 0) {
                     startup = new SessionDeadline(connection.eventLoop(), config.initializationTimeoutSeconds(),
                             () -> expire(ServerMetrics.Timeout.INITIALIZATION));
@@ -479,6 +483,7 @@ public final class OminiCatServer implements AutoCloseable {
                 case INITIALIZATION -> new CloseWebSocketFrame(1011, "Pipeline initialization timed out");
                 case IDLE -> new CloseWebSocketFrame(1009, "Idle connection");
                 case RESET -> new CloseWebSocketFrame(1011, "Pipeline reset timed out");
+                case WRITE -> new CloseWebSocketFrame(1011, "WebSocket write timed out");
                 case DRAIN -> new CloseWebSocketFrame(1011, "Pipeline drain timed out");
             };
             if (beginClose(close)) metrics.timedOut(phase);

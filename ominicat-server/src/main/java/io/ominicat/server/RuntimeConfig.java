@@ -13,7 +13,16 @@ import java.util.Objects;
 public record RuntimeConfig(
         String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
         int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections, int drainTimeoutSeconds,
-        int initializationTimeoutSeconds, int resetTimeoutSeconds) {
+        int initializationTimeoutSeconds, int resetTimeoutSeconds, int writeTimeoutSeconds) {
+
+    /** Previously configured sessions have no individual write deadline. */
+    public RuntimeConfig(String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
+                         int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections,
+                         int drainTimeoutSeconds, int initializationTimeoutSeconds, int resetTimeoutSeconds) {
+        this(host, port, queueCapacity, maxSessions, maxFrameBytes, idleTimeoutSeconds, tokenEnv, stages,
+                maxConnections, drainTimeoutSeconds, initializationTimeoutSeconds, resetTimeoutSeconds, 0);
+    }
+
 
     public RuntimeConfig(String host, int port, int queueCapacity, int maxSessions, int maxFrameBytes,
                          int idleTimeoutSeconds, String tokenEnv, List<Stage> stages, int maxConnections,
@@ -54,17 +63,20 @@ public record RuntimeConfig(
         if (maxSessions < 1 || maxSessions > 100_000) throw new IllegalArgumentException("maxSessions must be 1..100000");
         if (maxConnections < 1 || maxConnections > 1_000_000) throw new IllegalArgumentException("maxConnections must be 1..1000000");
         if (maxFrameBytes < 1024 || maxFrameBytes > 16 * 1024 * 1024) throw new IllegalArgumentException("maxFrameBytes must be 1024..16777216");
-        if (idleTimeoutSeconds < 1 || idleTimeoutSeconds > 86400) throw new IllegalArgumentException("idleTimeoutSeconds must be 1..86400");
-        if (drainTimeoutSeconds < 0 || drainTimeoutSeconds > 86400) throw new IllegalArgumentException("drainTimeoutSeconds must be 0..86400");
-        if (initializationTimeoutSeconds < 0 || initializationTimeoutSeconds > 86400) {
-            throw new IllegalArgumentException("initializationTimeoutSeconds must be 0..86400");
-        }
-        if (resetTimeoutSeconds < 0 || resetTimeoutSeconds > 86400) {
-            throw new IllegalArgumentException("resetTimeoutSeconds must be 0..86400");
-        }
+        requireSeconds("idleTimeoutSeconds", idleTimeoutSeconds, 1);
+        requireSeconds("drainTimeoutSeconds", drainTimeoutSeconds, 0);
+        requireSeconds("initializationTimeoutSeconds", initializationTimeoutSeconds, 0);
+        requireSeconds("resetTimeoutSeconds", resetTimeoutSeconds, 0);
+        requireSeconds("writeTimeoutSeconds", writeTimeoutSeconds, 0);
         if (tokenEnv != null && !tokenEnv.matches("[A-Za-z_][A-Za-z0-9_]*")) throw new IllegalArgumentException("tokenEnv must name an environment variable");
         stages = List.copyOf(Objects.requireNonNull(stages, "stages"));
         if (stages.isEmpty() || stages.size() > 64) throw new IllegalArgumentException("stages must contain 1..64 processors");
+    }
+
+    private static void requireSeconds(String field, int value, int minimum) {
+        if (value < minimum || value > 86400) {
+            throw new IllegalArgumentException(field + " must be " + minimum + "..86400");
+        }
     }
 
     /** Port zero asks the operating system to select an available port. */
@@ -95,7 +107,8 @@ public record RuntimeConfig(
                 document.drainTimeoutSeconds == null ? defaults.drainTimeoutSeconds : document.drainTimeoutSeconds,
                 document.initializationTimeoutSeconds == null
                         ? defaults.initializationTimeoutSeconds : document.initializationTimeoutSeconds,
-                document.resetTimeoutSeconds == null ? defaults.resetTimeoutSeconds : document.resetTimeoutSeconds);
+                document.resetTimeoutSeconds == null ? defaults.resetTimeoutSeconds : document.resetTimeoutSeconds,
+                document.writeTimeoutSeconds == null ? defaults.writeTimeoutSeconds : document.writeTimeoutSeconds);
     }
 
     /** A plugin type and its own validated, string-valued options. */
@@ -118,6 +131,7 @@ public record RuntimeConfig(
         public Integer drainTimeoutSeconds;
         public Integer initializationTimeoutSeconds;
         public Integer resetTimeoutSeconds;
+        public Integer writeTimeoutSeconds;
         public String tokenEnv;
         public List<Stage> stages;
     }

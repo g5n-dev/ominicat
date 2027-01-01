@@ -182,6 +182,7 @@ class VoiceRecoveryTest {
             assertEquals(120, example.idleTimeoutSeconds());
             assertEquals(10, example.initializationTimeoutSeconds());
             assertEquals(10, example.resetTimeoutSeconds());
+            assertEquals(10, example.writeTimeoutSeconds());
             assertEquals(90, example.drainTimeoutSeconds());
             return VoiceFixtures.loopback(example, 1, (type, options) -> {
                 assertEquals("10000", options.get("bodyIdleTimeoutMillis"));

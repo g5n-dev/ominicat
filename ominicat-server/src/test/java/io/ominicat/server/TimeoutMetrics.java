@@ -22,9 +22,9 @@ final class TimeoutMetrics {
             String prefix = "ominicat_websocket_timeouts_total";
             var lines = response.body().lines().toList();
             assertEquals(1, Collections.frequency(lines, "ominicat_session_failures_total " + failures));
-            assertEquals(4, lines.stream().filter(line -> line.startsWith(prefix)).count());
+            assertEquals(5, lines.stream().filter(line -> line.startsWith(prefix)).count());
             var expected = List.of(timeouts);
-            for (String phase : List.of("initialization", "idle", "reset", "drain")) {
+            for (String phase : List.of("initialization", "idle", "reset", "drain", "write")) {
                 String label = prefix + "{phase=\"" + phase + "\"} ";
                 assertEquals(1, Collections.frequency(lines, label + Collections.frequency(expected, phase)), phase);
             }

@@ -18,6 +18,7 @@ ARCHIVES = {
     'runtime-view': 'runtime-snapshot-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
+    'writes': 'write-deadline-2027-01-01',
 }
 
 
@@ -78,6 +79,13 @@ class TransportEvidenceTest(unittest.TestCase):
             # The extended session workload pins a subset of the short trial sources.
             for path, digest in same['hashes'][side].items():
                 self.assertEqual(short['hashes'][side][path], digest)
+
+    def test_write_deadline_uses_the_same_jar_and_burst_controls(self):
+        data = self.matrix_metadata('writes')
+        self.assertEqual({'runtime', 'fixture'}, set(data['hashes']))
+        self.assertIn(trial.TRANSPORT + 'WriteDeadline.java', data['hashes']['runtime'])
+        self.assertEqual(('A', 'B', 'C'), trial.variants(trial.WORKLOADS['writes']))
+        self.assertEqual(trial.WORKLOADS['flush']['cases'], trial.WORKLOADS['writes']['cases'])
 
     def test_close_rechecks_hold_settings_and_all_artifacts_constant(self):
         for label in ('drain-completion', 'inbound-idle', 'inbound-idle-tail', 'ordered-idle', 'ordered-idle-tail'):

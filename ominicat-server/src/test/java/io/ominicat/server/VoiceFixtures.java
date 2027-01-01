@@ -34,6 +34,6 @@ final class VoiceFixtures {
         }
         return new RuntimeConfig("127.0.0.1", 0, example.queueCapacity(), sessions, example.maxFrameBytes(),
                 example.idleTimeoutSeconds(), null, stages, example.maxConnections(), example.drainTimeoutSeconds(),
-                example.initializationTimeoutSeconds(), example.resetTimeoutSeconds());
+                example.initializationTimeoutSeconds(), example.resetTimeoutSeconds(), example.writeTimeoutSeconds());
     }
 }

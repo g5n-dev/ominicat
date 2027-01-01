@@ -98,6 +98,9 @@ WORKLOADS['timeout-counts'] = dict(WORKLOADS['drain-late'], changed=[],
 WORKLOADS['capacity'] = dict(WORKLOADS['timeout-counts'], changed=[],
                              shared=[*WORKLOADS['timeout-counts']['shared'], TRANSPORT + 'ServerMetrics.java'],
                              added=[TRANSPORT + 'ServerCapacity.java'])
+WORKLOADS['writes'] = dict(WORKLOADS['flush'], flags=['writes'],
+                           shared=[*WORKLOADS['flush']['shared'], TRANSPORT + 'WriteDeadline.java',
+                                   TRANSPORT + 'ServerMetrics.java', TRANSPORT + 'ServerCapacity.java'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

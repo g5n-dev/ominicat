@@ -2367,6 +2367,43 @@ Two additional runs repeated the extended workload with the same sources, client
 | [3](../reports/performance-audit/capacity-steady3-2027-01-01/paired.json) | 341.50 [327.67–370.75] | 343.04 [323.34–363.44] | 1.00 [0.94–1.06] | 591.92 → 579.99 | 1.02 [0.88–1.22] | 394.62 → 387.10 | 857.72 → 858.24 | 45.64 → 45.59 |
 
 
+## Pending WebSocket writes
+
+A nonreading loopback peer with a small receive buffer sent one request and then unsolicited pongs every 80 ms. On `e123fe7`, the only WebSocket slot, its worker and 8,388,633 pending bytes remained occupied at six seconds. The message fit the frame and output limits. There was no `end` and inbound activity kept the socket alive. With `writeTimeoutSeconds: 1`, the test requires zero connections, sessions, workers and bytes plus a successful new echo. Closing can take an additional two seconds and the peer may miss the `1011` frame. The timeout counter reports `write` once. Separate tests control the event-loop clock, fail or finish concurrent writes, and leave the setting disabled.
+
+The throughput comparison uses one server artifact for all three modes. A leaves the new clock disabled. B attaches Netty `WriteTimeoutHandler(10)` before normal exchanges. C enables `writeTimeoutSeconds: 10` on the server. C arms a timer only if the write is still incomplete after the synchronous flush. All modes keep the original flush schedule. The experiment compares healthy traffic. A timer observes local write completion on the event loop. It cannot guarantee the client consumed the message.
+
+`BurstRoundTrip` sends a unique masked request over loopback TCP. It checks the exact bytes of 1, 4, 16 or 64 ordered text replies, or an echo followed by 16 frames of 640 PCM bytes each. It checks `end`, `1000` and resource release.
+
+The [process summaries and hashes](../reports/performance-audit/write-deadline-2027-01-01/paired.json) cover Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. Each case runs 18 fresh JVMs in the order ABC CBA, BCA ACB, CAB BAC. Each process warms up for 768 exchanges, then measures 2,048. Triples give A / B / C averages over six processes, including the mean of per-process P99 values. Ratios show the mean and range of three block comparisons. First and complete latency run from the request to the validated echo and last reply respectively. CPU and allocation include the client and server. Cold measures the first exchange after upgrade.
+
+| Case | First µs | Complete µs | A/B complete | A/C complete |
+| --- | ---: | ---: | ---: | ---: |
+| one | 56.79 / 61.16 / 56.90 | 56.79 / 61.16 / 56.90 | 0.93× [0.89–0.97] | 1.00× [0.97–1.03] |
+| four | 61.08 / 56.45 / 57.36 | 67.76 / 67.80 / 65.35 | 1.00× [0.90–1.05] | 1.04× [0.94–1.10] |
+| sixteen | 56.64 / 55.71 / 55.00 | 98.59 / 99.60 / 97.18 | 0.99× [0.98–1.00] | 1.01× [0.99–1.04] |
+| sixty-four | 50.85 / 50.48 / 51.53 | 198.32 / 209.99 / 204.49 | 0.94× [0.94–0.95] | 0.97× [0.93–1.00] |
+| audio | 64.81 / 67.77 / 64.42 | 112.47 / 123.70 / 109.78 | 0.92× [0.79–1.00] | 1.02× [1.01–1.04] |
+
+| Case | First P99 µs | Complete P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| one | 127.32 / 140.88 / 122.61 | 127.32 / 140.88 / 122.61 | 204.89 / 225.51 / 209.19 | 0.55 / 0.70 / 0.55 | 2.19 / 2.52 / 2.16 |
+| four | 130.29 / 112.84 / 111.63 | 148.84 / 135.45 / 128.55 | 274.23 / 281.43 / 271.61 | 1.18 / 1.77 / 1.18 | 2.62 / 2.51 / 2.53 |
+| sixteen | 128.79 / 124.02 / 120.08 | 203.03 / 197.15 / 194.54 | 425.50 / 429.02 / 418.99 | 3.69 / 6.07 / 3.69 | 3.36 / 3.48 / 3.30 |
+| sixty-four | 100.06 / 100.19 / 108.54 | 359.71 / 370.47 / 372.01 | 492.27 / 456.28 / 523.51 | 14.04 / 23.53 / 14.04 | 6.40 / 6.86 / 6.35 |
+| audio | 134.28 / 156.21 / 128.44 | 224.22 / 260.17 / 207.36 | 509.41 / 547.57 / 498.55 | 35.48 / 38.02 / 35.49 | 5.21 / 5.18 / 5.06 |
+
+Compared with disabled timers, C measured 1.00× for one text reply, 1.01× for sixteen, 0.97× for sixty-four and 1.02× with PCM. For sixty-four frames A / B / C allocated 14.04 / 23.53 / 14.04 KiB per exchange, used 492.27 / 456.28 / 523.51 µs of process CPU and had mean process P99 of 359.71 / 370.47 / 372.01 µs. Production uses C only on opt-in. No client acknowledgement is inferred from a completed write.
+
+The 64-frame mean rose from 198.32 to 204.49 µs with C, about 3% versus A. First-response P99 rose from 100.06 to 108.54 µs. In separate sixteen-frame JFR runs, byte arrays led allocation weights for all modes. Scheduled tasks ranked second in B. Total GC pauses were 1.09 / 4.09 / 1.14 ms including startup. The CPU samples are too sparse for method-level attribution.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=WriteDeadlineTest,WriteClockTest -Dsurefire.failIfNoSpecifiedTests=false test
+python3 scripts/paired_transport.py reports/local/write-deadline.json --collect writes
+python3 scripts/paired_transport.py reports/performance-audit/write-deadline-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

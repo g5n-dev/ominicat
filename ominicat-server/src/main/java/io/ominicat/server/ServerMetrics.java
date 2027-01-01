@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.LongAdder;
 /** Process-local totals for one listener. No peer IDs, failure messages or per-session history. */
 final class ServerMetrics {
     enum Timeout {
-        INITIALIZATION("initialization"), IDLE("idle"), RESET("reset"), DRAIN("drain");
+        INITIALIZATION("initialization"), IDLE("idle"), RESET("reset"), DRAIN("drain"), WRITE("write");
 
         private final String sample;
 
