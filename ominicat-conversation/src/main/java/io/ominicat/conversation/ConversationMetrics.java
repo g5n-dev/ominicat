@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToLongFunction;
 
 /** Interval-derived metrics over the retained window; these are not acoustic measurements. */
 public record ConversationMetrics(long durationMillis, long speechMillis, long silenceMillis,
@@ -25,9 +26,35 @@ public record ConversationMetrics(long durationMillis, long speechMillis, long s
             bySpeaker.computeIfAbsent(turn.speaker(), ignored -> new IntervalUnion()).include(turn);
         }
         long duration = all.end - ordered.get(0).startMillis();
-        Map<String, Long> perSpeaker = new LinkedHashMap<>();
-        bySpeaker.forEach((speaker, union) -> perSpeaker.put(speaker, union.duration));
-        return new ConversationMetrics(duration, all.duration, duration - all.duration, perSpeaker);
+        return totals(duration, all.duration, bySpeaker, union -> union.duration);
+    }
+
+    /** Freeze the current counters without building a second mutable map. */
+    static <T> ConversationMetrics totals(long duration, long speech, Map<String, T> counters,
+                                         ToLongFunction<T> millis) {
+        return new ConversationMetrics(duration, speech, duration - speech, freeze(counters, millis));
+    }
+
+    private static <T> Map<String, Long> freeze(Map<String, T> counters, ToLongFunction<T> millis) {
+        // Most sessions have one or two speakers. Neither needs an entry array.
+        if (counters.size() == 1) {
+            var only = counters.entrySet().iterator().next();
+            return Map.of(only.getKey(), millis.applyAsLong(only.getValue()));
+        }
+        if (counters.size() == 2) {
+            var pair = counters.entrySet().iterator();
+            var a = pair.next();
+            var b = pair.next();
+            return Map.of(a.getKey(), millis.applyAsLong(a.getValue()), b.getKey(), millis.applyAsLong(b.getValue()));
+        }
+        // The local array receives only immutable String/Long entries.
+        @SuppressWarnings("unchecked")
+        Map.Entry<String, Long>[] entries = (Map.Entry<String, Long>[]) new Map.Entry<?, ?>[counters.size()];
+        int i = 0;
+        for (var counter : counters.entrySet()) {
+            entries[i++] = Map.entry(counter.getKey(), millis.applyAsLong(counter.getValue()));
+        }
+        return Map.ofEntries(entries);
     }
 
     private static List<Turn> chronological(List<Turn> turns) {

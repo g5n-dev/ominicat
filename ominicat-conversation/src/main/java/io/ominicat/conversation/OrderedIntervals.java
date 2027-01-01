@@ -27,10 +27,7 @@ final class OrderedIntervals {
     }
 
     ConversationMetrics metrics(long firstStart) {
-        long duration = speech.end - firstStart;
-        Map<String, Long> bySpeaker = new HashMap<>();
-        speakers.forEach((speaker, total) -> bySpeaker.put(speaker, total.millis));
-        return new ConversationMetrics(duration, speech.millis, duration - speech.millis, bySpeaker);
+        return ConversationMetrics.totals(speech.end - firstStart, speech.millis, speakers, total -> total.millis);
     }
 
     private static final class Total {

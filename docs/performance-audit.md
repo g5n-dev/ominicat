@@ -2859,6 +2859,59 @@ python3 scripts/paired_workload.py reports/local/intervals.json --base reports/l
 python3 scripts/paired_workload.py reports/performance-audit/ordered-intervals-2027-01-01/paired.json
 ```
 
+## Immutable speaker totals
+
+Both the full union and the moving counter take an immutable snapshot of speaker durations without constructing an intermediate mutable map. The single-speaker and two-speaker cases also avoid an entry array. No earlier report holds mutable counters.
+
+Two direct comparisons use the same candidate server JAR and JMH 1.37 probe JAR with separate baseline JARs. The archives contain source and artifact hashes and every iteration. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, one thread, 512 MiB fixed heap, GC profiler, 204 fresh JVMs with 3 × 500 ms warmup and 5 × 500 ms measurement per process. Time gives mean and range over six fork means per side. Ratios give mean and range over three blocks (ABBA, BAAB, ABBA).
+
+[Changing durations](../reports/performance-audit/speaker-totals-2027-01-01/paired.json) compare `1c54641` (A) with B in 84 JVMs. `SpeakerTotalsProbe` appends a turn with a different duration at each eviction, checking the total and every speaker after each evaluation. Rows give speaker count and window size. Each replacement is 1 to 8 ms long. Starts are 10 ms apart.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-256` | 166.70 [164.36–169.04] | 131.15 [127.81–138.92] | 1.27× [1.26–1.28] | 896.00 → 640.00 |
+| `2-256` | 196.34 [191.47–202.66] | 162.83 [154.19–167.48] | 1.21× [1.17–1.24] | 1042.67 → 744.00 |
+| `8-256` | 331.95 [326.90–343.57] | 275.97 [274.32–277.49] | 1.20× [1.18–1.22] | 1467.59 → 1190.25 |
+| `64-256` | 2056.51 [2019.13–2069.24] | 1452.55 [1368.12–1610.72] | 1.42× [1.33–1.47] | 5651.36 → 3991.96 |
+| `1-10000` | 176.81 [173.48–180.22] | 134.07 [131.75–135.66] | 1.32× [1.31–1.33] | 912.00 → 640.00 |
+| `2-10000` | 210.49 [208.24–212.03] | 158.76 [156.10–160.04] | 1.33× [1.32–1.34] | 1048.00 → 744.00 |
+| `16-10000` | 572.07 [565.74–577.49] | 429.89 [424.75–435.30] | 1.33× [1.32–1.34] | 2368.01 → 1880.01 |
+
+The [combined comparison](../reports/performance-audit/combined-intervals-2027-01-01/paired.json) runs `WindowIntervalProbe` on the original disjoint-only baseline `4bdd4d2` and this candidate in 120 JVMs. The fixture sources and baseline artifact match the [overlap measurements](#rolling-speech-duration-with-overlaps). Both accepted and reordered starts are included.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 194.18 [190.71–199.93] | 161.05 [148.73–167.06] | 1.21× [1.19–1.23] | 1045.34 → 744.00 |
+| `overlap-256` | 2335.39 [2226.49–2573.93] | 172.27 [170.68–174.52] | 13.55× [13.20–13.99] | 3451.81 → 776.00 |
+| `shared-256` | 2368.67 [2285.97–2558.12] | 177.80 [175.85–180.85] | 13.32× [12.88–13.91] | 3457.08 → 808.00 |
+| `nested-256` | 2177.20 [2158.63–2193.97] | 176.91 [176.21–178.67] | 12.31× [12.27–12.34] | 3457.63 → 776.00 |
+| `reversed-256` | 4210.36 [4116.88–4312.19] | 4116.27 [3923.15–4236.51] | 1.02× [1.00–1.05] | 6307.99 → 6004.05 |
+| `gap-10000` | 206.73 [202.57–209.89] | 165.35 [157.21–171.96] | 1.25× [1.23–1.27] | 1048.00 → 744.00 |
+| `overlap-10000` | 92826.54 [86874.71–95798.89] | 162.78 [157.92–165.48] | 570.17× [557.06–579.66] | 81404.66 → 776.00 |
+| `shared-10000` | 91732.11 [85710.17–99955.92] | 189.03 [183.23–200.36] | 485.55× [471.09–510.03] | 81404.74 → 808.00 |
+| `nested-10000` | 88553.96 [85954.67–93587.68] | 187.66 [175.80–201.96] | 471.91× [463.47–477.42] | 81404.88 → 776.00 |
+| `reversed-10000` | 160649.72 [155148.01–163920.75] | 161584.44 [159439.86–164604.39] | 0.99× [0.98–1.01] | 162791.08 → 162502.91 |
+
+At 256 turns with changing durations, two speakers measured 1.21× [1.17–1.24] with 1043 → 744 B/op, and 64 speakers measured 1.42× [1.33–1.47]. Relative to the disjoint-only baseline, the 10000-turn gap control measured 1.25× [1.23–1.27] with 1048 → 744 B/op, and nested turns measured 471.91× [463.47–477.42].
+
+Across all three blocks the ordered gap control recovers the earlier slowdown. Reordered input still sorts the retained turns. At 10000 turns the observed mean is 0.6% slower, with a ratio range crossing parity. These measurements cover a final transcript, its evaluation and checks in one session. They exclude transport and model work.
+
+Separate full-process JFR runs include startup, two 1 s warmups and three 1 s measurements. In `2-10000` the hottest sampled CPU leaf was window insertion on both sides. Leading allocation weights moved from evaluation frames to object arrays. Collections went from 72 to 68 and summed pauses from 78.7 to 74.7 ms. In `gap-10000` the leading CPU leaf changed from hash iteration to list copying and leading allocations from byte arrays to object arrays. Collections went from 72 to 70 and pauses from 77.2 to 77.6 ms. These weighted samples identify where to look. The per-operation allocation comparison comes from JMH.
+
+```sh
+git worktree add --detach reports/local/speaker-base 1c54641f9339a695540556b653bae74019e00250
+git worktree add --detach reports/local/disjoint-base 4bdd4d2bb1208eb6d69c23a8e6f755943e5c96dd
+for w in speaker disjoint; do
+  (cd "reports/local/$w-base" && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+done
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/speakers.json --base reports/local/speaker-base --collect speaker-totals
+python3 scripts/paired_workload.py reports/local/combined.json --base reports/local/disjoint-base --collect intervals
+for d in speaker-totals combined-intervals; do
+  python3 scripts/paired_workload.py "reports/performance-audit/$d-2027-01-01/paired.json"
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

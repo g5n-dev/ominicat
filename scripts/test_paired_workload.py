@@ -359,6 +359,20 @@ class PairedWorkloadTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(data)
 
+    def test_combined_interval_comparison_keeps_the_disjoint_baseline(self):
+        folder = workload.ROOT / 'reports/performance-audit'
+        original, current, totals = [workload.parse_json(key, workload.privacy_check(key, (
+            folder / (key + '-2027-01-01') / 'paired.json').read_bytes()))
+            for key in ('ordered-intervals', 'combined-intervals', 'speaker-totals')]
+        with redirect_stdout(StringIO()):
+            workload.summarize(current)
+        self.assertEqual('intervals', current['workload'])
+        self.assertEqual(original['hashes']['fixture'], current['hashes']['fixture'])
+        self.assertEqual(original['hashes']['variants']['A'], current['hashes']['variants']['A'])
+        self.assertEqual(totals['hashes']['probe'], current['hashes']['probe'])
+        for report, side in ((original, 'A'), (current, 'B')):
+            self.assertEqual(report['hashes']['variants']['B']['jar'], totals['hashes']['variants'][side]['jar'])
+
     def test_interval_comparison_binds_both_sides_to_their_own_sources(self):
         path = workload.ROOT / 'reports/performance-audit/ordered-intervals-2027-01-01/paired.json'
         data = workload.parse_json(path.name, workload.privacy_check(path.name, path.read_bytes()))
@@ -372,6 +386,7 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'speaker-totals': ('speaker-totals-2027-01-01', 7),
             'intervals': ('ordered-intervals-2027-01-01', 10),
             'window-prompt': ('window-prompt-2027-01-01', 9),
             'window-eval': ('window-eval-2027-01-01', 4),

@@ -28,6 +28,11 @@ WINDOW_FILES = [CONVERSATION + cls + '.java' for cls in (
     'ConversationEvaluatorProcessor', 'RollingEvaluation', 'DisjointIntervals', 'ConversationMetrics',
     'PolicyRules', 'LiteralSearch', 'Evidence', 'Turn', 'ConversationSnapshot')]
 WORKLOADS = {
+    'speaker-totals': dict(fixture='SpeakerTotalsProbe', method='evaluate', parameter='scenario',
+                           scenarios=['1-256', '2-256', '8-256', '64-256', '1-10000', '2-10000', '16-10000'],
+                           variants={'A': None, 'B': None}, source=CONVERSATION + 'OrderedIntervals.java',
+                           shared=[CONVERSATION + cls + '.java' for cls in ('ConversationWindow', 'ConversationMetrics',
+                                   'ConversationEvaluatorProcessor', 'PolicyRules', 'RollingEvaluation', 'Turn')]),
     'intervals': dict(fixture='WindowIntervalProbe', method='evaluate', parameter='scenario',
                       scenarios=[f'{kind}-{n}' for n in (256, 10000) for kind in ('gap', 'overlap', 'shared', 'nested', 'reversed')],
                       variants={'A': None, 'B': None}, source=CONVERSATION + 'RollingEvaluation.java',
