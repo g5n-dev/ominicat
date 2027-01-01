@@ -458,6 +458,10 @@ Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed
 
 [Studio media encoding](performance-audit.md#studio-media-encoding) uses the native byte array method when available. Node tests force both code paths through the image handler, including padding and the 600000-byte cap. In 12 Chrome processes, the largest file action through both local submissions measured 6.94×. All 75 Node checks and six playback checks passed. Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 51 targeted tests.
 
+## Bounded microphone capture
+
+[Microphone capture](performance-audit.md#bounded-microphone-capture) enforces the 15-second sample budget at both ends of the worklet port. With fourteen seconds at 48000 Hz, the main thread measured 2.14× across the full input and 2.58× for the stop action. Explicit array bytes changed from 5824000 → 1012492. 87 Node checks passed, plus two native offline worklet renders and six playback checks. Java 17 coverage and SBOM passed 713 tests with 512 stress seeds. Java 21 passed 51 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

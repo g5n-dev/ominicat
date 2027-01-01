@@ -2226,6 +2226,31 @@ python3 scripts/paired_media.py reports/local/studio-media.json --base reports/l
 python3 scripts/paired_media.py reports/performance-audit/studio-media-2027-01-01/browser.json
 ```
 
+## Bounded microphone capture
+
+With the main thread stalled at 44100 Hz, 8000 synthetic 128-sample callbacks queued 1024000 samples on `c07d2e6` (A). The worklet now stops at 661500, transfers its own copy and leaves the Web Audio input attached. Studio keeps a bounded PCM16 buffer, small input scratch and the unconsumed tail across block boundaries. The interface clock updates once per elapsed second. Every block still participates in barge-in detection.
+
+The Node fixture checks eight input rates from 8000 through 192000 Hz against whole-buffer averaging, plus late blocks, cancellation and the replacement timer. Two connection-order checks failed with the old setup. The microphone now connects only after successful resume. A late resolution after timeout leaves its source disconnected. A separate Chromium `OfflineAudioContext` check queues an entire render before receiving port messages. It verifies all 661500 and 720000 contiguous samples produced from 17 seconds of synthetic audio at 44100 and 48000 Hz. The fixture adds an ordered completion marker when the worklet requests retirement.
+
+[Twelve isolated browser processes](../reports/performance-audit/studio-capture-2027-01-01/browser.json) on Apple M2 Pro, macOS 26.3 arm64 and Google Chrome 159.0.8154.113 ran ABBA, BAAB, ABBA. Each case used six warmups and fifteen timed runs. `short` is two seconds at 48000 Hz. The other rows use fourteen seconds at 44100, 48000 and 96000 Hz. Total covers the real page receiving synthetic 128-sample events without pacing, stopping manually and submitting audio and its turn boundary to a socket double. Stop is the final button action within that interval. After each run the driver verifies every PCM byte, both frames and resource cleanup. No device, network latency or inference is involved.
+
+Times in milliseconds show the mean and range of six process means per revision. Ratios show the mean and range of three paired blocks. A separate untimed pass counts backing bytes and arrays allocated explicitly by the main-thread handler, including slices and PCM buffer growth. It excludes supplied input blocks, shared views, worklet copies, DOM nodes, strings and browser internals.
+
+| Rate | Total A ms | Total B ms | A/B | Stop A ms | Stop B ms | A/B | Bytes | Arrays |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `short` | 1.96 [1.90–2.01] | 1.11 [1.03–1.15] | 1.77 [1.73–1.80] | 0.89 [0.85–0.94] | 0.65 [0.59–0.69] | 1.37 [1.29–1.42] | 832000 → 139276 | 752 → 5 |
+| `44k` | 10.66 [10.55–10.85] | 5.34 [5.19–5.45] | 1.99 [1.98–2.01] | 3.86 [3.83–3.91] | 1.40 [1.29–1.47] | 2.77 [2.72–2.82] | 5387200 → 1012492 | 4826 → 8 |
+| `48k` | 11.00 [10.58–11.48] | 5.14 [5.02–5.32] | 2.14 [2.13–2.15] | 3.72 [3.56–4.05] | 1.44 [1.32–1.58] | 2.58 [2.52–2.60] | 5824000 → 1012492 | 5252 → 8 |
+| `96k` | 19.92 [19.58–20.39] | 7.57 [7.42–7.76] | 2.63 [2.59–2.69] | 4.91 [4.87–4.98] | 1.36 [1.25–1.51] | 3.62 [3.41–3.84] | 11200000 → 1012504 | 10502 → 8 |
+
+```sh
+git worktree add --detach reports/local/studio-capture-base c07d2e651d0adb45b88e1b13c26491e1bcd6c97a
+node --test scripts/test_console.cjs
+python3 scripts/verify_capture.py /path/to/chromium
+python3 scripts/paired_media.py reports/local/studio-capture.json --profile capture --base reports/local/studio-capture-base --browser /path/to/chromium
+python3 scripts/paired_media.py reports/performance-audit/studio-capture-2027-01-01/browser.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
