@@ -28,6 +28,12 @@ WINDOW_FILES = [CONVERSATION + cls + '.java' for cls in (
     'ConversationEvaluatorProcessor', 'RollingEvaluation', 'DisjointIntervals', 'ConversationMetrics',
     'PolicyRules', 'LiteralSearch', 'Evidence', 'Turn', 'ConversationSnapshot')]
 WORKLOADS = {
+    'intervals': dict(fixture='WindowIntervalProbe', method='evaluate', parameter='scenario',
+                      scenarios=[f'{kind}-{n}' for n in (256, 10000) for kind in ('gap', 'overlap', 'shared', 'nested', 'reversed')],
+                      variants={'A': None, 'B': None}, source=CONVERSATION + 'RollingEvaluation.java',
+                      shared=[CONVERSATION + cls + '.java' for cls in ('ConversationWindow', 'ConversationMetrics',
+                              'ConversationEvaluatorProcessor', 'PolicyRules', 'LiteralSearch', 'Evidence')],
+                      removed=[CONVERSATION + 'DisjointIntervals.java'], added=[CONVERSATION + 'OrderedIntervals.java']),
     'window-prompt': dict(fixture='PromptRenderProbe', method='render', parameter='scenario',
                           scenarios=[f'{n}-{history}' for n in (32, 256, 10000)
                                      for history in ('none', 'full', 'trimmed')],
@@ -357,10 +363,21 @@ def schedule(spec):
 
 def source_files(spec, side):
     paths = [spec['source'], *spec.get('shared', [])]
+    if side == 'A':
+        paths.extend(spec.get('removed', []))
     if side == 'B':
         paths.extend(spec.get('added', []))
         if 'extra' in spec:
             paths.append(spec['extra'])
+    return paths
+
+
+def interval_sources(paths, present):
+    """Earlier evaluation profiles name the predecessor. Require exactly one implementation."""
+    earlier = CONVERSATION + 'DisjointIntervals.java'
+    current = CONVERSATION + 'OrderedIntervals.java'
+    if earlier in paths and not present(earlier):
+        return [current if path == earlier else path for path in paths]
     return paths
 
 
@@ -373,6 +390,8 @@ def fingerprints(base, spec):
     variants = {}
     for side, root in [('A', base), ('B', ROOT)]:
         sources = source_files(spec, side)
+        if 'removed' not in spec:
+            sources = interval_sources(sources, lambda path: (root / path).is_file())
         variants[side] = dict(jar=sha(root / SERVER), sources={path: sha(root / path) for path in sources})
     return dict(probe=sha(JAR), fixture=files, variants=variants)
 
@@ -476,7 +495,10 @@ def summarize(data):
     values = [hashes['probe'], *hashes['fixture'].values()]
     for side in 'AB':
         artifacts = hashes['variants'][side]
-        sources = set(source_files(spec, side))
+        paths = source_files(spec, side)
+        if 'removed' not in spec:
+            paths = interval_sources(paths, artifacts['sources'].__contains__)
+        sources = set(paths)
         if set(artifacts['sources']) != sources:
             raise ValueError('missing workload source hash')
         values.extend([artifacts['jar'], *artifacts['sources'].values()])

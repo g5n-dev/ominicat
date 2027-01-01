@@ -22,8 +22,8 @@ final class RollingEvaluation {
     private int head;
     private int pending;
     private int selected;
-    private int overlaps;
-    private DisjointIntervals intervals;
+    private int inversions;
+    private OrderedIntervals intervals;
 
     static boolean supports(List<PolicyRule> rules) {
         return !rules.isEmpty() && rules.size() <= MAX_INDEXED_RULES
@@ -44,7 +44,7 @@ final class RollingEvaluation {
     void advance() {
         if (expiring != null) {
             if (expiring.speaker().equals(target)) selected--;
-            if (window.size() > 1 && expiring.endMillis() > window.turn(0).startMillis()) overlaps--;
+            if (window.size() > 1 && !OrderedIntervals.follows(expiring, window.turn(0))) inversions--;
             if (intervals != null) intervals.remove(expiring);
             if (++head == capacity) head = 0;
         }
@@ -55,8 +55,8 @@ final class RollingEvaluation {
 
     private void include(int index) {
         Turn turn = window.turn(index);
-        if (index > 0 && window.turn(index - 1).endMillis() > turn.startMillis()) {
-            overlaps++;
+        if (index > 0 && !OrderedIntervals.follows(window.turn(index - 1), turn)) {
+            inversions++;
             intervals = null;
         }
         if (intervals != null) intervals.add(turn);
@@ -72,14 +72,13 @@ final class RollingEvaluation {
 
     ConversationMetrics metrics() {
         int size = window.size();
-        // Only disjoint, time-ordered intervals admit simple addition/subtraction.
-        if (overlaps > 0 || size == 0) return window.snapshot().metrics();
+        // Out-of-order starts require the full union until every inversion leaves.
+        if (inversions > 0 || size == 0) return window.snapshot().metrics();
         if (intervals == null) {
-            intervals = new DisjointIntervals();
+            intervals = new OrderedIntervals();
             for (int i = 0; i < size; i++) intervals.add(window.turn(i));
         }
-        long duration = window.turn(size - 1).endMillis() - window.turn(0).startMillis();
-        return intervals.metrics(duration);
+        return intervals.metrics(window.turn(0).startMillis());
     }
 
     // Only bit positions rotate here. Logical turn indices always start at zero.
