@@ -743,6 +743,10 @@ The [five-stage microphone-to-PCM check](performance-audit.md#voice-from-microph
 
 With [ordered speech](performance-audit.md#processing-the-next-utterance-during-speech-synthesis), the second utterance can reach ASR during a held first synthesis. Reset joins the old worker, saturation fails explicitly and both example configurations pass the cancellation and recovery cases. Across 84 fresh JVMs the five-second pair improves time to second upload validation 122.53× on one build. End-to-end completion of both replies remains near 10 s. Check packet gaps during upstream calls next. Java 17 coverage and SBOM passed 878 tests with 512 stress seeds. Java 21 passed 120 targeted tests.
 
+## Audio delivery during the next provider request
+
+[Audio delivery during the next provider request](performance-audit.md#audio-delivery-during-the-next-provider-request) adds separate optional queues for recognition and chat. Four timeout reproductions cover both voice configurations. A delayed drain check also prevents the next queued HTTP request after expiry. In 96 fresh JVMs a delayed second request moved the previous reply’s second audio packet from roughly 5.06 s to 69–72 ms. Both replies still took 6.07 s. Immediate replies averaged 2.63 ms with either queue choice. Java 17 coverage and SBOM passed 892 tests with 512 stress seeds. Java 21 and 25 passed 191 and 65 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

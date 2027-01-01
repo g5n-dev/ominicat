@@ -3,13 +3,17 @@ package io.ominicat.server;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.sun.net.httpserver.HttpServer;
 import io.netty.channel.group.ChannelGroup;
 import io.ominicat.core.AsyncEmitter;
 import io.ominicat.core.AsyncProcessor;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -171,6 +175,74 @@ class DelayedDeadlineTest {
                 entered.countDown();
             } else emitter.complete();
         }, (frame, next) -> lateCalls++, false, false);
+    }
+
+    @Test void anAlreadyQueuedProviderRequestCannotStartAfterDrainExpiry() throws Exception {
+        var first = new CountDownLatch(1);
+        var decided = new CountDownLatch(1);
+        var unblockWorker = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 4);
+        http.createContext("/v1/chat/completions", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                if (calls.incrementAndGet() == 1) {
+                    first.countDown();
+                    try { if (!release.await(6, SECONDS)) return; }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                } else decided.countDown();
+                byte[] done = "data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, done.length);
+                exchange.getResponseBody().write(done);
+            }
+        });
+        http.start();
+        try {
+            var chat = new RuntimeConfig.Stage("openai-chat", Map.of("apiKeyEnv", "", "model", "test",
+                    "providerQueueCapacity", "4", "timeoutSeconds", "8",
+                    "baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1"));
+            var config = new RuntimeConfig("127.0.0.1", 0, 16, 1, 4096, 10, null,
+                    List.of(new RuntimeConfig.Stage("adversarial-test", Map.of()), chat), 8, 1);
+            try (var server = ServerAdversarialTest.server(config, () -> (frame, next) -> {
+                if (frame instanceof Frame.Control control && control.signal() == Frame.Signal.END
+                        && unblockWorker.getCount() != 0) {
+                    // Both requests have been dispatched. The session worker cannot
+                    // notice expiry while delivering a callback from the first one.
+                    entered.countDown();
+                    try { assertTrue(unblockWorker.await(6, SECONDS)); }
+                    catch (InterruptedException e) { decided.countDown(); throw e; }
+                }
+                next.accept(frame);
+            }).start()) {
+                try (var socket = new RawWebSocketClient(server.port())) {
+                    try {
+                        socket.text("{\"type\":\"text\",\"text\":\"first\"}");
+                        assertTrue(first.await(3, SECONDS));
+                        socket.text("{\"type\":\"text\",\"text\":\"queued\"}");
+                        socket.text(END);
+                        assertTrue(entered.await(3, SECONDS));
+                        socket.frame(9, new byte[]{42});
+                        assertEquals(10, socket.read().opcode());
+                        pauseLoop(server);
+                        Thread.sleep(1200);
+                        release.countDown();
+                        // A cancellation interrupts the session worker. A late HTTP
+                        // request also signals the latch, so this needs no idle guess.
+                        assertTrue(decided.await(3, SECONDS));
+                        assertEquals(1, calls.get(), "provider called after the accepted end expired");
+                    } finally {
+                        release.countDown();
+                        unblockWorker.countDown();
+                        resume.countDown();
+                    }
+                    var close = socket.read();
+                    assertEquals(1011, close.closeCode());
+                    assertTrue(close.text().endsWith("Pipeline drain timed out"));
+                }
+                verifyRecovery(server, "drain");
+                assertEquals(1, calls.get());
+            }
+        } finally { http.stop(0); }
     }
 
     @Test void aLateResetHookCannotStartAnotherHook() throws Exception {

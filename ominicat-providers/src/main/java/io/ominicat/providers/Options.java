@@ -5,7 +5,7 @@ import java.util.Set;
 
 final class Options {
     private static final Set<String> HTTP = Set.of("baseUrl", "model", "apiKeyEnv", "timeoutSeconds",
-            "bodyIdleTimeoutMillis", "maxResponseBytes");
+            "bodyIdleTimeoutMillis", "maxResponseBytes", "providerQueueCapacity");
 
     private Options() { }
 

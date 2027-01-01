@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Random;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
@@ -19,9 +21,15 @@ final class SynthesisPeer {
     private final AtomicInteger requests = new AtomicInteger();
     private final byte[][] audio;
     private final boolean paced;
+    private final CountDownLatch[] secondRequests;
     private final int chunkBytes;
 
     SynthesisPeer(int size, boolean paced, int millis) {
+        this(size, paced, millis, null);
+    }
+
+    SynthesisPeer(int size, boolean paced, int millis, CountDownLatch[] secondRequests) {
+        this.secondRequests = secondRequests;
         this.paced = paced;
         chunkBytes = millis * 48;
         audio = new byte[4][size];
@@ -52,6 +60,19 @@ final class SynthesisPeer {
                 }
                 stream.write(bytes, i, PART);
                 stream.flush();
+                if (i == 0 && secondRequests != null && index % 2 == 0) {
+                    // The second PCM packet may leave only after the target
+                    // peer has validated the next utterance or chat request.
+                    try {
+                        if (!secondRequests[index / 2].await(5, TimeUnit.SECONDS)) {
+                            throw new IOException("second request did not arrive");
+                        }
+                    } catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("peer interrupted", stopped);
+                    }
+                    due = System.nanoTime();
+                }
             }
         }
     }
@@ -81,6 +102,9 @@ final class SynthesisPeer {
                 first = System.nanoTime();
                 if (afterFirst != null) afterFirst.call();
             }
+            // For the held-response comparison, the first milestone is the
+            // second packet of the first reply. Validate all bytes either way.
+            if (secondRequests != null && index % 2 == 0 && offset == PART) first = System.nanoTime();
             offset += size;
         }
         if (!client.read().text().equals(TURN_END)) throw new AssertionError("missing boundary");

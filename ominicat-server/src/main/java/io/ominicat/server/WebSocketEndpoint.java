@@ -263,7 +263,7 @@ final class WebSocketEndpoint {
             }
         }
 
-        private boolean stopForExpiredDrain() {
+        @Override public boolean stopForExpiredDrain() {
             if (!pastDrainDeadline()) return false;
             checkWorkerDeadlines();
             return true;

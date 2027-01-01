@@ -54,7 +54,7 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "efb10f643f71744abd5eaebba05aec34d00b6baac2266ff276bf218785960ef5"
+      "source_sha256": "6d054327d2f02b4de9a748c271e796cc3343d022c298a7beb98c8bfe2669af08"
     },
     {
       "source": "docs/configuration.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "7792cdf4ff28d4ee64f1f6760f989d310c3d87ce36641415785969b32b16743c"
+      "source_sha256": "c26738698cbac2ad97310dd33ff49f5b59d4d489cf7afb92cfc49e4508fe8c26"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "a91b6244cb7f1f93a259262377023d011e101f19e4cc4f13eea2fc28249b7c41"
+      "source_sha256": "33337267e9f86c041a50a0c21665431779adcf32d06599e082e133519fc17739"
     },
     {
       "source": "docs/performance.md",
@@ -114,7 +114,7 @@
     {
       "source": "docs/scenario-coverage.md",
       "translation": "docs/zh-CN/scenario-coverage.md",
-      "source_sha256": "6bf20023a3bd5afaafc8e58dd27068cd1b4a32c0422daad82b6124a5b7360453"
+      "source_sha256": "5c1d2beb3cf146cddc765daf882009ef82b3fc5e86666f357b017c463156cb75"
     },
     {
       "source": "docs/studio.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "8d0ddf808a6bab7a804000fa443ff3773b8b0db98c35ed04ca95a5681729a2b4"
+      "source_sha256": "4615b96a1fa9b2df42b340dd10dc1d28694d8af14ed9ff06112b26a29e30b34b"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",
@@ -584,7 +584,7 @@
     {
       "source": "validation/README.md",
       "translation": "docs/zh-CN/validation/README.md",
-      "source_sha256": "6b31c465f39e00f2fad82093254753464f4eb41a4602efeba26d9d471a709e9c"
+      "source_sha256": "bb8591dafff92bcddc9ec7439efe339618746e02f72628ed08d239190a541bb3"
     }
   ]
 }

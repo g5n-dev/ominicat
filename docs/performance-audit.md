@@ -4668,6 +4668,59 @@ python3 scripts/paired_transport.py reports/performance-audit/speech-queue-off-2
 python3 scripts/paired_transport.py reports/performance-audit/speech-overlap-2027-01-01/paired.json
 ```
 
+## Audio delivery during the next provider request
+
+The [speech-only queue](#processing-the-next-utterance-during-speech-synthesis) let the next recognition start earlier. Holding the next ASR or chat response also held the final PCM from the previous turn on the session worker. Four tests across the two voice examples timed out while waiting for that last sample. With the same bounded adapter on all three HTTP stages, the first sample stream and both boundaries now finish before the second response is released. Cancellation and body idle expiry also run with all three queues active.
+
+The [revision controls](../reports/performance-audit/upstream-off-2027-01-01/paired.json) compare `6773678` with the candidate, with no queue (`revision-burst`) and with just the speech queue (`revision-upstream-burst`). The [configuration comparison](../reports/performance-audit/upstream-wait-2027-01-01/paired.json) runs one candidate artifact. A queues speech only, B also sets `providerQueueCapacity` to `64` on both recognition and chat. All queued cases use a speech queue of 16 and `pcmChunkMillis` of 20. The immediate cases send one utterance and time the first verified audio packet. Each paced case sends two utterances through the same five-stage [voice fixture](#voice-from-microphone-packets-to-synthesized-pcm). Each reply contains one second of PCM.
+
+For each pair, the client sends the next utterance after verifying the first 20 ms packet. The speech peer waits for the next WAV or prompt to be verified before starting the second packet interval. The ASR or chat peer then delays its reply by 0, 500 or 5000 ms. The milestone measures from the first microphone packet of the first utterance through verification of the **second** PCM packet from that utterance. It includes setup of both calls. The full measurement includes all 108 replies, their exact samples, positions and four turn boundaries. Every call count is checked and the socket must close normally with zero retained resources. These are local HTTP peers with artificial delays. The comparison does not measure physical playback or a change in model execution speed.
+
+The candidate also closes a late-start gap. `DelayedDeadlineTest` pauses the event loop, holds the session worker and releases the first HTTP response after the one-second drain deadline. The second request is already waiting. Previously the local peer received both. Rechecking the clock at `AsyncEmitter.isCancelled()` lets only the first reach it. The client receives `1011` with one drain timeout and reconnects on the same slot. `EndpointRetentionTest` keeps the completed emitter alive and verifies the channel handler can be collected. Custom asynchronous tasks must check cancellation before deferred work. An HTTP request that has already started cannot be recalled.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and fixed 512 MiB heap. Each row has 12 fresh JVMs in ABBA, BAAB and ABBA order. Each process warms up 48 immediate exchanges and measures 128, or warms up 2 paced pairs and measures 5. Times show means and ranges of six process means per side. Ratios use three paired blocks. Cold measures the entire first exchange on an established socket. CPU and allocation include the local peers. Separate JFR runs for `upstream-burst` recorded 5 → 5 collections with 11.17 → 11.72 ms of pauses.
+
+| Case | Milestone A ms | Milestone B ms | Milestone A/B | Full A ms | Full B ms | Full A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision-burst | 2.58 [2.56–2.60] | 2.57 [2.54–2.59] | 1.00× [1.00–1.01] | 2.59 [2.57–2.61] | 2.58 [2.55–2.60] | 1.00× [1.00–1.01] |
+| revision-upstream-burst | 2.24 [2.22–2.28] | 2.26 [2.24–2.28] | 0.99× [0.98–1.01] | 2.59 [2.57–2.62] | 2.60 [2.57–2.62] | 1.00× [0.99–1.00] |
+| upstream-burst | 2.28 [2.26–2.29] | 2.30 [2.28–2.33] | 0.99× [0.98–1.00] | 2.63 [2.62–2.65] | 2.63 [2.61–2.67] | 1.00× [0.99–1.01] |
+| gap-0-asr | 68.54 [65.83–73.14] | 69.32 [65.43–72.65] | 0.99× [0.93–1.03] | 2035.07 [2033.00–2037.81] | 2036.17 [2033.35–2040.18] | 1.00× [1.00–1.00] |
+| gap-500-asr | 558.73 [555.59–560.32] | 71.39 [68.67–73.61] | 7.83× [7.77–7.87] | 2038.46 [2034.59–2042.22] | 2040.58 [2039.37–2042.36] | 1.00× [1.00–1.00] |
+| gap-500-chat | 558.81 [556.08–560.84] | 72.27 [67.25–74.89] | 7.74× [7.56–8.01] | 2040.24 [2037.61–2042.47] | 2038.90 [2034.23–2041.67] | 1.00× [1.00–1.00] |
+| gap-5000-asr | 5060.47 [5056.43–5062.95] | 68.53 [67.18–70.09] | 73.85× [72.95–74.45] | 6067.18 [6063.29–6069.80] | 6064.60 [6062.57–6065.72] | 1.00× [1.00–1.00] |
+| gap-5000-chat | 5060.36 [5058.51–5063.29] | 71.66 [66.75–74.68] | 70.70× [67.93–73.97] | 6068.77 [6065.06–6072.73] | 6066.61 [6064.14–6068.95] | 1.00× [1.00–1.00] |
+
+| Case | Process CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: |
+| revision-burst | 11025.70 → 10898.93 | 1044.82 → 1044.83 | 64.73 → 63.16 |
+| revision-upstream-burst | 12759.13 → 12825.60 | 1122.64 → 1122.64 | 65.30 → 66.11 |
+| upstream-burst | 12921.76 → 13078.64 | 1122.80 → 1127.27 | 67.41 → 64.78 |
+| gap-0-asr | 276355.57 → 277989.20 | 2427.46 → 2438.10 | 2080.80 → 2081.64 |
+| gap-500-asr | 284745.13 → 298403.10 | 2428.63 → 2433.10 | 2081.49 → 2083.80 |
+| gap-500-chat | 279577.63 → 287488.17 | 2425.74 → 2433.08 | 2090.83 → 2085.52 |
+| gap-5000-asr | 280558.43 → 300807.93 | 2409.31 → 2416.36 | 6114.03 → 6115.24 |
+| gap-5000-chat | 270400.27 → 298197.67 | 2409.31 → 2417.63 | 6118.15 → 6115.54 |
+
+With only speech queued, a 5000 ms delay in the next recognition or chat response postponed the second verified PCM packet of the previous reply to 5060.47 or 5060.36 ms. Queuing all three delivered it at 68.53 and 71.66 ms, near the zero-delay 69.32 ms. The two full replies still took about 6.07 s. Process CPU rose 7.2% and 10.3% respectively and allocation grew by less than 0.4%. With a 500 ms pause the milestone ratios were 7.83× and 7.74×. Immediate replies averaged 2.63 ms in both modes. Leave those queues disabled unless concurrent delivery during a provider call is worth the extra workers and handles.
+
+Separate JFR recordings cover startup, 48 warmups and 128 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `upstream-burst` | A | `Base64$Decoder.decode` (2) | `byte[]` | 5 | 11.17 |
+| `upstream-burst` | B | `ServerImpl$Exchange.run` (3) | `byte[]` | 5 | 11.72 |
+
+```sh
+git worktree add --detach reports/local/upstream-base 677367808f4808ac163698e9e77596fb82cb4264
+(cd reports/local/upstream-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/upstream-off.json --base reports/local/upstream-base --collect upstream-off
+python3 scripts/paired_transport.py reports/local/upstream-wait.json --collect upstream-wait
+python3 scripts/paired_transport.py reports/performance-audit/upstream-off-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/upstream-wait-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

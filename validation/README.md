@@ -73,6 +73,10 @@ Run the [voice controls](../docs/performance-audit.md#voice-from-microphone-pack
 
 The [overlap checks](../docs/performance-audit.md#processing-the-next-utterance-during-speech-synthesis) use `--collect speech-queue-off` across builds and `--collect speech-overlap` on one build. For pairs, `first` ends at validation of the second WAV by the transcription peer. `complete` includes both replies.
 
+## Earlier speech during a later HTTP request
+
+[Delivery checks](../docs/performance-audit.md#audio-delivery-during-the-next-provider-request) use `--collect upstream-off` across builds and `--collect upstream-wait` on one build. In `gap-` cases, `first` ends when the second PCM packet of the first turn passes verification. `complete` includes both replies.
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

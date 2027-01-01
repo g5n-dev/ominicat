@@ -29,18 +29,20 @@ class QueuedProviderTest {
         return Pipeline.builder().add(speech).build().openSession(new SessionOptions(capacity), output);
     }
 
-    @Test void theExistingFactoryRemainsSynchronousUnlessExplicitlyQueued() throws Exception {
-        var factory = new SpeechFactory();
-        var options = new java.util.HashMap<>(Map.of("apiKeyEnv", "", "baseUrl", "http://127.0.0.1", "model", "test"));
-        for (String n : List.of("", "0", "1", "1024")) {
-            if (!n.isEmpty()) options.put("providerQueueCapacity", n);
-            try (var stage = factory.create(options)) {
-                assertEquals(n.equals("1") || n.equals("1024"), stage instanceof AsyncProcessor);
+    @Test void allHttpFactoriesRemainSynchronousUnlessExplicitlyQueued() throws Exception {
+        var base = Map.of("apiKeyEnv", "", "baseUrl", "http://127.0.0.1", "model", "test");
+        for (var factory : List.of(new SpeechFactory(), new TranscriptionFactory(), new ChatFactory())) {
+            var options = new java.util.HashMap<>(base);
+            for (String n : List.of("", "0", "1", "1024")) {
+                if (!n.isEmpty()) options.put("providerQueueCapacity", n);
+                try (var stage = factory.create(Map.copyOf(options))) {
+                    assertEquals(n.equals("1") || n.equals("1024"), stage instanceof AsyncProcessor);
+                }
             }
-        }
-        for (String n : List.of("-1", "1025", "1.5")) {
-            options.put("providerQueueCapacity", n);
-            assertThrows(IllegalArgumentException.class, () -> factory.create(options));
+            for (String n : List.of("-1", "1025", "1.5")) {
+                options.put("providerQueueCapacity", n);
+                assertThrows(IllegalArgumentException.class, () -> factory.create(options));
+            }
         }
     }
 

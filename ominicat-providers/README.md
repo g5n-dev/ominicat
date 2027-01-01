@@ -43,6 +43,14 @@ Streaming chat also applies conservative character budgets: total line character
 
 The stream reader scans blocks of at most 8192 UTF-16 code units. A CR ends the current line immediately. A subsequent LF is consumed once, even when it arrives in a separate read. Both line and combined event limits apply independently of the transport chunk boundaries.
 
+### Ordered provider queues
+
+Each of `openai-transcribe`, `openai-chat` and `openai-speech` supports `providerQueueCapacity` independently. At `0` (default) the session worker calls that processor directly. At `1`–`1024` a dedicated serial worker may run one call and queue up to that many additional frames. All input frames follow this route, including PCM packets, deltas, passthrough data and boundaries. Use a session for queued stages. Direct dispatch requires the synchronous setting.
+
+With only [speech](#ordered-background-speech) queued, the next recognition can start early. A slow recognition or chat call can still prevent the session worker from delivering earlier PCM. Queue the blocking stage as well if that matters. For example, the paired test sets `providerQueueCapacity: "64"` separately on recognition and chat, and `providerQueueCapacity: "16"` with `pcmChunkMillis: "20"` on speech. All three workers can then run at once. Each processor still handles frames in order.
+
+Each queued frame holds an async handle until delivery finishes. Outputs rejoin the bounded session FIFO. Multiple stages share that FIFO and its separate handle limit. Account for the largest burst of microphone packets, text fragments and PCM chunks, including work in progress. A full queue or exhausted handle budget fails the session. Interruption cancels old work and waits for each worker to stop before resetting its processor. Graceful finish drains accepted work. HTTP timeouts apply to the calls and response reads, excluding prior queue time.
+
 ## Separate audio streams
 
 ```yaml
@@ -123,11 +131,7 @@ By default the session worker sends each immutable chunk synchronously. A slow s
 
 ### Ordered background speech
 
-`providerQueueCapacity` is `0` by default. Setting it to `1`–`1024` selects an `AsyncProcessor` requiring a session. For example, put `providerQueueCapacity: "16"` and `pcmChunkMillis: "20"` under the speech stage options to allow one synthesis operation and up to 16 waiting frames. The frame count includes text fragments, passthrough data and controls. Each active processor owns one additional worker until reset or close. Keep this stage last when speech must retain its output order.
-
-The session worker can start the next transcription while the previous audio is arriving. All output of the speech stage still follows one FIFO. A new text fragment cannot overtake earlier audio. The session worker must also deliver the audio callbacks. A long upstream operation can therefore delay playout. In particular, pending text deltas wait for the synchronous chat reader to yield. Each input uses a live async handle until processed. Each output reenters the existing bounded session queue. Check those limits against microphone bursts, chat deltas and PCM chunks. Exhausting either queue or the handle limit fails the session. No frame is silently skipped or retried.
-
-Interruption cancels queued calls and interrupts in-flight I/O. Reset waits for the old speech worker to retire before clearing text and accepting another turn. A graceful finish drains accepted work. HTTP limits start at the corresponding request or response and do not include the preceding queue wait. Configure reset and drain deadlines independently. Direct dispatch requires the default synchronous mode.
+The [provider queue](#ordered-provider-queues) runs the existing synthesis implementation on one worker. Put speech last to preserve its output order. Later text cannot overtake earlier audio. The HTTP request starts at a text boundary even with chunked PCM output. Interruption clears the old text after the previous worker exits. Delivered samples keep their positions.
 
 ## Energy transitions
 

@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Random;
 import java.util.StringJoiner;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
 
@@ -33,11 +34,26 @@ public final class VoiceRoundTrip {
     private final AtomicInteger asr = new AtomicInteger();
     private final AtomicInteger chat = new AtomicInteger();
     private final boolean delayed;
+    private final boolean holdChat;
+    private final int holdMillis;
+    private final CountDownLatch[] secondRequests;
     private final SynthesisPeer speech;
 
-    private VoiceRoundTrip(int count, int size, int millis, boolean paced, boolean delayed) throws Exception {
+    private VoiceRoundTrip(int count, int size, int millis, boolean paced, boolean delayed,
+                           String scenario) throws Exception {
         this.delayed = delayed;
-        speech = new SynthesisPeer(size, paced, millis);
+        holdChat = scenario.endsWith("-chat");
+        holdMillis = switch (scenario) {
+            case "gap-500-asr", "gap-500-chat" -> 500;
+            case "gap-5000-asr", "gap-5000-chat" -> 5000;
+            case "gap-0-asr" -> 0;
+            default -> -1;
+        };
+        if (holdMillis >= 0) {
+            secondRequests = new CountDownLatch[count / 2];
+            for (int i = 0; i < secondRequests.length; i++) secondRequests[i] = new CountDownLatch(1);
+        } else secondRequests = null;
+        speech = new SynthesisPeer(size, paced, millis, secondRequests);
         validated = new AtomicLongArray(count);
         pcm = new byte[count][PACKETS * BYTES];
         inputs = new String[count][PACKETS];
@@ -53,13 +69,17 @@ public final class VoiceRoundTrip {
         }
     }
 
-    private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued) throws IOException {
+    private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued, boolean upstream) throws IOException {
         String url = "http://127.0.0.1:" + port + "/v1";
         String example = Files.readString(file).replace("\nport: 8080\n", "\nport: 0\n")
                 .replace("apiKeyEnv: OPENAI_API_KEY", "apiKeyEnv: \"\"\n      baseUrl: " + url)
                 .replaceAll("(?m)^      model: .+$", "      model: synthetic");
         if (millis > 0) example = example.replace("voice: alloy", "voice: alloy\n      pcmChunkMillis: \"" + millis + "\"");
         if (queued) example = example.replace("voice: alloy", "voice: alloy\n      providerQueueCapacity: \"16\"");
+        if (upstream) {
+            example = example.replace("maxAudioBytes:", "providerQueueCapacity: \"64\"\n      maxAudioBytes:")
+                    .replace("maxOutputTokens:", "providerQueueCapacity: \"64\"\n      maxOutputTokens:");
+        }
         Path temporary = Files.createTempFile("ominicat-voice-", ".yaml");
         RuntimeConfig config;
         try {
@@ -76,6 +96,13 @@ public final class VoiceRoundTrip {
             if (stage.type().startsWith("openai-") && (!url.equals(options.get("baseUrl"))
                     || !"".equals(options.get("apiKeyEnv")) || !"synthetic".equals(options.get("model")))) {
                 throw new AssertionError("synthetic endpoints required");
+            }
+            if (stage.type().startsWith("openai-")) {
+                String expected = stage.type().equals("openai-speech")
+                        ? (queued ? "16" : null) : (upstream ? "64" : null);
+                if (!java.util.Objects.equals(expected, options.get("providerQueueCapacity"))) {
+                    throw new AssertionError("unexpected provider queue setting");
+                }
             }
         }
         return config;
@@ -95,6 +122,14 @@ public final class VoiceRoundTrip {
         exchange.getResponseBody().write(bytes);
     }
 
+    private int delay(int index, boolean chat) {
+        if (secondRequests != null && index % 2 == 1 && holdChat == chat) {
+            secondRequests[index / 2].countDown();
+            return holdMillis;
+        }
+        return delayed ? (chat ? 180 : 120) : 0;
+    }
+
     private void transcribe(HttpExchange exchange) throws IOException {
         try (exchange) {
             int index = asr.getAndIncrement();
@@ -107,7 +142,7 @@ public final class VoiceRoundTrip {
                 throw new IOException("unexpected microphone audio");
             }
             validated.set(index, System.nanoTime());
-            respond(exchange, "application/json", "{\"text\":\"question " + index + "\"}", delayed ? 120 : 0);
+            respond(exchange, "application/json", "{\"text\":\"question " + index + "\"}", delay(index, false));
         }
     }
 
@@ -126,7 +161,7 @@ public final class VoiceRoundTrip {
             }
             String data = "data: {\"choices\":[{\"delta\":{\"content\":\"turn \"}}]}\n\n"
                     + "data: {\"choices\":[{\"delta\":{\"content\":\"" + index + "\"}}]}\n\ndata: [DONE]\n\n";
-            respond(exchange, "text/event-stream", data, delayed ? 180 : 0);
+            respond(exchange, "text/event-stream", data, delay(index, true));
         }
     }
 
@@ -159,29 +194,32 @@ public final class VoiceRoundTrip {
         receive(peer, index + 1, false);
         // For a pair, measure until the ASR peer has validated the SECOND
         // upload. Neither the first audio nor that upload completes the pair.
-        return validated.get(index + 1);
+        return secondRequests == null ? validated.get(index + 1) : first;
     }
 
     public static void main(String[] args) throws Exception {
         String scenario = args[0];
-        boolean pair = scenario.startsWith("pair-");
-        boolean queueTrial = pair || scenario.startsWith("single-");
+        boolean gap = scenario.startsWith("gap-");
+        boolean offloadTrial = gap || scenario.equals("upstream-burst");
+        boolean pair = gap || scenario.startsWith("pair-");
+        boolean queueTrial = pair || offloadTrial || scenario.startsWith("single-");
         int millis = switch (args[1]) {
             case "A" -> queueTrial ? 20 : 0;
             case "B" -> 20;
             default -> throw new IllegalArgumentException(args[1]);
         };
         String workload = queueTrial ? scenario.substring(scenario.indexOf('-') + 1) : scenario;
-        boolean queued = queueTrial && args[1].equals("B");
+        boolean queued = offloadTrial || queueTrial && args[1].equals("B");
+        boolean upstream = offloadTrial && args[1].equals("B");
         boolean paced = !workload.equals("burst");
         int size = switch (workload) {
-            case "burst", "paced-1s" -> 48000;
+            case "burst", "paced-1s", "0-asr", "500-asr", "500-chat", "5000-asr", "5000-chat" -> 48000;
             case "paced-5s", "delayed-5s" -> 240000;
             default -> throw new IllegalArgumentException(scenario);
         };
         int warmup = paced ? 2 : 48, samples = paced ? 5 : 128;
         int turns = (warmup + samples) * (pair ? 2 : 1);
-        var trial = new VoiceRoundTrip(turns, size, millis, paced, workload.equals("delayed-5s"));
+        var trial = new VoiceRoundTrip(turns, size, millis, paced, workload.equals("delayed-5s"), scenario);
         var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
         http.createContext("/v1/audio/transcriptions", trial::transcribe);
         http.createContext("/v1/chat/completions", trial::reply);
@@ -191,7 +229,7 @@ public final class VoiceRoundTrip {
         if (pair) http.setExecutor(pool);
         http.start();
         try {
-            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(), millis, queued);
+            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(), millis, queued, upstream);
             try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
                 try (var client = new RawWebSocketClient(server.port())) {
                     if (client.status != 101) throw new AssertionError("upgrade");

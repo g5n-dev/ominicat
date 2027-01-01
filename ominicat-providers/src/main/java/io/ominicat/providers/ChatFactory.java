@@ -21,7 +21,7 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
         ChatRequest request = new ChatRequest(client.model, maxTokens,
                 options.getOrDefault("systemPrompt", "Be concise and helpful."),
                 options.getOrDefault("imagePrompt", "Describe this image."));
-        return (frame, next) -> {
+        Processor chat = (frame, next) -> {
             BodyPublisher body;
             if (frame instanceof Frame.Text text) {
                 if (text.text().length() > maxInputChars) throw new IllegalArgumentException("text exceeds maxInputChars");
@@ -39,6 +39,7 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
             }
             next.accept(new Frame.Control(Frame.Signal.TURN_END));
         };
+        return QueuedProvider.wrap(chat, options);
     }
 
     static void readStream(CompatibleClient.Response response, FrameSink next) throws Exception {
