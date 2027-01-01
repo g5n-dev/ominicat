@@ -104,6 +104,10 @@ WORKLOADS['writes'] = dict(WORKLOADS['flush'], flags=['writes'],
 WORKLOADS['yaml'] = dict(fixture='ConfigurationLoad', warmup=128, samples=512,
                          cases={'demo': 1, 'voice': 1},
                          shared=['config/demo.yaml', 'config/voice.yaml'], added=[], helpers=[], classes=[])
+WORKLOADS['endpoint'] = dict(WORKLOADS['capacity'], changed=[],
+                             shared=[*WORKLOADS['capacity']['shared'], TRANSPORT + 'ServerCapacity.java',
+                                     TRANSPORT + 'WriteDeadline.java'],
+                             added=[TRANSPORT + 'WebSocketEndpoint.java'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

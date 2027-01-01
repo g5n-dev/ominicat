@@ -501,6 +501,10 @@ Across all three extended runs (36 JVMs, nine paired blocks), mean time was 333.
 
 Java 17 coverage and SBOM passed 745 tests and 512 stress seeds. Java 21 passed 73 focused tests. The original regular expression independently checks every UTF-16 unit in both leading and subsequent positions, plus randomized lengths and mutations. Legacy plugin binaries remain covered.
 
+## WebSocket endpoint lifetime
+
+[WebSocket endpoint lifetime](performance-audit.md#websocket-endpoint-lifetime) confines upgraded channel callbacks to `WebSocketEndpoint`. A retired handler no longer keeps the closed HTTP listener alive in a weak-reference test. The 48 JVM control measured 0.96× and 1.00× for one and sixteen stages with a sixteen-stage P99 of 1464.11 → 1914.68 µs. Java 17 coverage and SBOM passed 746 tests with 512 stress seeds. Java 21 passed 138 targeted tests. The extended check over 49152 measured sessions recorded 325.20 → 327.17 µs on average and 572.01 → 591.70 µs at P99. Combining both orders gives 584.93 → 587.99 µs for the extended P99.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

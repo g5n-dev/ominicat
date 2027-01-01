@@ -2452,6 +2452,86 @@ python3 scripts/paired_workload.py reports/local/plugin-types.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/plugin-types-2027-01-01/paired.json
 ```
 
+## WebSocket endpoint lifetime
+
+The [48 process summaries and artifact fingerprints](../reports/performance-audit/endpoint-2027-01-01/paired.json) compare `67a8c9d` (A) with the extracted WebSocket endpoint (B). Both run with `drainTimeoutSeconds: 10`. Each `SessionRoundTrip` operation opens one TCP connection, upgrades to WebSocket, verifies a ping and pong, text echo, `end`, close code `1000`, resource counters returning to zero and exactly one close per processor. The fixture waits 25 µs between resource polls. The numbered cases count pass-through stages. In `delay`, one factory sleeps for 5 ms. The first table covers complete calls, the second stops at the first verified pong. Both clocks include connection setup.
+
+The retention test keeps the retired Netty session handler reachable after a verified echo, end, orderly close and listener shutdown. The former inner class retained its listener. The same weak-reference check then passed with a distinct WebSocket endpoint. This artificial reference isolates the ownership edge. It does not establish that Netty normally retains closed sessions.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server startup.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 758.34 [714.97–809.61] | 793.00 [771.81–832.15] | 0.96 [0.94–0.96] | 734.38 → 773.43 | 1485.08 → 1516.10 | 1957.22 → 1993.94 | 43.33 → 43.34 | 47.72 → 49.04 |
+| `four` | 796.22 [747.27–817.62] | 780.42 [709.28–820.08] | 1.02 [0.99–1.07] | 769.93 → 761.37 | 1550.70 → 1607.27 | 2018.43 → 1987.61 | 43.86 → 43.86 | 46.99 → 47.59 |
+| `sixteen` | 789.81 [772.05–800.83] | 789.52 [745.82–824.35] | 1.00 [0.96–1.02] | 774.65 → 755.83 | 1464.11 → 1914.68 | 2088.63 → 2104.20 | 45.98 → 46.00 | 47.41 → 47.55 |
+| `delay` | 9034.42 [8833.73–9167.66] | 9120.60 [8892.11–9299.92] | 0.99 [0.97–1.01] | 8773.78 → 8762.82 | 11952.36 → 12006.93 | 4867.52 → 5109.64 | 43.34 → 43.36 | 53.14 → 53.96 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 493.78 [457.48–541.39] | 522.81 [508.38–544.40] | 0.94 [0.93–0.96] | 985.88 → 972.40 |
+| `four` | 528.22 [482.46–547.37] | 516.71 [452.26–549.00] | 1.02 [0.98–1.09] | 1224.10 → 1190.27 |
+| `sixteen` | 525.14 [507.96–539.77] | 520.44 [484.17–555.70] | 1.01 [0.95–1.05] | 994.79 → 1328.66 |
+| `delay` | 1370.74 [1296.98–1470.49] | 1384.89 [1254.91–1463.96] | 0.99 [0.95–1.04] | 4572.46 → 3934.55 |
+
+Full calls measured 0.96× for one stage, 1.00× for sixteen, and 0.99× with the factory delay. At sixteen stages the mean of per-process P99 values changed from 1464.11 → 1914.68 µs. This comparison includes both peers. It does not time requests on a live network.
+
+The [extended sixteen-stage run](../reports/performance-audit/endpoint-tail-2027-01-01/paired.json) used the same binaries, client and settings in 12 more JVMs, with 512 warmups and 4096 measured sessions per JVM. Mean time was 325.20 → 327.17 µs with block ratios 0.99 [0.99–1.00]. Average process P99 was 572.01 → 591.70 µs with ratios 0.97 [0.97–0.97]. CPU measured 944.79 → 932.67 µs, allocation 45.49 → 45.48 KiB per session. Separate short sixteen-stage JFR runs including startup recorded 2 → 3 collections and 3.59 → 19.29 ms of total pauses.
+
+```sh
+git worktree add --detach reports/local/endpoint-base 67a8c9d5bfe2442699620dcf4d2267e1bf99e7a7
+(cd reports/local/endpoint-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/endpoint.json --base reports/local/endpoint-base --collect endpoint
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/endpoint-tail.json --base reports/local/endpoint-base --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-tail-2027-01-01/paired.json
+```
+
+We reversed the deployment order in the [short](../reports/performance-audit/endpoint-reverse-drain-late-2027-01-01/paired.json) and [extended](../reports/performance-audit/endpoint-reverse-idle-tail-2027-01-01/paired.json) runs. The baseline checkout supplies the collector and receives the new build as its comparison argument. This swaps the two labels in those files. The table restores A to the original listener and B to the extracted endpoint, so the effective schedule is BAAB, ABBA, BAAB. The old collector lacks the new workload name. It uses the same drain settings, class files and deployments. Tests compare hashes in both directions.
+
+| Case | A µs | B µs | A/B | P99 µs | P99 A/B | Pong P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 746.28 [697.81–791.45] | 770.68 [730.01–806.29] | 0.97 [0.92–1.05] | 1405.58 → 1668.31 | 0.87 [0.69–1.10] | 1019.12 → 984.22 | 1941.94 → 1955.68 | 43.35 → 43.34 |
+| `four` | 782.88 [753.89–808.92] | 802.31 [761.24–823.64] | 0.98 [0.95–0.99] | 1663.52 → 1671.58 | 1.03 [0.77–1.38] | 1051.64 → 1070.63 | 1999.00 → 2019.43 | 43.83 → 43.84 |
+| `sixteen` | 786.81 [722.87–817.97] | 791.20 [733.66–817.34] | 0.99 [0.99–1.00] | 1847.83 → 1512.65 | 1.22 [1.07–1.33] | 1204.27 → 1069.78 | 2044.48 → 2073.82 | 45.99 → 46.00 |
+| `delay` | 9070.28 [8867.91–9142.20] | 9043.07 [8890.04–9199.41] | 1.00 [0.99–1.02] | 12076.45 → 12607.93 | 0.96 [0.91–1.07] | 4142.58 → 4338.53 | 4881.94 → 4874.39 | 43.34 → 43.34 |
+| `sixteen-extended` | 327.36 [321.36–333.31] | 327.10 [322.35–331.67] | 1.00 [1.00–1.00] | 597.86 → 584.28 | 1.02 [0.97–1.09] | 398.99 → 390.10 | 962.37 → 945.29 | 45.49 → 45.49 |
+
+Combining both orders at sixteen stages, the mean of process P99s was 1655.97 → 1713.66 µs in the short runs and 584.93 → 587.99 µs across 98304 measured connections in the extended runs. The extended mean was 326.28 → 327.13 µs and the six P99 block ratios were 1.00 [0.97–1.09]. The short P99 direction changed with the order. Both short runs had two high sixteen-stage P99 values six process positions apart, even though the deployment at those positions changed. Keep the short tail cost visible. These data cannot assign it to the endpoint. The separate JFR runs were too short to attribute CPU cost to individual methods.
+
+```sh
+python3 reports/local/endpoint-base/scripts/paired_transport.py reports/local/endpoint-reversed.json --base . --collect drain-late
+python3 reports/local/endpoint-base/scripts/paired_transport.py reports/local/endpoint-reversed-tail.json --base . --collect idle-tail
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-reverse-drain-late-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/endpoint-reverse-idle-tail-2027-01-01/paired.json
+```
+
+One-stage sessions were slower in both short runs. To check the warmup effect, the same compiled client and JARs ran the one-stage case directly with `drain-tail`, 512 warmups and 4096 samples per JVM. The six rows follow alternating ABBA and BAAB blocks. Each arrow compares averages for two JVMs per side. Across all 24 JVMs the means were 346.25 → 331.39 µs, block ratios 1.05 [0.96–1.20], mean process P99 742.24 → 608.80 µs. The medians of process means were 336.40 → 334.46 µs and maxima 450.94 → 345.71 µs. All processes are retained.
+
+| Block | Full µs | A/B | Pong µs | P50 µs | P99 µs | CPU µs | KiB/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 323.32 → 319.68 | 1.01 | 227.15 → 226.49 | 296.27 → 294.12 | 589.50 → 573.29 | 905.05 → 910.33 | 43.06 → 43.08 |
+| 2 | 395.03 → 327.86 | 1.20 | 269.97 → 231.89 | 338.21 → 298.88 | 1049.19 → 627.65 | 1037.78 → 941.62 | 42.98 → 43.08 |
+| 3 | 336.07 → 322.53 | 1.04 | 238.14 → 225.53 | 305.62 → 292.65 | 637.31 → 617.50 | 943.48 → 908.60 | 43.07 → 43.07 |
+| 4 | 328.65 → 341.04 | 0.96 | 234.16 → 241.21 | 299.48 → 311.23 | 578.27 → 635.35 | 934.99 → 953.55 | 43.06 → 43.07 |
+| 5 | 347.98 → 338.62 | 1.03 | 241.18 → 237.62 | 312.90 → 309.98 | 796.67 → 603.10 | 964.98 → 983.08 | 43.06 → 43.09 |
+| 6 | 346.44 → 338.60 | 1.02 | 242.96 → 241.26 | 305.08 → 305.00 | 802.50 → 595.92 | 950.31 → 972.11 | 42.98 → 43.08 |
+
+```sh
+probe=reports/local/endpoint-client
+mkdir -p "$probe"
+jar=ominicat-server/target/ominicat-server.jar
+javac --release 17 -cp "$jar" -d "$probe" \
+  validation/transport/SessionRoundTrip.java validation/transport/TransportTrial.java \
+  ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java
+for side in A B B A B A A B A B B A B A A B A B B A B A A B; do
+  build=.
+  if [ "$side" = A ]; then build=reports/local/endpoint-base; fi
+  java -Xms512m -Xmx512m -cp "$build/$jar:$probe" io.ominicat.server.SessionRoundTrip one drain-tail
+done
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
