@@ -33,6 +33,10 @@ ARCHIVES = {
     'pcm-replies': 'pcm-replies-2027-01-01',
     'pcm-replies-off': 'pcm-replies-off-2027-01-01',
     'long-replies': 'long-replies-2027-01-01',
+    'group-text': 'group-text-2027-01-01',
+    'group-pcm': 'group-pcm-2027-01-01',
+    'group-reset': 'group-reset-2027-01-01',
+    'shared-loop': 'shared-loop-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -143,6 +147,26 @@ class TransportEvidenceTest(unittest.TestCase):
             self.assertEqual(control['compiled'], data['compiled'])
             self.assertEqual(control['hashes'], data['hashes'])
         self.assertEqual(trial.WORKLOADS['pcm-replies']['cases'], trial.WORKLOADS['pcm-replies-off']['cases'])
+
+    def test_cross_connection_pressure_uses_the_same_servers_as_text_audio_and_reset(self):
+        for key in ('shared-loop', 'group-text'):
+            self.assertEqual(self.matrix_metadata(key), self.matrix_metadata(key, key + '-repeat-2027-01-01'))
+        shared = self.matrix_metadata('shared-loop')
+        a, b = (shared['hashes'][side] for side in 'AB')
+        self.assertEqual(a, self.matrix_metadata('pcm-replies')['hashes']['B'])
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WebSocketWrites.java'},
+                         {k for k in a if a[k] != b[k]})
+        for name in ('group-text', 'group-pcm', 'group-reset'):
+            control = self.matrix_metadata(name)
+            for side in 'AB':
+                self.assertEqual(control['hashes'][side], shared['hashes'][side])
+            self.assertEqual(control['compiled']['TransportTrial.class'], shared['compiled']['TransportTrial.class'])
+        cases = trial.WORKLOADS['shared-loop']['cases']
+        for placement in ('same', 'other'):
+            self.assertEqual(1, cases[placement + '-stalled'])
+            for length in (64, 128, 256):
+                self.assertEqual(length + 1, cases[f'{placement}-{length}'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')

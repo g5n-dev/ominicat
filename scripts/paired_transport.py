@@ -157,6 +157,17 @@ WORKLOADS['pcm-replies'] = dict(WORKLOADS['burst-timed'], cases={
 WORKLOADS['pcm-replies-off'] = dict(WORKLOADS['pcm-replies'], flags=['writes', 'A'])
 WORKLOADS['long-replies'] = dict(WORKLOADS['burst-timed'], cases={
     'text-32': 32, 'sixty-four': 64, 'text-96': 96, 'text-128': 128, 'text-256': 256})
+# Same 10 s write policy on both builds. The bulk echo precedes the
+# short request. Only replies still to be verified enter the timed count.
+WORKLOADS['group-text'] = dict(WORKLOADS['reply-timed'], cases={
+    'one': 1, 'four': 4, 'sixteen': 16, **WORKLOADS['long-replies']['cases']})
+WORKLOADS['group-pcm'] = dict(WORKLOADS['reply-timed'], cases=WORKLOADS['pcm-replies']['cases'])
+WORKLOADS['group-reset'] = dict(WORKLOADS['reply-reset'])
+WORKLOADS['shared-loop'] = dict(
+    WORKLOADS['reply-timed'], fixture='SharedLoopRoundTrip', flags=[],
+    classes=['SharedLoopRoundTrip$1.class', 'RawWebSocketClient.class', 'RawWebSocketClient$Message.class'],
+    cases={'alone': 1, 'same-64': 65, 'other-64': 65, 'same-128': 129, 'other-128': 129,
+           'same-256': 257, 'other-256': 257, 'same-stalled': 1, 'other-stalled': 1})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

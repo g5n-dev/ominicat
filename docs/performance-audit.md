@@ -4078,6 +4078,97 @@ python3 scripts/paired_transport.py reports/local/long-replies.json --base repor
 python3 scripts/paired_transport.py reports/performance-audit/long-replies-2027-01-01/paired.json
 ```
 
+## Sharing a channel thread during long bursts
+
+At `d86f80c` (A), a worker that filled a 32-frame task before the channel thread took it had to send every additional reply individually until the task detached. B submits up to eight separate tasks of at most 32 frames each. The combined limit stays at 16 KiB. Each leading frame, every eight subsequent frames and the tail flush immediately. Large writes and interrupt acknowledgements still seal the handoff. The worker can only append to the newest task and the channel thread detaches it under the same lock. Once detached, no subsequent worker can add to it. No deadline or output capacity setting changes.
+
+[Text](../reports/performance-audit/group-text-2027-01-01/paired.json) measures through the unique echo and then the full burst, counting the echo. [PCM](../reports/performance-audit/group-pcm-2027-01-01/paired.json) requires the first verified positioned audio frame following the echo, with the same 16 and 24 kHz formats as the preceding study. [Interrupt](../reports/performance-audit/group-reset-2027-01-01/paired.json) measures through the first acknowledgement and then the replacement with identical reset settings. All sessions use real loopback WebSockets and synthetic input.
+
+[Competing sockets](../reports/performance-audit/shared-loop-2027-01-01/paired.json) opens five sockets and checks the actual Netty event loop identities. `alone` has no competing request. For `same` or `other`, a second client on the same or a different loop receives its unique echo without reading ahead. Only then does timing start for a short request. First measures through that short echo, complete includes reading and verifying all remaining frames on the busy connection, in order. The number is the count after the bulk echo. Some or all may already have been written when the short request reaches the server. CPU and allocation also include preparing the competing request. For `stalled`, one 1 MiB text payload stays outstanding before and after the short request series with a 4 KiB requested send buffer and a 1 KiB requested receive buffer. Afterward the client reads and verifies that message. Every connection checks `end`, close `1000` and final resource release. Text, PCM and competing tests use a 10 s write limit.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, 512 MiB fixed heap. Per case run ABBA, BAAB, ABBA with fresh JVMs, 768 warmups and 2048 measurements each (1024 and 4096 for interrupt). The tables report means of six JVMs per side including the mean of process P99s, and the mean and range of the three block ratios. CPU and allocation include clients and server. Archives include per-process results, fixture, source and JAR hashes.
+
+| Case | First µs A → B | First P99 µs A → B | First A/B [range] | Complete µs A → B | Complete P99 µs A → B | Complete A/B [range] | CPU µs A → B | B per input A → B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `text/one` | 55.94 → 55.71 | 127.74 → 123.35 | 1.00 [0.99–1.02] | 55.94 → 55.71 | 127.74 → 123.35 | 1.00 [0.99–1.02] | 205.93 → 203.28 | 552.77 → 558.80 |
+| `text/four` | 55.37 → 54.34 | 109.91 → 106.14 | 1.02 [1.00–1.03] | 57.42 → 56.20 | 121.10 → 115.69 | 1.02 [1.00–1.04] | 236.46 → 231.94 | 1174.44 → 1194.45 |
+| `text/sixteen` | 55.30 → 56.63 | 118.80 → 121.20 | 0.98 [0.92–1.01] | 68.33 → 70.59 | 150.47 → 151.18 | 0.97 [0.95–0.99] | 290.22 → 301.30 | 3652.05 → 3737.55 |
+| `text/text-32` | 54.33 → 53.02 | 113.29 → 108.53 | 1.02 [1.01–1.05] | 81.70 → 79.35 | 156.49 → 158.59 | 1.03 [0.99–1.09] | 357.06 → 346.71 | 6955.08 → 7124.22 |
+| `text/sixty-four` | 47.91 → 49.91 | 108.22 → 111.61 | 0.96 [0.94–0.98] | 126.69 → 102.19 | 270.14 → 181.28 | 1.24 [1.23–1.26] | 516.42 → 448.44 | 13563.51 → 13889.54 |
+| `text/text-96` | 50.45 → 49.94 | 105.10 → 112.34 | 1.01 [1.00–1.02] | 189.03 → 123.02 | 370.04 → 205.92 | 1.54 [1.52–1.55] | 535.86 → 473.89 | 20319.63 → 20674.15 |
+| `text/text-128` | 51.46 → 50.39 | 106.35 → 101.58 | 1.02 [1.00–1.06] | 284.44 → 146.02 | 508.14 → 235.70 | 1.95 [1.85–2.06] | 572.82 → 423.43 | 27079.27 → 27441.05 |
+| `text/text-256` | 53.00 → 55.28 | 92.08 → 101.02 | 0.96 [0.94–0.97] | 638.01 → 256.20 | 951.22 → 343.67 | 2.49 [2.46–2.52] | 1135.68 → 520.87 | 54097.25 → 54574.64 |
+| `pcm-16k` | 66.96 → 64.11 | 141.92 → 132.79 | 1.04 [0.99–1.08] | 93.29 → 89.82 | 185.85 → 175.74 | 1.04 [0.99–1.07] | 421.42 → 406.69 | 33648.72 → 33726.26 |
+| `pcm-1` | 62.81 → 63.47 | 129.34 → 132.59 | 0.99 [0.98–1.00] | 62.97 → 63.64 | 129.53 → 132.78 | 0.99 [0.98–1.00] | 263.84 → 267.40 | 3114.49 → 3129.71 |
+| `pcm-4` | 63.74 → 63.94 | 138.08 → 137.01 | 1.00 [0.99–1.01] | 73.57 → 73.61 | 156.11 → 150.30 | 1.00 [0.98–1.01] | 316.27 → 316.08 | 10879.42 → 10891.32 |
+| `pcm-16` | 66.91 → 66.27 | 154.54 → 143.53 | 1.01 [0.98–1.03] | 101.36 → 100.49 | 212.20 → 201.85 | 1.01 [0.98–1.02] | 463.70 → 460.14 | 41831.56 → 41977.60 |
+| `pcm-32` | 68.09 → 66.63 | 163.88 → 153.94 | 1.02 [0.97–1.10] | 139.03 → 138.36 | 276.88 → 266.19 | 1.00 [0.99–1.02] | 648.36 → 645.88 | 82248.02 → 82213.23 |
+| `reset/disabled` | 46.53 → 46.65 | 89.17 → 86.40 | 1.00 [0.98–1.01] | 60.28 → 59.65 | 118.90 → 113.86 | 1.01 [0.99–1.03] | 246.15 → 240.39 | 1345.39 → 1361.07 |
+| `reset/one` | 46.67 → 47.80 | 90.17 → 89.23 | 0.98 [0.97–0.98] | 60.46 → 61.51 | 117.92 → 117.57 | 0.98 [0.98–0.99] | 244.45 → 252.13 | 1482.66 → 1499.04 |
+| `reset/sixteen` | 46.96 → 47.71 | 86.63 → 89.99 | 0.98 [0.97–1.00] | 60.53 → 62.10 | 114.25 → 118.44 | 0.97 [0.97–0.99] | 246.81 → 247.23 | 2012.23 → 2026.65 |
+| `reset/cancel` | 47.15 → 47.96 | 87.73 → 90.28 | 0.98 [0.98–0.99] | 61.66 → 62.65 | 117.95 → 121.12 | 0.98 [0.97–1.00] | 250.08 → 249.49 | 1521.95 → 1538.86 |
+| `reset/repeated` | 53.56 → 53.11 | 111.29 → 113.69 | 1.01 [0.92–1.07] | 95.01 → 94.26 | 169.97 → 172.88 | 1.01 [0.95–1.04] | 374.16 → 360.40 | 3336.06 → 3419.54 |
+| `alone` | 53.44 → 54.61 | 121.25 → 132.85 | 0.98 [0.92–1.03] | 53.44 → 54.61 | 121.25 → 132.85 | 0.98 [0.92–1.03] | 201.58 → 208.01 | 757.09 → 762.63 |
+| `same-64` | 89.05 → 69.28 | 185.45 → 131.46 | 1.29 [1.26–1.31] | 91.86 → 72.07 | 189.26 → 136.00 | 1.27 [1.25–1.30] | 487.18 → 451.29 | 14754.63 → 15077.09 |
+| `other-64` | 55.34 → 54.65 | 127.01 → 114.33 | 1.01 [1.00–1.02] | 77.26 → 61.03 | 188.62 → 127.14 | 1.27 [1.24–1.29] | 517.52 → 464.49 | 14755.05 → 15077.23 |
+| `same-128` | 184.91 → 102.29 | 284.08 → 175.55 | 1.81 [1.81–1.81] | 189.21 → 106.31 | 289.21 → 182.27 | 1.78 [1.78–1.78] | 464.52 → 417.93 | 28252.64 → 28630.43 |
+| `other-128` | 56.46 → 58.88 | 107.45 → 134.15 | 0.96 [0.90–1.01] | 231.45 → 97.41 | 411.63 → 174.70 | 2.38 [2.28–2.48] | 547.38 → 438.55 | 28268.57 → 28611.36 |
+| `same-256` | 492.92 → 187.01 | 619.95 → 269.74 | 2.64 [2.58–2.68] | 499.78 → 194.29 | 628.42 → 281.80 | 2.57 [2.51–2.61] | 712.65 → 469.15 | 55275.67 → 55753.79 |
+| `other-256` | 60.73 → 60.97 | 120.10 → 130.19 | 1.00 [0.96–1.05] | 620.80 → 207.44 | 913.58 → 288.28 | 2.99 [2.94–3.08] | 1204.75 → 577.87 | 55265.95 → 55730.77 |
+| `same-stalled` | 52.08 → 52.11 | 129.35 → 117.43 | 1.00 [0.97–1.03] | 52.08 → 52.11 | 129.35 → 117.43 | 1.00 [0.97–1.03] | 197.62 → 196.87 | 759.69 → 764.80 |
+| `other-stalled` | 51.04 → 51.98 | 114.96 → 115.50 | 0.98 [0.95–1.01] | 51.04 → 51.98 | 114.96 → 115.50 | 0.98 [0.95–1.01] | 193.09 → 197.97 | 758.58 → 769.37 |
+
+To check first-response tails, repeat all [competing sockets](../reports/performance-audit/shared-loop-repeat-2027-01-01/paired.json) and [text](../reports/performance-audit/group-text-repeat-2027-01-01/paired.json) rows in 204 additional JVMs with matching source, class, artifact, JVM and host metadata. The first two columns compare first-response P99 in the two series. Other columns refer to the repeat. P99 ratios show the range across the same three paired blocks.
+
+| Case | Original first P99 µs | Repeat first P99 µs | P99 A/B [range] | First µs | Complete µs | Complete A/B [range] | B per input |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alone` | 121.25 → 132.85 | 113.07 → 116.38 | 0.97 [0.92–1.00] | 52.12 → 52.73 | 52.12 → 52.73 | 0.99 [0.96–1.02] | 759.21 → 763.61 |
+| `same-64` | 185.45 → 131.46 | 181.56 → 135.21 | 1.34 [1.28–1.40] | 90.64 → 70.30 | 93.48 → 73.08 | 1.28 [1.24–1.30] | 14738.76 → 15070.60 |
+| `other-64` | 127.01 → 114.33 | 125.97 → 122.17 | 1.04 [0.91–1.15] | 56.32 → 58.70 | 79.44 → 66.12 | 1.21 [1.09–1.31] | 14757.55 → 15065.74 |
+| `same-128` | 284.08 → 175.55 | 277.91 → 172.20 | 1.61 [1.59–1.64] | 183.06 → 102.20 | 187.42 → 106.24 | 1.76 [1.76–1.77] | 28257.64 → 28622.87 |
+| `other-128` | 107.45 → 134.15 | 105.51 → 125.42 | 0.84 [0.81–0.89] | 56.46 → 57.25 | 232.68 → 95.84 | 2.43 [2.42–2.44] | 28259.91 → 28636.36 |
+| `same-256` | 619.95 → 269.74 | 674.85 → 261.09 | 2.58 [2.40–2.93] | 491.14 → 186.92 | 498.27 → 193.91 | 2.57 [2.55–2.61] | 55276.42 → 55753.82 |
+| `other-256` | 120.10 → 130.19 | 102.33 → 126.93 | 0.81 [0.75–0.85] | 59.64 → 60.61 | 623.57 → 206.05 | 3.03 [2.95–3.07] | 55276.50 → 55718.26 |
+| `same-stalled` | 129.35 → 117.43 | 111.22 → 148.87 | 0.81 [0.53–0.96] | 51.93 → 55.05 | 51.93 → 55.05 | 0.95 [0.84–1.02] | 761.83 → 763.57 |
+| `other-stalled` | 114.96 → 115.50 | 116.31 → 115.25 | 1.01 [0.98–1.05] | 51.63 → 51.93 | 51.63 → 51.93 | 0.99 [0.98–1.02] | 757.68 → 766.53 |
+| `one` | 127.74 → 123.35 | 126.78 → 121.06 | 1.05 [1.00–1.11] | 55.92 → 55.96 | 55.92 → 55.96 | 1.00 [0.98–1.02] | 553.33 → 556.49 |
+| `four` | 109.91 → 106.14 | 104.17 → 111.27 | 0.94 [0.88–1.01] | 55.16 → 56.03 | 56.98 → 58.04 | 0.98 [0.97–0.99] | 1173.90 → 1188.40 |
+| `sixteen` | 118.80 → 121.20 | 103.43 → 114.06 | 0.91 [0.81–0.99] | 54.33 → 56.03 | 66.72 → 67.82 | 0.99 [0.95–1.04] | 3655.89 → 3738.02 |
+| `text-32` | 113.29 → 108.53 | 109.47 → 109.30 | 1.00 [0.97–1.05] | 53.53 → 53.50 | 80.19 → 81.13 | 0.99 [0.96–1.03] | 6955.13 → 7121.72 |
+| `sixty-four` | 108.22 → 111.61 | 107.78 → 114.53 | 0.94 [0.88–1.01] | 47.65 → 50.84 | 127.04 → 103.57 | 1.23 [1.17–1.26] | 13569.99 → 13892.81 |
+| `text-96` | 105.10 → 112.34 | 98.50 → 121.13 | 0.81 [0.76–0.86] | 49.89 → 50.66 | 183.92 → 125.02 | 1.47 [1.45–1.49] | 20323.18 → 20656.22 |
+| `text-128` | 106.35 → 101.58 | 98.71 → 102.75 | 0.96 [0.93–1.03] | 50.68 → 50.19 | 278.38 → 144.82 | 1.92 [1.91–1.93] | 27086.20 → 27438.32 |
+| `text-256` | 92.08 → 101.02 | 89.96 → 98.47 | 0.91 [0.89–0.94] | 52.78 → 54.58 | 640.22 → 256.82 | 2.49 [2.49–2.50] | 54083.67 → 54581.13 |
+
+The 256-frame text burst finished 2.49× faster in both series, with about 54% less process CPU in the first and about 0.9% more allocation. Its first echo P99 rose by about 9 µs each time. The one-frame mean stayed within 1%, while sixteen frames took 3.3% and 1.6% longer. PCM completion changed by less than 4%. With a single timed interrupt the replacement took an extra 1.05 µs and about 16 more bytes, including a separate acknowledgement task.
+
+At 256 replies the short request sharing a loop took about 187 µs instead of 492 µs in both series. Its P99 fell by more than half. A short request on a different loop had nearly unchanged mean latency, but P99 rose for both 128 and 256. At 128 it rose by 26.70 and 19.91 µs. The stalled connection control on the same loop had a higher P99 only on repeat. These are closed-loop exchanges. Completing the preceding burst sooner also increases the rate of the next requests. Compare again with a fixed minimum start interval before inferring the effect at the same load.
+
+Separate JFR recordings for the competing 256-frame case on one loop include startup, 768 warmup and 2048 measured exchanges with both peers in one process. The table lists the leading CPU leaf with its sample count, the largest allocation weight by class and the GC count and total pause. CPU sample counts are too small to rank code paths.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `same-256` | A | `VarHandleReferences$Array.getAndSet` (1) | `byte[]` | 3 | 6.04 |
+| `same-256` | B | `InternalThreadLocalMap.get` (2) | `byte[]` | 3 | 6.31 |
+
+```sh
+git worktree add --detach reports/local/before-groups d86f80ce42350ebf055e35acc6729086882227c2
+(cd reports/local/before-groups && ./mvnw -B -ntp -DskipTests package)
+./mvnw -B -ntp -DskipTests package
+python3 scripts/paired_transport.py reports/local/group-text.json --base reports/local/before-groups --collect group-text
+python3 scripts/paired_transport.py reports/performance-audit/group-text-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/group-pcm.json --base reports/local/before-groups --collect group-pcm
+python3 scripts/paired_transport.py reports/performance-audit/group-pcm-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/group-reset.json --base reports/local/before-groups --collect group-reset
+python3 scripts/paired_transport.py reports/performance-audit/group-reset-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/shared-loop.json --base reports/local/before-groups --collect shared-loop
+python3 scripts/paired_transport.py reports/performance-audit/shared-loop-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/shared-loop-repeat.json --base reports/local/before-groups --collect shared-loop
+python3 scripts/paired_transport.py reports/performance-audit/shared-loop-repeat-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/local/group-text-repeat.json --base reports/local/before-groups --collect group-text
+python3 scripts/paired_transport.py reports/performance-audit/group-text-repeat-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -8,10 +8,11 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import java.util.concurrent.RejectedExecutionException;
 
 /** Hand off reserved frames to the channel thread. Submissions are ordered by the session output lock. */
-final class WebSocketWrites implements Runnable {
+final class WebSocketWrites {
     enum OutputKind { CONTROL, PIPELINE, INTERRUPT_ACK }
 
-    private static final int MAX_FRAMES = 32;
+    private static final int MAX_FRAMES = 256;
+    private static final int GROUP_SIZE = 32;
     private static final int MAX_BYTES = 16 * 1024;
     static final int FLUSH_INTERVAL = 8;
 
@@ -19,7 +20,7 @@ final class WebSocketWrites implements Runnable {
     private final ServerCapacity.Session admission;
     private final ActivitySession activity;
     private final Runnable failed;
-    private Delivery first, last;
+    private Delivery latestGroup, last;
     private int reserved;
     private int size;
 
@@ -38,7 +39,7 @@ final class WebSocketWrites implements Runnable {
                 // Never let a replacement join an earlier group. Enqueue the
                 // acknowledgment after every worker task already submitted.
                 seal();
-                channel.eventLoop().execute(delivery);
+                channel.eventLoop().execute(delivery::acknowledge);
                 return;
             }
         } catch (RejectedExecutionException stopping) {
@@ -50,8 +51,8 @@ final class WebSocketWrites implements Runnable {
     }
 
     private synchronized boolean offer(Delivery delivery) {
-        // Once full, continue through Netty's usual task queue and watermarks.
-        // No more appends until the channel thread detaches the whole group.
+        // Bound the entire handoff, including all tasks already enqueued.
+        // Use the normal Netty queue and watermarks after reaching either cap.
         if (size == MAX_FRAMES) return false;
         if (delivery.bytes > MAX_BYTES - reserved) {
             // A large frame follows the group through the normal Netty path.
@@ -59,9 +60,9 @@ final class WebSocketWrites implements Runnable {
             seal();
             return false;
         }
-        if (first == null) {
-            channel.eventLoop().execute(this);
-            first = delivery;
+        if (size % GROUP_SIZE == 0) {
+            channel.eventLoop().execute(delivery);
+            latestGroup = delivery;
         } else last.next = delivery;
         last = delivery;
         reserved += delivery.bytes;
@@ -70,16 +71,18 @@ final class WebSocketWrites implements Runnable {
     }
 
     private synchronized void seal() {
-        if (first != null) size = MAX_FRAMES;
+        if (latestGroup != null) size = MAX_FRAMES;
     }
 
-    @Override public void run() {
-        Delivery delivery;
+    private void drain(Delivery delivery) {
         synchronized (this) {
-            delivery = first;
-            first = last = null;
-            size = 0;
-            reserved = 0;
+            // The task queue is FIFO. Earlier groups are sealed and count
+            // against both limits until the last submitted group detaches.
+            if (latestGroup == delivery) {
+                latestGroup = last = null;
+                size = 0;
+                reserved = 0;
+            }
         }
         // No callback while holding the handoff monitor. Flush the leading
         // frame immediately, then every eight frames and the tail. Never wait
@@ -112,7 +115,9 @@ final class WebSocketWrites implements Runnable {
             this.description = description;
         }
 
-        @Override public void run() {
+        @Override public void run() { drain(this); }
+
+        void acknowledge() {
             if (channel.isActive()) write(true);
             else discard("closed");
         }

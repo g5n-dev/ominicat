@@ -7,12 +7,14 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelPromise;
+import io.netty.channel.EventLoop;
 import io.netty.channel.group.ChannelGroup;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.ominicat.core.Frame;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -28,12 +30,12 @@ class BurstOrderTest {
     private static final String END = "{\"type\":\"end\"}";
     private static final OminiCatServer.Resources EMPTY = new OminiCatServer.Resources(0, 0, 0, 0, 0);
 
-    @ParameterizedTest @ValueSource(ints = {5, 7, 96})
+    @ParameterizedTest @ValueSource(ints = {5, 7, 96, 264})
     void orderedAckSeparatesTwoBurstsBeforeTheLoopCanWrite(int count) throws Exception {
         exercise(count, false);
     }
 
-    @ParameterizedTest @ValueSource(ints = {5, 7, 96})
+    @ParameterizedTest @ValueSource(ints = {5, 7, 96, 264})
     void socketLossBeforeTheFirstWriteReleasesEveryReservation(int count) throws Exception {
         exercise(count, true);
     }
@@ -44,6 +46,9 @@ class BurstOrderTest {
         var old = new CountDownLatch(1);
         var fresh = new CountDownLatch(1);
         var end = new CountDownLatch(1);
+        var flushed = new CopyOnWriteArrayList<Integer>();
+        var markers = new CopyOnWriteArrayList<Integer>();
+        var loop = new CompletableFuture<EventLoop>();
         var expected = new ArrayList<String>();
         for (int i = 0; i < count; i++) expected.add(text(value("old", i, count)));
         expected.add(RESET);
@@ -51,7 +56,13 @@ class BurstOrderTest {
         expected.add(END);
         try (var server = ServerAdversarialTest.server(config, () -> (frame, next) -> {
             if (frame instanceof Frame.Text input) {
-                for (int i = 0; i < count; i++) next.accept(new Frame.Text(value(input.text(), i, count)));
+                for (int i = 0; i < count; i++) {
+                    next.accept(new Frame.Text(value(input.text(), i, count)));
+                    if (count == 264 && input.text().equals("old") && (i + 1) % 32 == 0) {
+                        // A queued task must keep its place between successive groups.
+                        loop.join().execute(() -> markers.add(flushed.stream().mapToInt(Integer::intValue).sum()));
+                    }
+                }
                 (input.text().equals("old") ? old : fresh).countDown();
             } else {
                 next.accept(frame);
@@ -59,13 +70,13 @@ class BurstOrderTest {
             }
         }).start()) {
             var pending = new CompletableFuture<Long>();
-            var flushed = new CopyOnWriteArrayList<Integer>();
             try (var client = new RawWebSocketClient(server.port())) {
                 assertEquals(101, client.status);
                 // The raw peer defaults to a 1 KiB window for deliberate stalls.
                 // The ordering case must drain both large replies promptly.
                 if (!disconnect) client.socket.setReceiveBufferSize(65536);
                 Channel connection = channel(server);
+                loop.complete(connection.eventLoop());
                 connection.eventLoop().submit(() -> connection.pipeline().addBefore("websocket-session", "gate",
                         new ChannelDuplexHandler() {
                             private final ArrayDeque<TextWebSocketFrame> inputs = new ArrayDeque<>();
@@ -125,11 +136,19 @@ class BurstOrderTest {
                     var prefix = switch (count) {
                         case 5 -> List.of(1, 4);
                         case 7 -> List.of(1, 2, 1);
-                        case 96 -> List.of(1, 8, 8, 8, 7, 1);
+                        case 96, 264 -> List.of(1, 8, 8, 8, 7, 1);
                         default -> throw new AssertionError(count);
                     };
                     assertEquals(prefix, flushed.subList(0, prefix.size()));
                     assertEquals(expected.size(), flushed.stream().mapToInt(Integer::intValue).sum());
+                    if (count == 264) {
+                        assertEquals(List.of(32, 64, 96, 128, 160, 192, 224, 256), markers);
+                        for (int n = 0; n < 40; n += 5) {
+                            assertEquals(List.of(1, 8, 8, 8, 7), flushed.subList(n, n + 5));
+                        }
+                        // After eight groups the final eight take the usual Netty path.
+                        assertEquals(Collections.nCopies(8, 1), flushed.subList(40, 48));
+                    }
                 }
             }
             long until = System.nanoTime() + SECONDS.toNanos(3);
