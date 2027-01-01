@@ -561,6 +561,12 @@ Java 17 coverage and SBOM passed 788 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 791 tests with 512 stress seeds. Java 21 passed 32 focused tests. Checks include repeated boundaries, changed counts, duplicate and contradictory transcripts, rejected restore, close, custom callbacks and rule sets above the index limit.
 
+## Evidence in a moving window
+
+[Evidence in a moving window](performance-audit.md#evidence-in-a-moving-window) reuses surviving excerpts across reports. Regression tests compare against full evaluation over 3500 commits, sparse evaluation boundaries, reused IDs, wraparound and supplementary characters. A separate retention test checks collection of an expired excerpt before the next report. Across 108 JMH forks, eight matching phrases at 256 turns measured 2.45× [2.44–2.47] with 6484 → 1952 B/op. With long excerpts at 10000 turns the result was 6.09× [6.03–6.12] with 29138 → 3360 B/op. The largest mean increase was 0.4% for `repeat-wide-256`.
+
+Java 17 coverage and SBOM passed 794 tests with 512 seeds. Java 21 passed 35 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

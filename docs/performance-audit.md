@@ -2939,6 +2939,34 @@ python3 scripts/paired_workload.py reports/local/reports.json --base reports/loc
 python3 scripts/paired_workload.py reports/performance-audit/evaluation-reports-2027-01-01/paired.json
 ```
 
+## Evidence in a moving window
+
+`EvaluationProbe` adds a final transcript to a full alternating window, evicts one turn and requests an evaluation. Each operation checks scores, speaker metrics, order, the earliest eight matching citations and their complete fields, plus the turn boundary. The ordinary cases use three built-ins. Dense cases have eight matching phrases. The excerpt cases add 4096 characters before each target sentence, requiring clipped quotes with a 60-character lead-in. The wide cases use 66 rules including 64 absent phrases. The repeat control has no input change. All comparisons exclude transport and initial indexing.
+
+Baseline `05f3c75` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/moving-excerpts-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `turn-256` | 816.47 [759.18–876.41] | 437.81 [408.48–468.08] | 1.87× [1.69–2.11] | 2144.01 → 903.34 |
+| `turn-10000` | 997.72 [924.74–1063.31] | 483.82 [471.95–498.55] | 2.06× [2.03–2.10] | 2164.01 → 917.01 |
+| `dense-256` | 2796.04 [2756.30–2840.65] | 1139.10 [1107.69–1176.96] | 2.45× [2.44–2.47] | 6483.77 → 1952.01 |
+| `dense-10000` | 2922.09 [2852.21–2956.60] | 1149.60 [1074.51–1225.16] | 2.55× [2.44–2.63] | 6483.42 → 1969.35 |
+| `wide-256` | 2409.99 [2370.39–2460.21] | 2131.35 [2111.21–2147.20] | 1.13× [1.12–1.15] | 2868.80 → 1623.65 |
+| `wide-10000` | 2556.47 [2486.51–2670.16] | 2300.88 [2266.21–2331.47] | 1.11× [1.09–1.13] | 2874.97 → 1623.19 |
+| `excerpt-256` | 31453.94 [31074.17–31830.48] | 5400.63 [5276.25–5552.67] | 5.82× [5.80–5.86] | 29162.91 → 3360.07 |
+| `excerpt-10000` | 32611.18 [31574.48–33472.37] | 5356.22 [5224.89–5452.93] | 6.09× [6.03–6.12] | 29138.46 → 3360.06 |
+| `repeat-wide-256` | 467.26 [463.56–470.09] | 469.12 [463.16–474.30] | 1.00× [0.99–1.00] | 0.01 → 0.01 |
+
+Each indexed rule keeps at most eight immutable excerpts in commit order. When their source leaves the bounded window, the rule drops the corresponding reference immediately. It resumes after the last surviving slot when a report needs more evidence. Replacement or closure drops the index. The rule can also reuse its last immutable result if the evidence and required counts are unchanged. At 256 and 10000 turns the three-rule case measured 1.87× [1.69–2.11] and 2.06× [2.03–2.10]. Dense matches measured 2.45× [2.44–2.47] and 2.55× [2.44–2.63] with 6484 → 1952 B/op in the smaller window. Long quotes measured 5.82× [5.80–5.86] and 6.09× [6.03–6.12], allocating 29138 → 3360 B/op at 10000 turns. The wide cases measured 1.13× [1.12–1.15] and 1.11× [1.09–1.13]. The unchanged control measured 1.00× [0.99–1.00]. The largest mean increase was 0.4% for `repeat-wide-256`. Separate full-process JFR recordings for `excerpt-256` included startup, two 1 s warmups and three 1 s measurements. The ASCII suffix comparison led CPU leaf samples on both sides (331 → 247), followed by the result oracle (10 → 52). Byte arrays led allocation weights in A, strings in B. GC went from 16 collections and 18.7 ms of pauses to 11 and 13.5 ms. Use the JMH table to compare per-operation allocation because the faster fork completed more turns.
+
+```sh
+git worktree add --detach reports/local/excerpts-base 05f3c758b398f08c31d1b1bb08364fd8569cf344
+(cd reports/local/excerpts-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/excerpts.json --base reports/local/excerpts-base --collect excerpts
+python3 scripts/paired_workload.py reports/performance-audit/moving-excerpts-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

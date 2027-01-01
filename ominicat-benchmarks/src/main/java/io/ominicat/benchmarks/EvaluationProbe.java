@@ -9,7 +9,9 @@ import io.ominicat.conversation.RuleResult;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -32,7 +34,8 @@ public class EvaluationProbe implements FrameSink {
     private static final String STATEMENT = "Hello, I can check the order and confirm pickup today.";
     private static final String OTHER = "This is a secret customer request.";
     @Param({"early", "late", "absent", "missing", "ratio", "turn-256", "turn-10000", "dense-10000", "repeat-10000",
-            "wide-256", "wide-10000", "repeat-wide-256", "repeat-wide-10000"})
+            "wide-256", "wide-10000", "repeat-wide-256", "repeat-wide-10000", "dense-256",
+            "excerpt-256", "excerpt-10000"})
     public String scenario;
 
     private ConversationEvaluatorProcessor processor;
@@ -42,6 +45,8 @@ public class EvaluationProbe implements FrameSink {
     private long next;
     private boolean dense, repeat, late, missing;
     private String[] wideRuleIds;
+    private final Map<String, List<String>> expectedExcerpts = new HashMap<>();
+    private String question = QUESTION, statement = STATEMENT;
     private Frame expected;
     private EvaluationFrame evaluation;
 
@@ -49,7 +54,14 @@ public class EvaluationProbe implements FrameSink {
         DeploymentProbe.verify(EvaluationProbe.class, ConversationEvaluatorProcessor.class);
         int n = scenario.endsWith("-256") ? 256 : 10_000;
         ring = new Frame.Transcript[n];
-        dense = scenario.equals("dense-10000");
+        boolean excerpt = scenario.startsWith("excerpt-");
+        dense = scenario.startsWith("dense-") || excerpt;
+        if (excerpt) {
+            String padding = "x".repeat(4096);
+            question = padding + QUESTION;
+            statement = padding + STATEMENT;
+            expect("order");
+        }
         late = scenario.equals("late");
         missing = scenario.equals("missing");
         repeat = scenario.startsWith("repeat-");
@@ -58,6 +70,7 @@ public class EvaluationProbe implements FrameSink {
         if (dense) {
             for (String word : List.of("hello", "check", "confirm", "pickup", "today", "the", "and")) {
                 rules.add(PolicyRules.requiredPhrase(word, word));
+                if (excerpt) expect(word);
             }
         } else {
             if (scenario.contains("wide-")) {
@@ -77,16 +90,26 @@ public class EvaluationProbe implements FrameSink {
             case "ratio" -> rules.get(2);
             default -> null;
         };
-        processor = new ConversationEvaluatorProcessor("agent", rules, n, 512, true, "test");
+        processor = new ConversationEvaluatorProcessor("agent", rules, n, excerpt ? 8192 : 512, true, "test");
         for (int i = 0; i < n; i++) append();
         if (rule != null) snapshot = processor.snapshot();
+    }
+
+    // Each hit is near the end, with a 60-character lead-in and a short suffix.
+    private void expect(String word) {
+        String literal = word.equals("hello") ? "Hello" : word;
+        int q = QUESTION.indexOf(literal);
+        int s = STATEMENT.indexOf(literal);
+        if (q < 0 || s < 0) throw new IllegalStateException("missing word");
+        expectedExcerpts.put(word, List.of("…" + "x".repeat(60 - q) + QUESTION,
+                "…" + "x".repeat(60 - s) + STATEMENT));
     }
 
     private void append() throws Exception {
         long i = next++;
         boolean target = (i & 1) == 0;
         String line = !target ? OTHER : late && i < ring.length - 2 ? "Waiting for service."
-                : (i & 3) == 0 ? QUESTION : STATEMENT;
+                : (i & 3) == 0 ? question : statement;
         var turn = new Frame.Transcript(line, target ? "agent" : "caller", i * 10, i * 10 + 8, true,
                 1, "s-" + i, 0, target ? "support" : "customer");
         ring[(int) (i % ring.length)] = turn;
@@ -141,7 +164,9 @@ public class EvaluationProbe implements FrameSink {
         for (int i = 0; i < count; i++) {
             var source = ring[(int) ((first + (long) i * stride) % ring.length)];
             var cited = result.evidence().get(i);
-            if (!cited.segmentId().equals(source.segmentId()) || !cited.excerpt().equals(source.text())
+            String excerpt = expectedExcerpts.isEmpty() ? source.text()
+                    : expectedExcerpts.get(result.ruleId()).get((source.startMillis() / 10 & 3) == 0 ? 0 : 1);
+            if (!cited.segmentId().equals(source.segmentId()) || !cited.excerpt().equals(excerpt)
                     || !cited.speaker().equals("agent") || !cited.role().equals("support")
                     || cited.startMillis() != source.startMillis() || cited.endMillis() != source.endMillis()) {
                 throw new IllegalStateException("incorrect evidence");

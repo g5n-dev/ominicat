@@ -43,7 +43,10 @@ final class RollingEvaluation {
     /** The processor calls this exactly once after a successful new commit. */
     void advance() {
         if (expiring != null) {
-            if (expiring.speaker().equals(target)) selected--;
+            if (expiring.speaker().equals(target)) {
+                selected--;
+                for (Matches matches : rules) matches.expire(expiring.segmentId());
+            }
             if (window.size() > 1 && !OrderedIntervals.follows(expiring, window.turn(0))) inversions--;
             if (intervals != null) intervals.remove(expiring);
             if (++head == capacity) head = 0;
@@ -90,8 +93,11 @@ final class RollingEvaluation {
     private final class Matches {
         private final PolicyRules.Indexed rule;
         private final BitSet hits = new BitSet();
-        private int noHitCount = -1;
-        private RuleResult noHitResult;
+        private List<Evidence> excerpts;
+        private int lastCited;
+        private int lastSelected;
+        private int lastCount;
+        private RuleResult cached;
 
         private Matches(PolicyRules.Indexed rule) { this.rule = rule; }
 
@@ -104,28 +110,48 @@ final class RollingEvaluation {
                 Turn turn = window.turn(i);
                 hits.set(slot, turn.speaker().equals(target) && scan.applyAsInt(turn.text()) >= 0);
             }
-            if (hits.isEmpty()) {
-                // No excerpts or turn references. Equal inputs to this built-in
-                // produce the same immutable result even across moving windows.
-                if (noHitCount != selected) {
-                    noHitResult = rule.result(selected, 0, List.of());
-                    noHitCount = selected;
-                }
-                return noHitResult;
-            }
-            List<Evidence> evidence = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
-            collect(head, capacity, scan, evidence);
-            collect(0, head, scan, evidence);
+            if (!hits.isEmpty()) fill(scan);
+            List<Evidence> evidence = excerpts == null ? List.of() : excerpts;
             int count = rule.needsAllMatches() ? hits.cardinality() : evidence.size();
-            return rule.result(selected, count, evidence);
+            if (cached == null || lastSelected != selected || lastCount != count) {
+                cached = rule.result(selected, count, evidence);
+                lastSelected = selected;
+                lastCount = count;
+            }
+            return cached;
         }
 
-        private void collect(int start, int end, ToIntFunction<String> scan, List<Evidence> evidence) {
-            if (start == end || evidence.size() == PolicyRules.MAX_EVIDENCE) return;
+        // Evidence is always a prefix of the matches in commit order. Only its
+        // first item can leave on a single eviction. Drop it even between reports.
+        private void expire(String segmentId) {
+            if (excerpts != null && !excerpts.isEmpty() && excerpts.get(0).segmentId().equals(segmentId)) {
+                excerpts.remove(0);
+                cached = null;
+            }
+        }
+
+        private void fill(ToIntFunction<String> scan) {
+            if (excerpts == null) excerpts = new ArrayList<>(PolicyRules.MAX_EVIDENCE);
+            if (excerpts.size() == PolicyRules.MAX_EVIDENCE) return;
+            // Continue after the last surviving excerpt. A wrapped second range
+            // before head contains the newest commits, in ascending slot order.
+            boolean first = excerpts.isEmpty();
+            int start = first ? head : lastCited + 1;
+            if (first || lastCited >= head) {
+                collect(start, capacity, scan);
+                start = 0;
+            }
+            collect(start, head, scan);
+        }
+
+        private void collect(int start, int end, ToIntFunction<String> scan) {
+            if (start == end || excerpts.size() == PolicyRules.MAX_EVIDENCE) return;
             for (int i = hits.nextSetBit(start); i >= 0 && i < end; i = hits.nextSetBit(i + 1)) {
                 Turn turn = window.turn(i >= head ? i - head : i + capacity - head);
-                evidence.add(Evidence.around(turn, scan.applyAsInt(turn.text())));
-                if (evidence.size() == PolicyRules.MAX_EVIDENCE) return;
+                excerpts.add(Evidence.around(turn, scan.applyAsInt(turn.text())));
+                lastCited = i;
+                cached = null;
+                if (excerpts.size() == PolicyRules.MAX_EVIDENCE) return;
             }
         }
     }

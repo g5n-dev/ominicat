@@ -44,6 +44,8 @@ With `evaluateOnTurnEnd` enabled and 1 to 129 built-in rules only, a second eval
 
 With these built-ins, unchanged input may reuse the latest immutable `EvaluationFrame`. A new commit invalidates the report. Successful restore and close release both the index and the report. Partial updates, identical duplicates and rejected changes preserve committed state. User rules run at every evaluation. See [report measurements](../docs/performance-audit.md#repeated-evaluation-reports).
 
+Each indexed built-in keeps at most eight immutable excerpts, the first matching turns still in the committed window. Eviction drops the corresponding excerpt before the next evaluation. New reports can reuse the surviving excerpts and still return immutable lists. [Moving evidence measurements](../docs/performance-audit.md#evidence-in-a-moving-window) include segment ID reuse and long quotations.
+
 Phrase searches preserve the first match under the JDK literal matcher with `CASE_INSENSITIVE` and `UNICODE_CASE`. This includes Unicode equivalents such as the Kelvin sign for K. Offsets refer to the original text. See [literal search measurements](../docs/performance-audit.md#literal-search-and-index-construction) for the first two reports after loading history.
 
 An ASCII phrase needs no compiled pattern. Its immutable scanner can be shared. The first possible position must include Unicode equivalents of i, k and s. Other ASCII initials use the earlier of the next upper and lower case positions. [Mixed-text measurements](../docs/performance-audit.md#ascii-phrases-in-mixed-text) cover both construction and evaluation.
