@@ -3,9 +3,9 @@ package io.ominicat.conversation.flow;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,7 +39,8 @@ public final class StepFlowProcessor implements Processor {
     private final String initialStep;
     private final Map<String, Step> steps;
     private final int maxRememberedSegments;
-    private final LinkedHashSet<String> committed = new LinkedHashSet<>();
+    private CommittedIds committed = new CommittedIds(List.of());
+    private Snapshot cachedSnapshot;
     private String current;
     private long revision;
     private boolean started;
@@ -61,7 +62,11 @@ public final class StepFlowProcessor implements Processor {
 
     @Override public void process(Frame frame, FrameSink next) throws Exception {
         if (frame instanceof Frame.Control control && control.signal() == Frame.Signal.START) {
-            if (!started) { started = true; enter(next); }
+            if (!started) {
+                started = true;
+                cachedSnapshot = null;
+                enter(next);
+            }
             return;
         }
         if (!(frame instanceof Frame.Transcript transcript) || !transcript.finalResult() || !transcript.role().equals(inputRole)) {
@@ -76,8 +81,9 @@ public final class StepFlowProcessor implements Processor {
             if (transition.condition().test(transcript)) { target = transition.target(); break; }
         }
         long nextRevision = target == null ? revision : Math.incrementExact(revision);
-        if (committed.size() == maxRememberedSegments) committed.remove(committed.iterator().next());
-        committed.add(transcript.segmentId());
+        committed.remember(transcript.segmentId(), maxRememberedSegments);
+        // A new committed ID changes the snapshot even if no transition matched.
+        cachedSnapshot = null;
         if (target != null) { current = target; revision = nextRevision; enter(next); }
     }
     private void enter(FrameSink next) throws Exception {
@@ -85,7 +91,14 @@ public final class StepFlowProcessor implements Processor {
         next.accept(new StepEvent(version, current, revision, step.transitions().isEmpty()));
         if (!step.prompt().isBlank()) next.accept(new Frame.Text(step.prompt()));
     }
-    public Snapshot snapshot() { return new Snapshot(version, current, revision, started, new ArrayList<>(committed)); }
+
+    public Snapshot snapshot() {
+        if (cachedSnapshot == null) {
+            cachedSnapshot = new Snapshot(version, current, revision, started, committed.snapshot());
+        }
+        return cachedSnapshot;
+    }
+
     /** Restore only a snapshot of the same definition version; no external side effects are replayed. */
     public void restore(Snapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot");
@@ -96,11 +109,41 @@ public final class StepFlowProcessor implements Processor {
         if (snapshot.revision() == 0 && !snapshot.currentStep().equals(initialStep)) {
             throw new IllegalArgumentException("zero-revision snapshot must remain at the initial step");
         }
-        var unique = new LinkedHashSet<String>();
-        for (String id : snapshot.committedSegmentIds()) { label(id, "segmentId"); if (!unique.add(id)) throw new IllegalArgumentException("duplicate snapshot segment"); }
-        current = snapshot.currentStep(); revision = snapshot.revision(); started = snapshot.started();
-        committed.clear(); committed.addAll(unique);
+        var validated = new CommittedIds(snapshot.committedSegmentIds());
+        current = snapshot.currentStep();
+        revision = snapshot.revision();
+        started = snapshot.started();
+        committed = validated;
+        cachedSnapshot = snapshot;
     }
+
+    // The index serves duplicate checks. The deque holds the same references in
+    // commit order and copies them out without walking hash table entries.
+    private static final class CommittedIds {
+        private final HashSet<String> index;
+        private final ArrayDeque<String> order;
+
+        CommittedIds(List<String> ids) {
+            index = new HashSet<>(Math.max(16, ids.size() * 4 / 3 + 1));
+            order = new ArrayDeque<>(ids.size());
+            for (String id : ids) {
+                label(id, "segmentId");
+                if (!index.add(id)) throw new IllegalArgumentException("duplicate snapshot segment");
+                order.addLast(id);
+            }
+        }
+
+        boolean contains(String id) { return index.contains(id); }
+
+        void remember(String id, int limit) {
+            if (!index.add(id)) return;
+            if (order.size() == limit) index.remove(order.removeFirst());
+            order.addLast(id);
+        }
+
+        List<String> snapshot() { return List.copyOf(order); }
+    }
+
     private static void label(String value, String name) {
         if (value == null || value.isBlank() || value.length() > 256) throw new IllegalArgumentException(name + " must have 1..256 characters");
     }

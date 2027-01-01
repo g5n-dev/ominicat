@@ -114,3 +114,5 @@ stages:
 ```
 
 用 `step.<id>.next` 显式指定后继，空值表示终止步骤。Java `StepFlowProcessor.Step`／`Transition` API 还支持有序谓词与分支。定义在使用前校验。`snapshot()` 与 `restore()` 保留步骤标识、版本、修订及有界的已提交片段 ID。恢复会拒绝其他定义版本，应用须持久化并校验匹配的定义。媒体中断不会重置已提交的流程进度。去重覆盖 `maxRememberedSegments` 个保留 ID（默认 1024）。原子存储、外部副作用重放和重连授权由调用应用负责。
+
+重复调用 `snapshot()` 可以共享最近一次不可变视图。新片段 ID 即使未触发步骤跳转且修订号不变，也会改变检查点。`restore()` 校验完整 ID 列表后才替换状态。详见[步骤流程测量](../performance-audit.md#步骤流程检查点)。

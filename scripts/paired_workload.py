@@ -25,6 +25,10 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'checkpoints': dict(fixture='StepSnapshotProbe', method='checkpoint', parameter='scenario',
+                        scenarios=[f'{kind}-{n}' for kind in ('read', 'write', 'commit', 'restore') for n in (32, 1024, 10000)],
+                        variants={'A': None, 'B': None}, source=CONVERSATION + 'flow/StepFlowProcessor.java',
+                        shared=[CONVERSATION + 'flow/StepFlowFactory.java', CORE + 'Frame.java']),
     'plugin-types': dict(fixture='PluginTypeProbe', method='construct', parameter='scenario',
                          scenarios=['short', 'ordinary', 'limit', 'stages', 'descriptions', 'registration'],
                          variants={'A': None, 'B': None}, source=CORE + 'spi/ProcessorFactory.java',

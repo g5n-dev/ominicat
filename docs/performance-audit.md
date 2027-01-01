@@ -2716,6 +2716,37 @@ python3 scripts/paired_workload.py reports/local/transcript-write.json --base re
 python3 scripts/paired_workload.py reports/performance-audit/transcript-write-2027-01-01/paired.json
 ```
 
+## Step flow checkpoints
+
+`StepSnapshotProbe` starts a flow and fills its committed-ID window before timing. The four operations are reading unchanged state, committing one fresh ID with FIFO eviction, doing the same commit followed by a read, and restoring alternately from two full checkpoints followed by a read. No transition fires, so the revision stays at zero even though the retained IDs change. The probe checks version, step, revision, started status, size and three positions on each read, and all positions at trial boundaries including the write-only control. It excludes persistence, serialization, reconnect and external effects.
+
+Baseline `6284f82` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/step-checkpoints-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `read-32` | 105.93 [105.15–106.24] | 4.82 [4.80–4.85] | 21.96× [21.90–22.01] | 640.00 → 0.00 |
+| `read-1024` | 3550.62 [3347.24–3928.18] | 4.80 [4.76–4.96] | 739.95× [725.51–767.95] | 16512.06 → 0.00 |
+| `read-10000` | 44532.28 [39549.57–48455.09] | 4.81 [4.75–5.08] | 9265.57× [8741.81–10008.59] | 160131.34 → 0.00 |
+| `write-32` | 18.17 [18.08–18.30] | 16.65 [16.51–17.06] | 1.09× [1.08–1.10] | 40.00 → 32.00 |
+| `write-1024` | 23.80 [23.60–23.98] | 17.61 [17.40–17.70] | 1.35× [1.34–1.36] | 40.00 → 32.00 |
+| `write-10000` | 24.78 [24.21–26.27] | 18.93 [18.71–19.12] | 1.31× [1.29–1.34] | 40.00 → 32.00 |
+| `commit-32` | 125.75 [124.07–126.91] | 76.06 [74.38–77.97] | 1.65× [1.63–1.67] | 680.00 → 384.00 |
+| `commit-1024` | 10156.24 [10061.18–10277.68] | 1309.47 [1280.35–1325.02] | 7.76× [7.70–7.80] | 16552.18 → 8320.02 |
+| `commit-10000` | 53046.23 [52287.75–53949.86] | 13531.53 [13417.38–13738.25] | 3.92× [3.88–3.97] | 160203.96 → 80128.16 |
+| `restore-32` | 671.96 [669.36–675.83] | 272.97 [270.51–274.43] | 2.46× [2.44–2.47] | 3784.01 → 1560.00 |
+| `restore-1024` | 26124.46 [25864.47–26353.40] | 9482.98 [8629.18–10566.56] | 2.77× [2.47–3.02] | 115000.54 → 45208.11 |
+| `restore-10000` | 279794.18 [275438.83–286950.47] | 84037.07 [79887.58–85906.36] | 3.33× [3.24–3.44] | 1091453.34 → 425688.99 |
+
+The flow shares its latest immutable snapshot until START, a new commit or a validated restore changes state. A private ID window uses a hash set for membership and a deque for FIFO order. A successful restore adopts the validated window. The independent ordered-set test covers wraparound, colliding hashes, replay and repeated restoration. Invalid changes leave the previous view intact. The set and deque reference the same strings. The cached view holds one more bounded list of these references. Transcript content stays outside the checkpoint. At the default 1024 IDs, repeat reads measured 739.95× [725.51–767.95], commit plus read 7.76× [7.70–7.80] and restore plus read 2.77× [2.47–3.02]. With 10000 IDs the same operations measured 9265.57×, 3.92× [3.88–3.97] and 3.33× [3.24–3.44]. The last case allocated 1066 → 416 KiB/op. Only repeat reads of unchanged state avoid copying or rebuilding the ID window. With no checkpoint read, committing a new ID at 32, 1024 and 10000 entries measured 1.09× [1.08–1.10], 1.35× [1.34–1.36], 1.31× [1.29–1.34] respectively. At 10000 IDs the commit plus read allocation fell from 160204 to 80128 B/op. JFR still shows immutable list copying as the main CPU cost and object arrays as the largest sampled allocation. Rebuilding the hash index dominates the restore profile, with the highest allocation weight shifting from linked entries to hash nodes. Each recording included startup, two one-second warmups and three one-second measurements. The two sides completed different amounts of work. Commit plus read recorded 48 → 49 collections and 46.06 → 46.54 ms of pauses, restore recorded 54 → 61 collections and 50.77 → 59.28 ms of pauses. The unchanged-read ratios apply only to reusing a retained checkpoint.
+
+```sh
+git worktree add --detach reports/local/checkpoints-base 6284f82cd63d128ae75e2282379b3a27b4f11dfd
+(cd reports/local/checkpoints-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/checkpoints.json --base reports/local/checkpoints-base --collect checkpoints
+python3 scripts/paired_workload.py reports/performance-audit/step-checkpoints-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

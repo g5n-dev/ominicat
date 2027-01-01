@@ -525,6 +525,12 @@ Java 17 coverage and SBOM passed 750 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 773 tests with 512 stress seeds. Java 21 passed 113 focused tests.
 
+## Step flow checkpoints
+
+[Step flow checkpoints](performance-audit.md#step-flow-checkpoints) invalidate on every new committed ID, including commits without a transition. Interrupt preserves committed progress. In 144 JMH forks the default 1024-ID window measured 739.95× on unchanged reads, 7.76× on commit plus read and 2.77× on restore plus read.
+
+Java 17 coverage and SBOM passed 776 tests with 512 stress seeds. Java 21 passed 12 focused tests. Checks cover reentrant reads from output callbacks, replay, eviction, restore validation, throwing predicates and revision overflow.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
