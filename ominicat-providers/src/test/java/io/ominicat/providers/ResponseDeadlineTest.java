@@ -106,6 +106,22 @@ class ResponseDeadlineTest extends ProviderHttpTestSupport {
         assertEquals(List.of(new Frame.Text("first")), output);
     }
 
+    @Test void theNextBufferedPcmChunkAndTurnBoundaryCannotPassTheDeadline() throws Exception {
+        route("/audio/speech", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            respond(exchange, 200, "application/octet-stream", new byte[1920]);
+        });
+        var speech = new SpeechFactory().create(options("timeoutSeconds", "1", "pcmChunkMillis", "20"));
+        var output = new ArrayList<Frame>();
+        speech.process(new Frame.Text("synthesize"), ignored -> {});
+        assertThrows(IOException.class, () -> speech.process(new Frame.Control(Frame.Signal.TURN_END), frame -> {
+            output.add(frame);
+            if (output.size() == 1) expire((ScheduledFuture<?>) scheduler.getQueue().element());
+        }));
+        assertEquals(1, output.size());
+        assertEquals(960, assertInstanceOf(Frame.Audio.class, output.get(0)).data().remaining());
+    }
+
     private static void expire(ScheduledFuture<?> deadline) throws InterruptedException {
         while (deadline.getDelay(NANOSECONDS) > 0) NANOSECONDS.sleep(deadline.getDelay(NANOSECONDS));
         assertFalse(deadline.isDone());

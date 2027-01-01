@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -40,18 +41,28 @@ class VoiceRecoveryTest {
     private static final byte[] NEW = samples(160, (byte) 22);
     private static final byte[] REPLY = samples(240, (byte) 33);
 
+    private static final byte[] HEAD = samples(240, (byte) 44);
+
     enum Stage { ASR, CHAT, SPEECH }
 
     @ParameterizedTest @EnumSource
     void interruptStartsCleanOnTheSameSocket(Stage stalled) throws Exception {
-        try (var peer = new Peer(stalled);
+        interrupt(stalled, false);
+    }
+
+    @Test void interruptAfterTheFirstPcmChunkKeepsItsPublishedPosition() throws Exception {
+        interrupt(Stage.SPEECH, true);
+    }
+
+    private static void interrupt(Stage stalled, boolean chunks) throws Exception {
+        try (var peer = new Peer(stalled, chunks);
              var server = new OminiCatServer(peer.config(false), new PluginRegistry()).start();
              var socket = new RawWebSocketClient(server.port())) {
             peer.startHeldTurn(socket);
             socket.text(INTERRUPT);
             sendTurn(socket, NEW, OLD.length / 2);
             expect(socket, INTERRUPT);
-            verifyReplacement(socket);
+            verifyReplacement(socket, chunks, HEAD.length / 2);
             awaitEmpty(server);
             peer.verifyRequests();
         }
@@ -59,7 +70,15 @@ class VoiceRecoveryTest {
 
     @ParameterizedTest @EnumSource
     void idleExpiryReleasesTheOnlySlotForANewSessionWithoutPeerEof(Stage stalled) throws Exception {
-        try (var peer = new Peer(stalled);
+        expire(stalled, false);
+    }
+
+    @Test void expiryAfterTheFirstPcmChunkStartsANewTrackOnReconnect() throws Exception {
+        expire(Stage.SPEECH, true);
+    }
+
+    private static void expire(Stage stalled, boolean chunks) throws Exception {
+        try (var peer = new Peer(stalled, chunks);
              var server = new OminiCatServer(peer.config(true), new PluginRegistry()).start()) {
             try (var first = new RawWebSocketClient(server.port())) {
                 first.socket.setSoTimeout(IDLE_MILLIS + 3000);
@@ -75,7 +94,7 @@ class VoiceRecoveryTest {
             awaitEmpty(server);
             try (var second = new RawWebSocketClient(server.port())) {
                 sendTurn(second, NEW, 0);
-                verifyReplacement(second);
+                verifyReplacement(second, chunks, 0);
             }
             awaitEmpty(server);
             peer.verifyRequests();
@@ -100,9 +119,11 @@ class VoiceRecoveryTest {
         assertEquals(json, message.text());
     }
 
-    private static void verifyReplacement(RawWebSocketClient socket) throws Exception {
+    private static void verifyReplacement(RawWebSocketClient socket, boolean chunks, long start) throws Exception {
         expect(socket, CODEC.encode(new Frame.Text("new reply")));
-        expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(REPLY), 24000, 1)));
+        expect(socket, CODEC.encode(chunks
+                ? new Frame.Audio(ByteBuffer.wrap(REPLY), 24000, 1, "speech", start)
+                : new Frame.Audio(ByteBuffer.wrap(REPLY), 24000, 1)));
         expect(socket, BOUNDARY); // Chat completion.
         expect(socket, BOUNDARY); // Upstream boundary with an empty speech buffer.
         socket.text(END);
@@ -128,9 +149,11 @@ class VoiceRecoveryTest {
         private final ConcurrentLinkedQueue<Request> requests = new ConcurrentLinkedQueue<>();
         private final AtomicInteger turn = new AtomicInteger();
         private final Stage stalled;
+        private final boolean chunks;
 
-        Peer(Stage stalled) throws IOException {
+        Peer(Stage stalled, boolean chunks) throws IOException {
             this.stalled = stalled;
+            this.chunks = chunks;
             http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
             http.setExecutor(executor);
             http.createContext("/v1/audio/transcriptions", exchange -> serve(exchange, Stage.ASR));
@@ -155,6 +178,7 @@ class VoiceRecoveryTest {
                     options.put("baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1");
                     options.put("apiKeyEnv", "");
                     options.put("model", "local-fixture");
+                    if (chunks && stage.type().equals("openai-speech")) options.put("pcmChunkMillis", "10");
                     if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
                 }
                 stages.add(new RuntimeConfig.Stage(stage.type(), options));
@@ -168,6 +192,7 @@ class VoiceRecoveryTest {
             sendTurn(socket, OLD, 0);
             assertTrue(held.await(4, SECONDS));
             if (stalled != Stage.ASR) expect(socket, CODEC.encode(new Frame.Text("old reply")));
+            if (chunks) expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(HEAD), 24000, 1, "speech", 0)));
         }
 
         private void serve(HttpExchange exchange, Stage stage) throws IOException {
@@ -180,7 +205,11 @@ class VoiceRecoveryTest {
                 byte[] response = switch (stage) {
                     case ASR -> (hold ? "{\"text\":" : "{\"text\":\"" + tag + " question\"}").getBytes(StandardCharsets.UTF_8);
                     case CHAT -> (hold ? delta : delta + "data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
-                    case SPEECH -> hold ? new byte[]{9, 9} : REPLY;
+                    case SPEECH -> {
+                        if (!hold) yield REPLY;
+                        // Leave one byte of the next sample in the interrupted response.
+                        yield chunks ? Arrays.copyOf(HEAD, HEAD.length + 1) : new byte[]{9, 9};
+                    }
                 };
                 exchange.sendResponseHeaders(200, hold ? 0 : response.length);
                 var out = exchange.getResponseBody();

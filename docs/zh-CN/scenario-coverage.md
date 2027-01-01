@@ -58,9 +58,9 @@ java -jar ominicat-server/target/ominicat-server.jar --config config/voice.yaml
 
 ### 合成与播放
 
-语音输出为有符号 PCM16 小端、单声道 24 kHz。当前 `Audio` 使用默认 `streamId` 和未知的 `startSample`，并不是带时间位置的合成分块序列。流式 TTS 接入仍需明确文本分段、输出块顺序／位置、缓冲与取消规则。提供方响应分几次 HTTP 读取，不代表应用能够收到分块音频。
+语音示例仍在文本边界处发起一次合成请求并输出完整的 24 kHz 单声道 PCM16 音频。默认 `Audio` 使用默认 `streamId` 和未知 `startSample`。可选[合成输出参数](ominicat-providers/README.md#语音合成) `pcmChunkMillis` 可以在 HTTP EOF 前交付带采样位置的音频，每个会话重新计时。仍需先等文本边界，工作线程依次读取和发送。下游失败或打断无法撤回先前的分块。
 
-Studio 通过 Web Audio 调度收到的 PCM，限制为排队播放 15 秒和 32 个活动音源；超过任一上限都会停止本地播放。这些演示上限不会取消远端效果，也不能认证可听见的自动插话打断。较长合成响应还可能超过 WebSocket 消息／base64 预算。需要对齐提供方、消息和播放上限，或提供有界分块输出适配器；HTTP 请求成功本身不保证音频能交付并播放。
+Studio 待播放与已调度音频合计最多 15 秒和 32 段。若交付速度快于播放，可能先碰到段数上限。一次性送达 3 秒音频时，20 毫秒分块需要 150 个位置，200 毫秒分块需要 15 个位置。超过任一上限会停止本地播放，无法撤回远程处理。请同时核对 WebSocket 消息、base64 和播放预算。[首段耗时测量](performance-audit.md#在响应结束前交付合成音频)截至客户端校验第一段 PCM。
 
 ### 会话状态与取消
 

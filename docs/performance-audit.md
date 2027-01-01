@@ -2126,6 +2126,66 @@ python3 scripts/paired_transport.py reports/local/flush.json --collect flush
 python3 scripts/paired_transport.py reports/performance-audit/transport-flush-2027-01-01/paired.json
 ```
 
+## Buffered speech compatibility
+
+`ProviderDeadlineProbe` checks all PCM in a complete local HTTP exchange with `pcmChunkMillis` omitted on both builds. Limits, response timing and sample positions retain their previous semantics. For the JVM allocation counter during teardown, the same sixth interval is recorded separately for every fork, outside the five reported intervals.
+
+Baseline `9a83285` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/synthesis-default-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `speech-640` | 130021.54 [124547.86–134991.75] | 129499.06 [125166.63–144592.24] | 1.01× [0.95–1.06] | 51341.78 → 50889.97 |
+| `speech-48000` | 143643.21 [136537.76–162021.28] | 139846.75 [138332.86–142039.51] | 1.03× [1.00–1.06] | 194110.72 → 193959.16 |
+| `speech-48000-idle` | 145907.48 [136251.08–156978.42] | 137352.47 [136414.87–138434.55] | 1.06× [1.03–1.13] | 193946.48 → 193909.77 |
+
+The 640 and 48000 byte responses measured 1.01× [0.95–1.06] and 1.03× [1.00–1.06]. The latter allocated 194111 → 193959 B/op. Enabling the idle budget on the same large body measured 1.06× [1.03–1.13].
+
+```sh
+git worktree add --detach reports/local/speech-default-base 9a83285752a840c989fdf35d9402b03f9c74991b
+(cd reports/local/speech-default-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/speech-default.json --base reports/local/speech-default-base --collect speech-default
+python3 scripts/paired_workload.py reports/performance-audit/synthesis-default-2027-01-01/paired.json
+```
+
+## Speech before response completion
+
+One client sends a unique text frame and a turn boundary over a loopback WebSocket. A synthetic HTTP peer validates the request and returns exact PCM bytes. `SpeechRoundTrip` validates the text echo, format, track, positions, all samples, boundary, request count, close code `1000` and resource release. First audio ends after the client decodes and checks the first complete audio frame. Complete includes the final boundary. Neither clock includes speaker playback or model inference.
+
+The same server artifact uses `pcmChunkMillis` equal to 0 (A), 20 (B) or 200 (C). The first three sources send 640, 48000 and 144000 bytes immediately. The paced peer sends 50, 150 or 250 writes of 960 bytes, targeting one write every 20 ms from the start of the response body. The 1, 3 and 5 s cases hold cadence and first-write delay constant while changing only the response length. The three modes receive identical samples for each duration. Every buffered reply contains one audio frame. The 3 s replies in B and C contain 150 and 15 respectively. A frame already handed off cannot be recalled after a later error.
+
+[Process summaries and hashes](../reports/performance-audit/synthesis-frames-2027-01-01/paired.json) cover Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. Each case uses 18 fresh JVMs in ABC CBA, BCA ACB and CAB BAC order. Each immediate case warms up 64 turns then measures 128. Each paced case warms up 2 then measures 5 per JVM. Triples show A / B / C means. Ratios give the mean and range of three paired block ratios. Process CPU and allocated bytes include the client and peer. Cold covers a separate first exchange within warmup.
+
+| Case | First audio µs | Complete µs | A/B first | A/C first |
+| --- | ---: | ---: | ---: | ---: |
+| short | 864.95 / 861.67 / 889.91 | 873.32 / 870.60 / 898.39 | 1.00× [0.99–1.01] | 0.97× [0.96–0.98] |
+| one-second | 1251.25 / 698.50 / 799.48 | 1259.65 / 1245.24 / 1036.98 | 1.80× [1.69–1.94] | 1.57× [1.51–1.64] |
+| three-seconds | 2036.16 / 657.39 / 790.05 | 2044.62 / 1858.64 / 1454.46 | 3.10× [3.03–3.25] | 2.58× [2.55–2.61] |
+| paced-1s | 1014954.82 / 31789.82 / 211834.49 | 1015039.73 / 1010138.03 / 1011633.64 | 31.95× [30.90–33.18] | 4.79× [4.78–4.80] |
+| paced-3s | 3012164.96 / 29438.47 / 208123.17 | 3012232.42 / 3009864.94 / 3008914.70 | 102.81× [94.36–111.74] | 14.47× [14.41–14.57] |
+| paced-5s | 5012912.13 / 29923.79 / 209087.73 | 5012993.27 / 5008535.18 / 5008771.60 | 167.76× [160.79–176.12] | 23.98× [23.77–24.23] |
+
+| Case | A/B complete | A/C complete | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| short | 1.00× [0.99–1.01] | 0.97× [0.96–0.98] | 2417.91 / 2420.34 / 2555.16 | 63.12 / 63.53 / 71.95 | 59.55 / 60.21 / 59.54 |
+| one-second | 1.01× [1.00–1.04] | 1.22× [1.18–1.26] | 2925.98 / 5854.86 / 3771.95 | 718.37 / 761.26 / 699.28 | 65.72 / 64.98 / 62.03 |
+| three-seconds | 1.10× [1.07–1.15] | 1.41× [1.40–1.41] | 4622.06 / 9669.54 / 7339.61 | 2682.04 / 2165.39 / 1979.26 | 71.73 / 74.11 / 65.74 |
+| paced-1s | 1.00× [1.00–1.00] | 1.00× [1.00–1.00] | 85590.17 / 165932.63 / 103931.13 | 815.96 / 826.56 / 768.89 | 1083.22 / 1052.87 / 1059.77 |
+| paced-3s | 1.00× [1.00–1.00] | 1.00× [1.00–1.00] | 88786.17 / 232605.60 / 124629.33 | 2875.84 / 2379.86 / 2171.32 | 3089.06 / 3080.32 / 3060.45 |
+| paced-5s | 1.00× [1.00–1.00] | 1.00× [1.00–1.00] | 144403.43 / 329630.03 / 188052.17 | 4717.12 / 3905.10 / 3556.52 | 5102.91 / 5057.90 / 5057.72 |
+
+At 20 ms per chunk, first audio for 1 s and 5 s of paced PCM took 1014.95 → 31.79 ms and 5012.91 → 29.92 ms respectively. The paired 5 s first-audio ratio was 167.76× [160.79–176.12]. The 200 ms setting measured 5012.91 → 209.09 ms for that response. The first chunk waits for the corresponding bytes. The improvement grows with the amount of remaining audio. On the 5 s case the full exchange still took 5012.99 → 5008.54 ms at 20 ms per chunk. Process CPU measured 144.40 → 329.63 ms and allocation 4717.12 → 3905.10 KiB/op as more frames crossed the socket. Immediate 3 s responses took 2.04 → 1.86 → 1.45 ms to complete in A, B and C. The 640-byte tail took 0.87 → 0.87 → 0.90 ms and requires EOF in every mode.
+
+Separate whole-process JFR runs of the 48000-byte default exchange on both revisions (2 × 1 s warmup, 3 × 1 s measurement in the recording JVM) put byte arrays first by sampled allocation weight. Collections measured 20 → 21 with 37.8 → 39.8 ms of total pauses. Few CPU samples landed on any one method. These recordings include startup and the HTTP peer.
+
+In a separate WebSocket test with just the speech stage and the voice example’s 1 MiB message budget, an 18 s synthetic response (864000 PCM bytes) could not fit in one Base64-encoded message. Whole-response delivery closed with `1013`. With `pcmChunkMillis: "20"` the client checked all 900 audio frames and their sample positions, received the turn boundary and drained with `1000`. Both runs released their listener resources. This test uses a raw peer. Studio separately limits queued playback to 15 s.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/speech-pcm.json --collect speech-pcm
+python3 scripts/paired_transport.py reports/performance-audit/synthesis-frames-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

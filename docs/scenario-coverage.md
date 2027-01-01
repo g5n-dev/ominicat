@@ -58,9 +58,9 @@ Chat emits its own `TURN_END` after a valid SSE completion marker. A boundary fr
 
 ### Synthesis and playback
 
-Speech output is signed PCM16 little-endian, mono 24 kHz. The current `Audio` uses the default `streamId` and unknown `startSample`; it is not a sequence of timed synthesis chunks. A streaming TTS integration still needs explicit text segmentation, output chunk ordering/positions, buffering and cancellation rules. Merely receiving a provider response in several HTTP reads is not chunked audio delivery to the application.
+The voice example still requests speech once at the text boundary and emits complete 24 kHz mono PCM16 audio. The default `Audio` has the default `streamId` and unknown `startSample`. The optional [speech output setting](../ominicat-providers/README.md#speech-synthesis) `pcmChunkMillis` can deliver positioned audio before HTTP EOF, with a fresh sample clock per session. It still waits for the text boundary. The worker reads and emits sequentially. Downstream failure or interruption cannot retract earlier chunks.
 
-Studio schedules received PCM through Web Audio, with a limit of 15 seconds of queued playback and 32 active sources; exceeding either stops local playback. These demo limits do not cancel remote effects or certify audible barge-in. Long synthesized responses can also exceed the WebSocket message/base64 budget. Align provider, message and playout limits, or supply a bounded chunked-output adapter; a successful HTTP request alone does not guarantee playable delivery.
+Studio allows at most 15 seconds and 32 chunks across pending and scheduled sound. Faster-than-playback delivery can exhaust the chunk limit first. For a burst of 3 seconds, 20 ms blocks require 150 slots and 200 ms blocks require 15. Exceeding either limit stops local playback without retracting remote work. Check the WebSocket message, base64 and playback budgets together. [First-audio measurements](performance-audit.md#speech-before-response-completion) end at a client validating the first PCM frame.
 
 ### Conversation state and cancellation
 

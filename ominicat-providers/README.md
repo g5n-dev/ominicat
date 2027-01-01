@@ -102,7 +102,20 @@ Only a nonempty text value in `choices[0].delta.content` emits a text frame. Ext
 
 Additional options are `systemPrompt` (default `Be concise and helpful.`), `imagePrompt` (default `Describe this image.`), `maxOutputTokens` (default 1024, range 1–16384), and `maxInputChars` (default 65536, range 1–1000000). Requests use `max_completion_tokens`. Images are sent as inline data URLs and must fit the response-byte budget used by the adapter. SSE comments and multiline events are accepted. A missing `[DONE]` marker is a failed response, so truncated output never emits a successful turn boundary.
 
-`openai-speech` accumulates text until `TURN_END` or `END`, requests PCM once, and emits 24 kHz mono signed 16-bit little-endian audio. Original text chunks pass through immediately; audio is turn-buffered. Options are `voice` (default `alloy`) and `maxTextChars` (default 4096, range 1–4096). Empty or odd-length PCM responses are rejected. Blank turns make no request. Interruption clears text awaiting synthesis.
+## Speech synthesis
+
+`openai-speech` passes through original text and accumulates it until `TURN_END` or `END`. It makes one request per nonblank turn. Interruption clears pending text. `voice` defaults to `alloy`. `maxTextChars` defaults to 4096 and accepts 1–4096. The output is 24 kHz mono signed 16-bit little-endian PCM.
+
+| `pcmChunkMillis` | Delivery before the boundary |
+| --- | --- |
+| `0` (default) | Validate the complete body, then emit one audio frame with the default track and unknown start. |
+| `10`–`1000` | Emit each full block as it arrives. Keep up to 48 bytes per configured millisecond in a local buffer. Emit a short, sample-aligned last block only at EOF. |
+
+For example, `pcmChunkMillis: "200"` delivers 9600 bytes per full block regardless of HTTP fragmentation. Reserve the `speech` track for these frames. Its `startSample` begins at 0 per processor, advances by the samples handed downstream and survives a turn interrupt. Failed delivery can leave a gap. A new session has a fresh cursor. These positions count synthesized samples, independent of playback time.
+
+The read idle limit renews on byte progress. Chunks share the hard body deadline and `maxResponseBytes`. Empty audio, odd final bytes, overflow, interruption and failed writes end that request without a successful boundary. Earlier output may already have been consumed. No audio is replayed. Use whole-response delivery when validation must precede every audible sample.
+
+The same worker sends each immutable chunk synchronously. A slow sink delays further reads. This mode introduces no independent playback queue or request concurrency. Check downstream frame count and byte limits before enabling it.
 
 ## Energy transitions
 
