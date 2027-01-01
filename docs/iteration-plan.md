@@ -669,6 +669,8 @@ Java 17 coverage and SBOM passed 842 tests with 512 stress seeds. Java 21 passed
 
 The first Java 25 CI run exhausted a shared 20 s test timeout as the third listener started. The six scenarios now have independent time limits. Only peers that need to drain the ordered replies receive a larger socket window. The stopped-reader tests and server limits are unchanged. The rebuilt server JAR matched the measured artifact byte for byte. Java 17 coverage and SBOM passed 850 tests with 512 stress seeds. Java 21 and 25 passed 126 and 34 targeted tests respectively. The socket, ordering and clock cases include stopped readers, lost peers, byte release and reconnection.
 
+A second Java 25 run passed all six ordering cases and exposed a reconnect race in a capacity test. Holding processor cleanup reproduced HTTP 503 after the close handshake. The test now requires 503 during cleanup, then a successful first upgrade after the admission gauge reaches zero. It passed 150 repetitions and a 40-test server subset on each of Java 17, 21 and 25.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
