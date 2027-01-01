@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "c2fbd6e3a4899e3412663cee16b65912058b767fa7250ee4d90372202399884b"
+      "source_sha256": "3f7e2a7dffa22e95a6e687e4d9aa66853c93ca1ab2b1daaebe02284fcfd97dae"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "a33bb280e19d0cb0c7a53b2e1f44e60400ff33c5a26914619d4148a858bd7d71"
+      "source_sha256": "7c51fd6b5d5f9be2d15a11359691dd8d9bb2e78d613dfda6efac6cbf206c9c80"
     },
     {
       "source": "docs/performance.md",
@@ -114,12 +114,12 @@
     {
       "source": "docs/scenario-coverage.md",
       "translation": "docs/zh-CN/scenario-coverage.md",
-      "source_sha256": "65dfd87eb69fa344be54fb6f54285d0377d1e0af148e184a6cfbc3c35563c62e"
+      "source_sha256": "cb7b409c0bd8e578ef250af68c9c1e4502c926f633cca9084ff56526b694ba50"
     },
     {
       "source": "docs/studio.md",
       "translation": "docs/zh-CN/studio.md",
-      "source_sha256": "75c2b03271ceb61023c3fe84a46e8b56ff3c60accb13f1c6d42278208878af05"
+      "source_sha256": "285ea741b66ca8b3430bbc18713f817dc317595858a67ed7307f201fa2056dc9"
     },
     {
       "source": "docs/temporal-annotations.md",

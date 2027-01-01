@@ -450,6 +450,10 @@ python3 scripts/verify_drain.py /path/to/chromium
 
 Java 17 覆盖率与 SBOM 通过 713 项测试及 512 个压力种子。Java 21 通过 57 项专项测试。语音示例仍默认整段交付。检查覆盖计时器延迟、空闲超时、恰好到限、奇数字节尾段、下游失败、首段后打断及旧 HTTP 对端关闭前重连。
 
+## 连续 PCM 播放
+
+[Studio PCM 调度](performance-audit.md#连续-pcm-播放)在运行时用 19 个音源完整保留 3 秒突发音频的 150 条带位置的 20 毫秒消息，仍限制为 32 个缓冲区和 15 秒。73 项 Node 检查及六组 Chromium 用例通过。Java 17 覆盖率和 SBOM 通过 713 项测试及 512 个压力种子。Java 21 通过 51 项专项测试。
+
 ## 就绪队列
 
 ### 时间与注释语义
