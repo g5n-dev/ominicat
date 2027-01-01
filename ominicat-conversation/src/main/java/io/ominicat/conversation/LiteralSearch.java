@@ -5,12 +5,10 @@ import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Case-insensitive literal matching. Scanner state belongs to one evaluation. */
+/** Stateless fast paths can be shared. A Unicode matcher belongs to one evaluation. */
 final class LiteralSearch {
+    private final ToIntFunction<String> direct;
     private final Pattern pattern;
-    private final String exact;
-    private final String lower;
-    private final String upper;
 
     LiteralSearch(String literal) {
         boolean ascii = true;
@@ -21,48 +19,67 @@ final class LiteralSearch {
             ideographs &= c >= 0x4e00 && c <= 0x9fff;
             if (!ascii && !ideographs) break;
         }
-        // The unified ideograph block has no Unicode case equivalents.
-        // A direct search also returns the UTF-16 offset required by Evidence.
-        exact = ideographs ? literal : null;
-        pattern = ideographs ? null : Pattern.compile(Pattern.quote(literal), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-        lower = ascii ? literal.toLowerCase(Locale.ROOT) : null;
-        upper = ascii ? literal.toUpperCase(Locale.ROOT) : null;
+        if (ideographs) direct = text -> text.indexOf(literal);
+        else if (ascii) direct = new Ascii(literal.toLowerCase(Locale.ROOT), literal.toUpperCase(Locale.ROOT));
+        else direct = null;
+        pattern = direct == null
+                ? Pattern.compile(Pattern.quote(literal), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+                : null;
     }
 
     ToIntFunction<String> scanner() {
-        if (exact != null) return text -> text.indexOf(exact);
-        return new Scanner();
+        if (direct != null) return direct;
+        return new ToIntFunction<>() {
+            private Matcher matcher;
+
+            @Override public int applyAsInt(String text) {
+                if (matcher == null) matcher = pattern.matcher(text);
+                else matcher.reset(text);
+                return matcher.find() ? matcher.start() : -1;
+            }
+        };
     }
 
-    private final class Scanner implements ToIntFunction<String> {
-        private Matcher matcher;
-
+    private record Ascii(String lower, String upper) implements ToIntFunction<String> {
         @Override public int applyAsInt(String text) {
-            if (lower == null) return unicode(text);
             int length = lower.length();
             int end = text.length() - length;
             char a = lower.charAt(0);
             char b = upper.charAt(0);
-            search: for (int i = 0; i <= end; i++) {
-                char first = text.charAt(i);
-                // Even an ASCII letter may match a non-ASCII character under UNICODE_CASE.
-                // Delegate the whole search before ruling out such a starting position.
-                if (first >= 128) return unicode(text);
-                if (first != a && first != b) continue;
-                for (int j = 1; j < length; j++) {
-                    char next = text.charAt(i + j);
-                    if (next >= 128) return unicode(text);
-                    if (next != lower.charAt(j) && next != upper.charAt(j)) continue search;
+            // i, k and s are the only ASCII folds with non-ASCII equivalents.
+            if (a == 'i' || a == 'k' || a == 's' || end < 16) {
+                for (int i = 0; i <= end; i++) {
+                    if (matches(text.charAt(i), a, b) && suffix(text, i)) return i;
                 }
-                return i;
+                return -1;
+            }
+            // Search the two streams of possible starts only once each.
+            int left = text.indexOf(a);
+            int right = a == b ? -1 : text.indexOf(b);
+            while (left >= 0 || right >= 0) {
+                boolean useLeft = right < 0 || left >= 0 && left < right;
+                int index = useLeft ? left : right;
+                if (index > end) break;
+                if (text.startsWith(lower, index) || suffix(text, index)) return index;
+                int next = text.indexOf(useLeft ? a : b, index + 1);
+                if (useLeft) left = next;
+                else right = next;
             }
             return -1;
         }
 
-        private int unicode(String text) {
-            if (matcher == null) matcher = pattern.matcher(text);
-            else matcher.reset(text);
-            return matcher.find() ? matcher.start() : -1;
+        private boolean suffix(String text, int start) {
+            for (int j = 1; j < lower.length(); j++) {
+                if (!matches(text.charAt(start + j), lower.charAt(j), upper.charAt(j))) return false;
+            }
+            return true;
+        }
+
+        private static boolean matches(char value, char lower, char upper) {
+            // No supplementary code point folds to ASCII. The simple Unicode
+            // fold preserves offsets, including a non-ASCII hit before an ASCII one.
+            return value == lower || value == upper
+                    || value >= 128 && Character.toLowerCase(Character.toUpperCase(value)) == lower;
         }
     }
 }

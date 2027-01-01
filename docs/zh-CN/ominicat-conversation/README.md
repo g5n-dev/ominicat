@@ -44,6 +44,8 @@ stages:
 
 短语查找保留 JDK 字面匹配器在开启 `CASE_INSENSITIVE` 与 `UNICODE_CASE` 时的首个匹配，涵盖 K 与开尔文符号等 Unicode 等价字符。偏移量以原始文本为准。加载历史后的前两次报告见[字面短语查找测量](../performance-audit.md#字面短语查找与索引构建)。
 
+ASCII 短语无需编译正则，可共享不可变扫描器。起始位置必须考虑 i、k、s 的 Unicode 等价字符。其余 ASCII 首字符取大小写下一个位置中更靠前的一项。[混合文本测量](../performance-audit.md#混合文本中的-ascii-短语)涵盖构造与评估。
+
 证据摘录最多保留 180 个 UTF-16 正文单元，另加最多两个省略号。输入 Unicode 完整时，裁剪仅将切断代理对的边界向内收缩，以保留完整 Unicode 码点；不扩大原始窗口，也不定义字素簇边界。归属与整个轮次的媒体区间保持不变。
 
 `EvaluationFrame.policyVersion` 是调用方提供的策略配置标签。`retainedTurns` 与 `evictedTurns` 明确保留范围。若需要日后重现评估，须在外部保存应用版本、配置与输入转写。

@@ -44,6 +44,8 @@ With `evaluateOnTurnEnd` enabled and 1 to 129 built-in rules only, a second eval
 
 Phrase searches preserve the first match under the JDK literal matcher with `CASE_INSENSITIVE` and `UNICODE_CASE`. This includes Unicode equivalents such as the Kelvin sign for K. Offsets refer to the original text. See [literal search measurements](../docs/performance-audit.md#literal-search-and-index-construction) for the first two reports after loading history.
 
+An ASCII phrase needs no compiled pattern. Its immutable scanner can be shared. The first possible position must include Unicode equivalents of i, k and s. Other ASCII initials use the earlier of the next upper and lower case positions. [Mixed-text measurements](../docs/performance-audit.md#ascii-phrases-in-mixed-text) cover both construction and evaluation.
+
 Evidence excerpts keep at most 180 UTF-16 content units plus two optional ellipses. For well-formed input, cropping moves split surrogate-pair boundaries inward to retain complete Unicode code points; it does not expand the original window or define grapheme boundaries. Attribution and the whole turn's media interval remain unchanged.
 
 `EvaluationFrame.policyVersion` is the caller-supplied policy configuration label. `retainedTurns` and `evictedTurns` make the bounded scope explicit. Preserve the application version, configuration and input transcripts externally if evaluations must be reproduced later.

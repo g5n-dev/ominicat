@@ -25,6 +25,18 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'mixed-search': dict(fixture='LiteralEvaluationProbe', method='evaluate', parameter='scenario',
+                         scenarios=['ascii', 'han', 'mixed', 'early', 'late', 'restore-256', 'restore-10000',
+                                    'han-10000', 'mixed-10000'],
+                         variants={'A': None, 'B': None}, source=CONVERSATION + 'LiteralSearch.java',
+                         shared=[CONVERSATION + name + '.java' for name in [
+                             'PolicyRules', 'ConversationMetrics', 'ConversationWindow', 'ConversationEvaluatorProcessor',
+                             'RollingEvaluation', 'DisjointIntervals']]),
+    'phrase-setup': dict(fixture='RegistryCreateProbe', method='create', parameter='scenario', worker_teardown=True,
+                         scenarios=['policies', 'policies-8'], variants={'A': None, 'B': None},
+                         source=CONVERSATION + 'LiteralSearch.java',
+                         shared=[CORE + 'spi/PluginRegistry.java', CORE + 'WorkerThreads.java',
+                                 CONVERSATION + 'ConversationEvaluatorFactory.java', CONVERSATION + 'PolicyRules.java']),
     'checkpoints': dict(fixture='StepSnapshotProbe', method='checkpoint', parameter='scenario',
                         scenarios=[f'{kind}-{n}' for kind in ('read', 'write', 'commit', 'restore') for n in (32, 1024, 10000)],
                         variants={'A': None, 'B': None}, source=CONVERSATION + 'flow/StepFlowProcessor.java',
