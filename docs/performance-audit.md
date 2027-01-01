@@ -4530,6 +4530,49 @@ python3 scripts/paired_transport.py reports/performance-audit/offline-configs-20
 python3 scripts/paired_transport.py reports/performance-audit/offline-long-2027-01-01/paired.json
 ```
 
+## When the transcript reply arrives
+
+The [first comparison](#offline-examples-over-websocket) showed slower first replies even when the client got its full report sooner. This [follow-up](../reports/performance-audit/turn-timing-2027-01-01/paired.json) keeps the same two server JARs, `config/conversation.yaml`, 256 retained turns, three policy results and the checks for evidence, eviction, orderly close and release. All traffic is synthetic over loopback TCP.
+
+With `together` the client sends both the transcript and `turn_end` before reading. With `wait` it verifies the transcript before sending `turn_end`. Both time the first reply from before the transcript send through its verification. Only the second order excludes the client writing the boundary from this interval. Full time ends after the report and the boundary reply in both cases.
+
+Each schedule uses 12 fresh JVMs in ABBA, BAAB, ABBA order on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap. Each JVM warms up for 4096 exchanges and measures 8192. The `-long` rows use 16384 and 32768 respectively. The 48 processes cover 983040 measured exchanges. First times show means and ranges of six process means per side. Ratios show means and ranges across three paired blocks. Arrows compare process averages A → B, including P99.
+
+| Schedule | First A µs | First B µs | First A/B | First P99 µs | Full µs | Full A/B | Full P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 53.40 [52.69–53.77] | 58.18 [57.04–59.20] | 0.92 [0.90–0.93] | 90.81 → 110.12 | 136.18 → 69.38 | 1.96 [1.92–2.00] | 189.08 → 137.26 |
+| `wait` | 42.55 [41.57–44.92] | 42.36 [42.15–42.66] | 1.00 [0.99–1.03] | 82.72 → 81.35 | 159.36 → 93.55 | 1.70 [1.61–1.77] | 236.91 → 153.85 |
+| `together-long` | 51.96 [51.29–53.63] | 50.39 [50.20–50.68] | 1.03 [1.02–1.05] | 89.51 → 78.91 | 135.05 → 59.44 | 2.27 [2.27–2.28] | 184.54 → 98.04 |
+| `wait-long` | 41.14 [40.92–41.41] | 39.76 [39.20–40.81] | 1.03 [1.03–1.04] | 75.81 → 71.19 | 158.37 → 87.93 | 1.80 [1.76–1.86] | 216.88 → 142.15 |
+
+`ThreadMXBean` samples the client, Netty event loops and session platform worker at both ends of the measured window. The table shows CPU per exchange. Process CPU also includes JVM work. `CompilationMXBean` measures accumulated compilation time during the entire window in milliseconds per JVM. This is a different clock, so do not add it to thread CPU or subtract it from process CPU. Allocation includes client and server.
+
+| Schedule | Client µs | Network µs | Session µs | Process µs | Compilation ms/JVM | KiB/exchange |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 34.31 → 33.36 | 32.84 → 34.17 | 86.35 → 16.67 | 197.77 → 236.84 | 386.17 → 1369.50 | 150.70 → 18.08 |
+| `wait` | 32.38 → 32.06 | 33.64 → 33.66 | 83.06 → 17.58 | 178.69 → 194.27 | 269.83 → 979.33 | 146.31 → 18.00 |
+| `together-long` | 33.96 → 31.76 | 31.03 → 27.69 | 86.88 → 12.90 | 156.67 → 74.08 | 80.83 → 45.33 | 150.89 → 18.05 |
+| `wait-long` | 31.99 → 31.88 | 30.87 → 30.06 | 85.34 → 16.12 | 152.02 → 80.54 | 48.67 → 69.17 | 142.01 → 18.06 |
+
+With the shorter warmup and both requests sent together, first verification slows by 4.78 µs and P99 rises by 19.31 µs. Waiting before the boundary brings the first comparison to parity, at the cost of slower completion. Session CPU falls in every row. The higher process CPU in both shorter runs coincides with more compilation, but these counters cannot identify how much time a particular compilation added to an exchange.
+
+After the longer warmup the first reply improves by 3% in both orders. Sending the boundary immediately gives 2.27× faster completion, a P99 of 98.04 µs and 12.90 µs of session CPU in B. A long session cannot predict the first few replies of a new process. Keep the shorter results alongside it.
+
+Separate JFR recordings include startup, expected report generation and the full `together-long` workload. Each row shows the leading CPU leaf and sample count, highest weighted allocation class, GC count and summed pauses.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `together-long` | A | `StringConcatHelper.prepend` (104) | `byte[]` | 32 | 65.69 |
+| `together-long` | B | `WriterBasedJsonGenerator._writeString2` (15) | `byte[]` | 13 | 42.71 |
+
+```sh
+git worktree add --detach reports/local/offline-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/offline-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/turn-timing.json --collect turn-timing --base reports/local/offline-base
+python3 scripts/paired_transport.py reports/performance-audit/turn-timing-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

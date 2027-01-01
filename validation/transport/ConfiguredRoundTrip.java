@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /** Exercise packaged offline stage lists. Only the port changes, to use a private loopback listener. */
 public final class ConfiguredRoundTrip {
@@ -26,10 +27,12 @@ public final class ConfiguredRoundTrip {
     public static void main(String[] args) throws Exception {
         boolean longer = args.length == 2 && args[1].equals("long");
         if (!longer && args.length != 1) throw new IllegalArgumentException("expected scenario [long]");
-        new ConfiguredRoundTrip().run(args[0], longer ? 4096 : 512, longer ? 8192 : 1024);
+        new ConfiguredRoundTrip().run(args[0], args[0], longer ? 4096 : 512, longer ? 8192 : 1024,
+                false, UnaryOperator.identity());
     }
 
-    private void run(String scenario, int warmup, int samples) throws Exception {
+    void run(String scenario, String label, int warmup, int samples, boolean waitForTranscript,
+             UnaryOperator<TransportTrial.Exchange> instrument) throws Exception {
         String name = switch (scenario) {
             case "text" -> "demo";
             case "quiet", "voice", "interrupt", "image" -> "studio";
@@ -69,13 +72,14 @@ public final class ConfiguredRoundTrip {
                     expect(peer, STARTED);
                     expect(peer, initial);
                 }
-                TransportTrial.run(scenario, evaluation || cut ? 3 : 1, warmup, samples, i -> {
+                TransportTrial.Exchange exchange = i -> {
                     if (cut) peer.text(CUT);
                     peer.text(inputs[i]);
-                    if (evaluation) peer.text(BOUNDARY);
+                    if (evaluation && !waitForTranscript) peer.text(BOUNDARY);
                     expect(peer, cut ? CUT : inputs[i]);
                     long first = System.nanoTime();
                     if (evaluation) {
+                        if (waitForTranscript) peer.text(BOUNDARY);
                         expect(peer, reports[i]);
                         expect(peer, BOUNDARY);
                     } else if (cut) {
@@ -83,7 +87,8 @@ public final class ConfiguredRoundTrip {
                         expect(peer, inputs[i]);
                     }
                     return first;
-                });
+                };
+                TransportTrial.run(label, evaluation || cut ? 3 : 1, warmup, samples, instrument.apply(exchange));
                 peer.text(END);
                 if (active) expect(peer, STOPPED);
                 if (evaluation) expect(peer, reports[count - 1]);

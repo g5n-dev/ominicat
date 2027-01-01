@@ -16,6 +16,7 @@ ARCHIVES = {
     'flush': 'transport-flush-2027-01-01',
     'speech-pcm': 'synthesis-frames-2027-01-01',
     'runtime-view': 'runtime-snapshot-2027-01-01',
+    'turn-timing': 'turn-timing-2027-01-01',
     'configured-long': 'offline-long-2027-01-01',
     'configured': 'offline-configs-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
@@ -416,6 +417,18 @@ class TransportEvidenceTest(unittest.TestCase):
             row = next(r for r in variant['rows'] if r['scenario'] == case)
             self.assertNotEqual(count, row['samples'])
             row['samples'] = count
+            with self.assertRaises(ValueError):
+                trial.summarize(variant)
+
+    def test_turn_timing_preserves_the_offline_builds_and_checks_cpu_roles(self):
+        timed = self.saved('turn-timing')
+        original = self.matrix_metadata('configured-long')
+        for side in 'AB':
+            self.assertEqual(original['hashes'][side], timed['hashes'][side])
+        for key, value in [('clientNs', True), ('networkNs', -1), ('workerNs', 0),
+                           ('compilationMs', -1), ('unexpected', 1)]:
+            variant = copy.deepcopy(timed)
+            variant['rows'][0]['counters'][key] = value
             with self.assertRaises(ValueError):
                 trial.summarize(variant)
 

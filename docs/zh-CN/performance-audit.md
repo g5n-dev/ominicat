@@ -4530,6 +4530,49 @@ python3 scripts/paired_transport.py reports/performance-audit/offline-configs-20
 python3 scripts/paired_transport.py reports/performance-audit/offline-long-2027-01-01/paired.json
 ```
 
+## 转写回显何时到达
+
+[首次对照](#websocket-离线配置实测)中，客户端较早收到完整报告，首条回显却更慢。[本次复测](../../reports/performance-audit/turn-timing-2027-01-01/paired.json)沿用相同的两个服务端 JAR 和 `config/conversation.yaml`，保留 256 轮，逐项核对三条规则的结果、证据、淘汰计数、正常关闭和资源释放。全程仅使用 TCP 回环合成流量。
+
+`together` 先发转写与 `turn_end` 再读取。`wait` 则等到转写回显核对完成后才发送 `turn_end`。两种顺序的首条计时都从发送转写前开始，到核对转写回显结束。只有第二种顺序将客户端写入边界的时间排除在外。完整耗时均计至核对完评估报告及边界回执。
+
+每种顺序按 ABBA、BAAB、ABBA 启动 12 个独立 JVM。环境为 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定堆 512 MiB。每个 JVM 预热 4096 次、测量 8192 次。`-long` 行分别为 16384 和 32768 次。48 个进程共测量 983040 次交互。首条耗时列给出各侧六个进程均值的平均与范围，比值给出三个区组的平均与范围。箭头对比各进程统计值的均值 A → B，包括 P99。
+
+| 顺序 | 首条 A 微秒 | 首条 B 微秒 | 首条 A/B | 首条 P99 微秒 | 完整微秒 | 完整 A/B | 完整 P99 微秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 53.40 [52.69–53.77] | 58.18 [57.04–59.20] | 0.92 [0.90–0.93] | 90.81 → 110.12 | 136.18 → 69.38 | 1.96 [1.92–2.00] | 189.08 → 137.26 |
+| `wait` | 42.55 [41.57–44.92] | 42.36 [42.15–42.66] | 1.00 [0.99–1.03] | 82.72 → 81.35 | 159.36 → 93.55 | 1.70 [1.61–1.77] | 236.91 → 153.85 |
+| `together-long` | 51.96 [51.29–53.63] | 50.39 [50.20–50.68] | 1.03 [1.02–1.05] | 89.51 → 78.91 | 135.05 → 59.44 | 2.27 [2.27–2.28] | 184.54 → 98.04 |
+| `wait-long` | 41.14 [40.92–41.41] | 39.76 [39.20–40.81] | 1.03 [1.03–1.04] | 75.81 → 71.19 | 158.37 → 87.93 | 1.80 [1.76–1.86] | 216.88 → 142.15 |
+
+`ThreadMXBean` 在测量窗口的首尾读取客户端、Netty 事件循环和会话平台工作线程的 CPU。表中列出每次交互的 CPU。进程总量还包含 JVM 自身工作。`CompilationMXBean` 给出每个 JVM 在整个测量窗口内的累计编译时间，单位为毫秒。该时钟与 CPU 口径不同，不能与线程 CPU 相加或从进程 CPU 中扣除。分配量包含客户端与服务端。
+
+| 顺序 | 客户端微秒 | 网络微秒 | 会话微秒 | 进程微秒 | 编译毫秒/JVM | KiB/交互 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 34.31 → 33.36 | 32.84 → 34.17 | 86.35 → 16.67 | 197.77 → 236.84 | 386.17 → 1369.50 | 150.70 → 18.08 |
+| `wait` | 32.38 → 32.06 | 33.64 → 33.66 | 83.06 → 17.58 | 178.69 → 194.27 | 269.83 → 979.33 | 146.31 → 18.00 |
+| `together-long` | 33.96 → 31.76 | 31.03 → 27.69 | 86.88 → 12.90 | 156.67 → 74.08 | 80.83 → 45.33 | 150.89 → 18.05 |
+| `wait-long` | 31.99 → 31.88 | 30.87 → 30.06 | 85.34 → 16.12 | 152.02 → 80.54 | 48.67 → 69.17 | 142.01 → 18.06 |
+
+预热较短且连续发送时，首条核对慢 4.78 微秒，P99 升高 19.31 微秒。延后发送边界时首条响应基本持平，但完整交互需要更长时间。四组会话线程的 CPU 均下降。两组较短实验中进程 CPU 增加同时伴随更多编译活动。这些计数无法断定某次编译给某次交互增加了多少耗时。
+
+延长预热后，两种发送顺序的首条响应均改善约 3%。连续发送的完整交互提速 2.27 倍，B 的完整 P99 为 98.04 微秒，会话线程 CPU 为 12.90 微秒。长会话不能预测新进程最初几次回复的耗时，需保留短测结果。
+
+独立 JFR 录制包括启动、预期报告生成及完整的 `together-long` 负载。各行列出 CPU 采样最多的叶帧和样本数、权重最高的分配类型、GC 次数及累计暂停。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `together-long` | A | `StringConcatHelper.prepend` (104) | `byte[]` | 32 | 65.69 |
+| `together-long` | B | `WriterBasedJsonGenerator._writeString2` (15) | `byte[]` | 13 | 42.71 |
+
+```sh
+git worktree add --detach reports/local/offline-base fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/offline-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/turn-timing.json --collect turn-timing --base reports/local/offline-base
+python3 scripts/paired_transport.py reports/performance-audit/turn-timing-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。
