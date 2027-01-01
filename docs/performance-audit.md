@@ -2575,6 +2575,75 @@ python3 scripts/paired_workload.py reports/local/media-write.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/media-write-2027-01-01/paired.json
 ```
 
+## Standalone WebSocket controls
+
+`ControlFrames` checks every readable byte against the four standalone spellings accepted by `FrameCodec`. A mismatch, including whitespace, escapes or an envelope, keeps the full parser. Voice activity signals remain output only. Each write clones a private byte template into a separately releasable buffer. Generation changes, reset hooks and timers are unchanged.
+
+The [read](../reports/performance-audit/control-read-2027-01-01/paired.json), [write](../reports/performance-audit/control-write-2027-01-01/paired.json) and [reset](../reports/performance-audit/control-reset-2027-01-01/paired.json) trials compare `082fa24` (A) with the same candidate (B) and include SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and fixed 512 MiB heap. Each row has 12 fresh JVMs (ABBA, BAAB, ABBA). A and B show the mean and range of six process means. A/B is the mean and range of three block ratios. Arrows compare the averages of process statistics.
+
+The first two tables use JMH 1.37, one caller and GC profiling. Each JVM warms up for 3 × 500 ms and measures 5 × 500 ms. `WireDecodeProbe` borrows a direct buffer with a seven-byte offset. Setup and teardown verify the frame and reader index, then final release must succeed.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `start` | 137.43 [135.58–140.51] | 14.52 [14.44–14.63] | 9.47× [9.36–9.64] | 1080.00 → 16.00 |
+| `turn-end` | 142.55 [140.48–144.71] | 15.70 [15.66–15.73] | 9.08× [8.99–9.13] | 1096.00 → 16.00 |
+| `end` | 134.67 [133.59–136.36] | 13.24 [13.21–13.29] | 10.17× [10.13–10.20] | 1080.00 → 16.00 |
+| `interrupt` | 140.80 [139.57–141.98] | 15.63 [15.56–15.74] | 9.01× [8.95–9.04] | 1104.00 → 16.00 |
+| `interrupt-envelope` | 738.51 [735.61–741.29] | 740.99 [728.72–761.47] | 1.00× [0.99–1.01] | 2976.01 → 2976.01 |
+| `text` | 73.30 [70.21–77.65] | 72.25 [68.99–76.89] | 1.01× [1.01–1.02] | 104.00 → 104.00 |
+| `transcript` | 724.70 [719.63–728.63] | 727.51 [717.43–734.98] | 1.00× [0.99–1.00] | 3504.01 → 3504.01 |
+| `spaced` | 142.72 [141.66–143.62] | 142.81 [141.59–143.99] | 1.00× [0.99–1.01] | 1104.00 → 1104.00 |
+
+`WireEncodeProbe` checks byte equality against public serialization and releases each accepted frame within the measurement. Both probes exclude socket I/O.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `start` | 152.11 [151.44–152.80] | 23.68 [23.56–23.95] | 6.42× [6.41–6.44] | 888.00 → 104.00 |
+| `turn-end` | 160.08 [158.48–161.88] | 26.69 [26.47–27.03] | 6.00× [5.99–6.00] | 904.00 → 112.00 |
+| `end` | 152.31 [151.30–153.70] | 28.01 [26.67–33.07] | 5.45× [5.11–5.63] | 888.00 → 104.00 |
+| `interrupt` | 160.28 [158.83–162.34] | 27.88 [27.60–28.61] | 5.75× [5.68–5.78] | 912.00 → 112.00 |
+| `interrupt-envelope` | 411.14 [409.86–411.98] | 411.93 [409.05–413.52] | 1.00× [1.00–1.00] | 1344.00 → 1344.00 |
+| `text` | 59.25 [49.01–68.14] | 58.18 [46.97–69.47] | 1.02× [0.93–1.09] | 128.00 → 128.00 |
+| `transcript` | 547.42 [532.10–560.41] | 542.16 [528.50–563.44] | 1.01× [0.97–1.05] | 1720.01 → 1720.01 |
+| `speech-started` | 171.39 [168.82–173.40] | 27.07 [26.61–27.92] | 6.33× [6.22–6.41] | 928.00 → 120.00 |
+
+Reading and writing `interrupt` measured 9.01× [8.95–9.04] with 1104 → 16 B/op and 5.75× [5.68–5.78] with 912 → 112 B/op. The next two tables include the loopback TCP connection and both WebSocket peers.
+
+`ResetRoundTrip` sends an interrupt immediately followed by unique text without waiting for an acknowledgement. It checks every acknowledgement, the new echo, reset counts and cancellation of the previous continuation in `cancel`. Both sides have a ten-second reset deadline except in `disabled`. Cases use one stage except `sixteen`. The `repeated` case sends four interrupts before the text and permits reset coalescing. Each JVM uses one upgraded connection for 1024 warmups and 4096 measured exchanges. Close must deliver `end` and code `1000` before resource counters return to zero. Full time includes the echo and checks. First acknowledgement ends at the first verified interrupt response. CPU and allocation include both peers. The first warmup is in ms.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `disabled` | 65.65 [64.38–67.69] | 62.03 [57.76–79.23] | 1.06 [0.96–1.13] | 61.33 → 55.51 | 133.72 → 136.75 | 267.10 → 249.38 | 3.20 → 1.36 | 3.82 → 1.23 |
+| `one` | 66.09 [63.92–68.45] | 59.71 [59.26–60.31] | 1.11 [1.09–1.12] | 61.69 → 54.71 | 130.49 → 115.42 | 273.50 → 245.04 | 3.33 → 1.50 | 4.06 → 1.55 |
+| `sixteen` | 65.78 [64.40–66.76] | 60.76 [58.74–65.97] | 1.08 [1.03–1.13] | 61.28 → 55.58 | 129.24 → 125.51 | 271.64 → 251.07 | 3.85 → 2.01 | 4.07 → 1.46 |
+| `cancel` | 66.15 [64.84–67.75] | 62.65 [62.30–63.02] | 1.06 [1.04–1.08] | 61.51 → 57.67 | 131.66 → 118.03 | 274.83 → 252.78 | 3.37 → 1.54 | 4.13 → 1.57 |
+| `repeated` | 102.04 [96.77–107.90] | 92.97 [89.11–95.23] | 1.10 [1.08–1.11] | 96.99 → 88.34 | 190.42 → 161.65 | 439.53 → 380.64 | 10.82 → 3.44 | 4.93 → 2.08 |
+
+| Case | Ack A µs | Ack B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `disabled` | 52.30 [51.59–53.02] | 47.51 [44.91–55.84] | 1.10 [1.02–1.16] | 104.38 → 99.78 |
+| `one` | 52.76 [51.42–54.27] | 46.67 [45.86–47.55] | 1.13 [1.11–1.14] | 102.47 → 85.79 |
+| `sixteen` | 52.58 [51.77–53.34] | 47.18 [45.56–50.51] | 1.12 [1.07–1.16] | 103.02 → 91.67 |
+| `cancel` | 53.06 [51.78–54.17] | 47.80 [47.45–47.99] | 1.11 [1.09–1.14] | 103.38 → 87.59 |
+| `repeated` | 58.57 [54.49–65.72] | 51.53 [48.99–52.73] | 1.14 [1.10–1.16] | 130.49 → 104.17 |
+
+One interrupt measured 52.76 → 46.67 µs to acknowledgement and 66.09 → 59.71 µs through echo. Cancelling a continuation measured 66.15 → 62.65 µs. Four interrupts measured 102.04 → 92.97 µs and 10.82 → 3.44 KiB/op, with P99 at 190.42 → 161.65 µs. Single-stage P99 improved from 130.49 to 115.42 µs. The disabled control had a higher P99 (133.72 → 136.75 µs), and its mean-time ratio range crosses parity. JFR read samples shifted from parser construction to byte matching. In the candidate write profile the equality check had the highest sample count, and the owned Netty buffer had the largest allocation weight. The short network profiles collected only 10 and 5 CPU samples, insufficient for attribution. Byte arrays had the largest allocation weight on both sides.
+
+Separate full-process JFR runs recorded GC count / total pause ms for reads (118 → 17 / 85.11 → 25.12), writes (88 → 61 / 65.99 → 50.72) and four-interrupt exchanges (2 → 2 / 3.64 → 3.71). Each includes startup. The two codec runs use two one-second warmups and three one-second measurements of `interrupt` in the recording JVM. The exchange uses the same warmup and sample counts as the tables.
+
+```sh
+git worktree add --detach reports/local/control-base 082fa244293df5622469540c1a90fe49120d9529
+(cd reports/local/control-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in control-read control-write; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/control-base --collect "$key"
+done
+python3 scripts/paired_transport.py reports/local/control-reset.json --base reports/local/control-base --collect control-reset
+python3 scripts/paired_workload.py reports/performance-audit/control-read-2027-01-01/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/control-write-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/control-reset-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

@@ -108,6 +108,15 @@ WORKLOADS['endpoint'] = dict(WORKLOADS['capacity'], changed=[],
                              shared=[*WORKLOADS['capacity']['shared'], TRANSPORT + 'ServerCapacity.java',
                                      TRANSPORT + 'WriteDeadline.java'],
                              added=[TRANSPORT + 'WebSocketEndpoint.java'])
+WORKLOADS['control-reset'] = dict(
+    WORKLOADS['reset-limit'], flags=['deadline'], candidate_args=[],
+    shared=[*[TRANSPORT + name + '.java' for name in ('FrameCodec', 'PlainText', 'WebSocketEndpoint',
+                                                      'ServerCapacity', 'ServerMetrics', 'RuntimeSnapshot',
+                                                      'SessionDeadline', 'WriteDeadline')],
+            *[CORE + name + '.java' for name in ('Frame', 'FrameEnvelope', 'Pipeline', 'PipelineSession',
+                                                 'SessionQueue', 'WorkerThreads', 'EnvelopeProcessor')]],
+    changed=[TRANSPORT + 'InboundFrames.java', TRANSPORT + 'OutboundFrames.java'],
+    added=[TRANSPORT + 'ControlFrames.java'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

@@ -17,6 +17,8 @@ final class InboundFrames {
 
     static Frame decode(FrameCodec codec, TextWebSocketFrame message) throws IOException {
         ByteBuf bytes = message.content();
+        Frame.Control control = ControlFrames.decode(bytes);
+        if (control != null) return control;
         // Share the large-document escape check with the Jackson string path.
         boolean large = bytes.readableBytes() >= LARGE;
         boolean escaped = large && hasEscape(bytes);

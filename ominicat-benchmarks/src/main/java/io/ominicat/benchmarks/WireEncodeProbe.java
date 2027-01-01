@@ -28,7 +28,8 @@ public class WireEncodeProbe {
             "ascii-64k", "cjk-64k", "text-envelope", "reject-utf8", "prose-64k", "capital-64k", "latin-64k",
             "mixed-64k", "emoji-64k", "escape-last", "audio-960",
             "audio-480", "audio-1920", "audio-3840", "audio-4800", "audio-7680", "image-studio", "envelope-960",
-            "escaped-stream", "reject-stream", "reject-role", "reject-mime", "reject-expanded", "reject-both"})
+            "escaped-stream", "reject-stream", "reject-role", "reject-mime", "reject-expanded", "reject-both",
+            "start", "turn-end", "end", "interrupt", "interrupt-envelope", "speech-started"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
     private Frame frame;
@@ -91,6 +92,13 @@ public class WireEncodeProbe {
             case "reject-role" -> new Frame.Transcript("ok", "s", 10, 11, true, 0.8, "segment", 3, "a".repeat(65_536));
             case "reject-expanded" -> new Frame.Audio(payload(640), 16000, 1, "声".repeat(130), 20);
             case "reject-both" -> new Frame.Audio(payload(640), 16000, 1, "s".repeat(200), 0);
+            case "start" -> new Frame.Control(Frame.Signal.START);
+            case "turn-end" -> new Frame.Control(Frame.Signal.TURN_END);
+            case "end" -> new Frame.Control(Frame.Signal.END);
+            case "interrupt-envelope" -> new FrameEnvelope(new Frame.Control(Frame.Signal.INTERRUPT),
+                    "a", "s", "t", "c", "", 1, 2, 3);
+            case "interrupt" -> new Frame.Control(Frame.Signal.INTERRUPT);
+            case "speech-started" -> new Frame.Control(Frame.Signal.SPEECH_STARTED);
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
             case "audio-32k" -> new Frame.Audio(payload(32768), 48000, 2, "track", 128);
             case "image-64k", "reject-64k" -> new Frame.Image(payload(65536), "image/png");

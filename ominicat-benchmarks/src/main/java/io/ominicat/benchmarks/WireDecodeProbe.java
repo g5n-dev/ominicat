@@ -25,7 +25,8 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WireDecodeProbe {
     @Param({"text", "bilingual", "escaped", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k",
-            "image-envelope", "image-studio", "image-escaped", "escape-64k", "many-values"})
+            "image-envelope", "image-studio", "image-escaped", "escape-64k", "many-values",
+            "start", "turn-end", "end", "interrupt", "interrupt-envelope", "spaced"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
     private Object wire, content;
@@ -61,6 +62,12 @@ public class WireDecodeProbe {
             case "bilingual" -> new Frame.Text("Ready 准备好了 🌏");
             case "text" -> new Frame.Text("short message");
             case "transcript" -> new Frame.Transcript("你好，测试", "agent", 0, 1, true, 0.75);
+            case "start" -> new Frame.Control(Frame.Signal.START);
+            case "turn-end" -> new Frame.Control(Frame.Signal.TURN_END);
+            case "end" -> new Frame.Control(Frame.Signal.END);
+            case "interrupt-envelope" -> new FrameEnvelope(new Frame.Control(Frame.Signal.INTERRUPT),
+                    "a", "s", "t", "c", "", 1, 2, 3);
+            case "interrupt", "spaced" -> new Frame.Control(Frame.Signal.INTERRUPT);
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
             case "audio-3840" -> new Frame.Audio(payload(3840), 16000, 1);
             case "audio-48k" -> new Frame.Audio(payload(48000), 24000, 1);
@@ -75,6 +82,7 @@ public class WireDecodeProbe {
             default -> throw new IllegalArgumentException("unknown scenario");
         };
         String json = (String) codec.getMethod("encode", Frame.class).invoke(instance, expected);
+        if ("spaced".equals(scenario)) json = "{ \"type\": \"interrupt\" }";
         if ("image-studio".equals(scenario)) {
             var image = (Frame.Image) expected;
             var data = new byte[image.data().remaining()];
