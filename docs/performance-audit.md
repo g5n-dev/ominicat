@@ -3879,6 +3879,48 @@ python3 scripts/paired_workload.py reports/local/first-duration.json --base repo
 python3 scripts/paired_workload.py reports/performance-audit/first-duration-2027-01-01/paired.json
 ```
 
+## Evaluating as a conversation grows
+
+`LivePolicyProbe` submits a different final transcript and a turn boundary per step. Numeric prefixes time a whole session of 1, 8, 64 or 256 steps, starting empty and including evaluator creation and close. Other rows time a single step in a full 256-turn window. Rules are prebuilt. The three-rule cases use the two required phrases and the prohibited phrase from `config/conversation.yaml`. Only the first turn has the greeting and thanks. The other cases use 64 absent phrases, except `dense-8` with eight matching rules. `mixed-64` adds a question ratio. Two out of every three turns are by the target except for `even` (alternating), `mono` (all) and `none` (no target). Every step checks downstream order, eviction, score, rule status and IDs, evidence counts and start times, and duration by speaker. Computation includes these checks and excludes encoding and transport.
+
+Baseline `e8271d8` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/live-rules-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `1-3` | 346.80 [340.48–353.77] | 342.46 [337.84–345.61] | 1.01× [0.99–1.02] | 2248.00 → 2200.00 |
+| `1-64` | 2875.28 [2660.73–2948.99] | 2857.82 [2801.77–2901.66] | 1.01× [0.99–1.02] | 16056.03 → 15768.03 |
+| `8-3` | 2873.66 [2858.49–2896.91] | 1810.37 [1750.13–1825.38] | 1.59× [1.58–1.60] | 9080.03 → 5464.02 |
+| `8-64` | 20114.10 [18488.47–20753.98] | 11890.34 [11657.69–12034.71] | 1.69× [1.64–1.73] | 76328.24 → 18952.14 |
+| `64-3` | 24962.24 [24602.33–25323.86] | 15997.20 [15691.94–16662.22] | 1.56× [1.54–1.59] | 67312.29 → 34672.19 |
+| `64-64` | 150762.65 [149406.08–151728.03] | 94085.60 [90208.28–99307.56] | 1.60× [1.59–1.62] | 530975.10 → 46587.77 |
+| `256-3` | 85410.27 [83388.88–86698.70] | 60386.26 [55292.77–61862.76] | 1.42× [1.39–1.45] | 271153.00 → 137491.37 |
+| `256-64` | 531986.43 [520224.98–538872.71] | 326703.16 [312406.45–332832.39] | 1.63× [1.61–1.67] | 2105766.27 → 142662.51 |
+| `uneven-3` | 361.16 [357.83–364.35] | 255.58 [239.24–268.80] | 1.41× [1.37–1.45] | 1001.20 → 484.51 |
+| `uneven-64` | 2291.06 [2126.17–2406.64] | 1469.60 [1454.67–1486.71] | 1.56× [1.53–1.61] | 8170.69 → 480.02 |
+| `even-3` | 329.73 [322.24–334.29] | 245.62 [240.81–247.66] | 1.34× [1.33–1.37] | 626.19 → 484.86 |
+| `even-64` | 1568.38 [1401.23–1702.53] | 1161.09 [970.58–1314.87] | 1.36× [1.27–1.53] | 1344.02 → 480.01 |
+| `mono-64` | 1674.92 [1648.13–1704.59] | 1565.20 [1531.95–1611.46] | 1.07× [1.04–1.09] | 1240.02 → 376.02 |
+| `none-64` | 1144.45 [1130.19–1156.82] | 696.42 [680.07–714.55] | 1.64× [1.62–1.66] | 1216.01 → 352.01 |
+| `dense-8` | 1253.48 [1180.32–1306.82] | 1115.75 [1101.45–1125.51] | 1.12× [1.10–1.14] | 3137.35 → 2266.68 |
+| `mixed-64` | 2482.38 [2268.34–2651.20] | 1642.26 [1578.34–1845.36] | 1.52× [1.33–1.64] | 8538.70 → 1424.02 |
+
+Built-in phrases only depend on speaker presence and the first eight excerpts. The question rule needs the exact denominator and every question. While consecutive changes leave all target turns in place, the window updates timing and defers rule work until the next target change. An immutable list can be reused until a result changes. Expired evidence is dropped on commit. For three and 64 phrases a single turn measured 1.01× [0.99–1.02] and 1.01× [0.99–1.02]. The first 256 reports measured 1.42× [1.39–1.45] with 265 → 134 KiB/op and 1.63× [1.61–1.67] with 2056 → 139 KiB/op. Once full, the uneven workloads measured 1.41× [1.37–1.45] and 1.56× [1.53–1.61]. With 64 phrases, alternating speakers measured 1.36× [1.27–1.53] and a missing target 1.64× [1.62–1.66]. Dense hits measured 1.12× [1.10–1.14]. Adding the ratio measured 1.52× [1.33–1.64].
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `256-64` | A | `RollingEvaluation$Matches.evaluate` (196) | `byte[]` | 62 | 46.90 |
+| `256-64` | B | `RollingEvaluation$Matches.evaluate` (208) | `ConversationMetrics` | 9 | 10.84 |
+
+```sh
+git worktree add --detach reports/local/live-rules-base e8271d820eb7f81d7bf76a3661da0c3e47cf0a2e
+(cd reports/local/live-rules-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/live-rules.json --base reports/local/live-rules-base --collect live-rules
+python3 scripts/paired_workload.py reports/performance-audit/live-rules-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

@@ -657,6 +657,12 @@ Java 17 coverage and SBOM passed 839 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 840 tests with 512 stress seeds. Java 21 passed 64 focused tests. Checks include ties, third-speaker fallback, linked lists, immutable lists, preservation of caller order, zero duration and `Long.MAX_VALUE`.
 
+## Evaluating as a conversation grows
+
+[Evaluating as a conversation grows](performance-audit.md#evaluating-as-a-conversation-grows) separates speaker presence from the denominator needed for a ratio. Across 192 JMH forks, growing to 256 reports measured 1.42× [1.39–1.45] with the three example phrases and 1.63× [1.61–1.67] with 64 phrases. The one-turn cases measured 1.01× [0.99–1.02] and 1.01× [0.99–1.02].
+
+Java 17 coverage and SBOM passed 842 tests with 512 stress seeds. Java 21 passed 63 focused tests. Differential checks cover four capacities, repeated IDs, skipped reports, restore and loss and return of the target speaker.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

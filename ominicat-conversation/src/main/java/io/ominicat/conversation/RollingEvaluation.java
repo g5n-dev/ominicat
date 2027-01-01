@@ -20,6 +20,8 @@ final class RollingEvaluation {
     private final int capacity;
     private Turn expiring;
     private final Matches[] rules;
+    private List<RuleResult> previous;
+    private boolean targetChanged;
     private int removed;
     private int pending;
     private int selected;
@@ -89,6 +91,7 @@ final class RollingEvaluation {
         if (expiring != null) {
             if (expiring.speaker().equals(target)) {
                 selected--;
+                targetChanged = true;
                 for (Matches matches : rules) matches.expire(expiring);
             }
             removed = Math.min(capacity, removed + 1);
@@ -101,15 +104,26 @@ final class RollingEvaluation {
     private void include(int index) {
         Turn turn = window.turn(index);
         intervals.include(index, turn, expiring);
-        if (turn.speaker().equals(target)) selected++;
+        if (turn.speaker().equals(target)) {
+            selected++;
+            targetChanged = true;
+        }
     }
 
     List<RuleResult> evaluate() {
-        List<RuleResult> results = new ArrayList<>(rules.length);
-        for (Matches matches : rules) results.add(matches.evaluate());
+        // Non-target traffic still updates metrics. Keep pending/removed so that
+        // a later target update sees all shifts since the last actual search.
+        if (!targetChanged && previous != null) return previous;
+        for (Matches matches : rules) matches.evaluate();
+        targetChanged = false;
         pending = 0;
         removed = 0;
-        return results;
+        if (previous == null) {
+            var results = new RuleResult[rules.length];
+            for (int i = 0; i < rules.length; i++) results[i] = rules[i].cached;
+            previous = List.of(results);
+        }
+        return previous;
     }
 
     ConversationMetrics metrics() {
@@ -124,7 +138,7 @@ final class RollingEvaluation {
         // It stops at the eighth hit even when the window has thousands of turns.
         private int searched;
         private int hits;
-        private int lastSelected;
+        private int lastSelectionKey;
         private int lastCount;
         private RuleResult cached;
 
@@ -171,7 +185,7 @@ final class RollingEvaluation {
             cached = null;
         }
 
-        private RuleResult evaluate() {
+        private void evaluate() {
             ToIntFunction<String> scan = rule.scanner();
             int size = window.size();
             searched = Math.max(0, searched - removed);
@@ -194,12 +208,13 @@ final class RollingEvaluation {
             }
             List<Evidence> evidence = excerpts == null ? List.of() : excerpts;
             int count = countAll ? hits : evidence.size();
-            if (cached == null || lastSelected != selected || lastCount != count) {
+            int key = rule.selectionKey(selected);
+            if (cached == null || lastSelectionKey != key || lastCount != count) {
                 cached = rule.result(selected, count, evidence);
-                lastSelected = selected;
+                previous = null;
+                lastSelectionKey = key;
                 lastCount = count;
             }
-            return cached;
         }
 
         // Once the entire window is pending, even the oldest turn is uncounted.
@@ -209,6 +224,7 @@ final class RollingEvaluation {
             if (excerpts != null && !excerpts.isEmpty() && excerpts.get(0).segmentId().equals(turn.segmentId())) {
                 excerpts.remove(0);
                 cached = null;
+                previous = null;
             }
         }
     }
