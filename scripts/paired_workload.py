@@ -25,6 +25,11 @@ CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
 WORKLOADS = {
+    'plugin-types': dict(fixture='PluginTypeProbe', method='construct', parameter='scenario',
+                         scenarios=['short', 'ordinary', 'limit', 'stages', 'descriptions', 'registration'],
+                         variants={'A': None, 'B': None}, source=CORE + 'spi/ProcessorFactory.java',
+                         shared=[CORE + 'spi/PluginRegistry.java', CORE + 'spi/ProcessorDescription.java',
+                                 TRANSPORT + 'RuntimeConfig.java']),
     'speech-default': dict(fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario',
                            worker_teardown=True, scenarios=['speech-640', 'speech-48000', 'speech-48000-idle'],
                            variants={'A': None, 'B': None}, source=BODY + 'SpeechFactory.java',

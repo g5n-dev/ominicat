@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import io.ominicat.core.spi.ProcessorFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -115,7 +116,7 @@ public record RuntimeConfig(
     /** A plugin type and its own validated, string-valued options. */
     public record Stage(String type, Map<String, String> options) {
         public Stage {
-            if (type == null || !type.matches("[a-z][a-z0-9._-]{0,63}")) throw new IllegalArgumentException("stage type must be a valid plugin identifier");
+            if (!ProcessorFactory.isValidType(type)) throw new IllegalArgumentException("stage type must be a valid plugin identifier");
             options = options == null ? Map.of() : Map.copyOf(options);
         }
     }

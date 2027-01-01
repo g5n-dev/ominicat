@@ -11,6 +11,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class RuntimeConfigTest {
     @TempDir Path temporary;
 
+    @Test void stagesUseTheSameIdentifiersAsThePluginRegistry() {
+        for (String valid : List.of("a", "foo.bar_8-v1", "z".repeat(64))) {
+            assertEquals(valid, new RuntimeConfig.Stage(valid, null).type());
+        }
+        for (String invalid : List.of("", "8", "Foo", "föo", "a ".repeat(2), "a".repeat(65))) {
+            assertThrows(IllegalArgumentException.class, () -> new RuntimeConfig.Stage(invalid, null));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new RuntimeConfig.Stage(null, null));
+    }
+
     @Test void omittedSettingsUseDefaults() throws Exception {
         var config = load("port: 0\n");
         assertEquals(0, config.port());

@@ -2427,6 +2427,31 @@ python3 scripts/paired_transport.py reports/local/yaml.json --base reports/local
 python3 scripts/paired_transport.py reports/performance-audit/yaml-settings-2027-01-01/paired.json
 ```
 
+## Processor type validation
+
+`PluginTypeProbe` constructs one real `RuntimeConfig.Stage` with four, 22 or 64 ASCII characters, or constructs 64 distinct stages, 64 descriptions with no capabilities or a registry of 64 legacy factories using a class loader with no providers. The two deployments use the same method handle for stage creation. Registration includes discovery against the empty loader. Setup verifies names, type count and artifact origins. The measured operations return the new object or batch to JMH. No processor is instantiated and no frames flow.
+
+Baseline `61c7d66` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/plugin-types-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `short` | 129.65 [123.01–134.29] | 6.33 [6.27–6.35] | 20.49× [20.21–20.85] | 1528.00 → 24.00 |
+| `ordinary` | 203.26 [195.15–208.28] | 13.38 [13.20–13.53] | 15.19× [15.16–15.27] | 1528.00 → 24.00 |
+| `limit` | 367.56 [355.20–374.99] | 17.87 [17.82–17.95] | 20.56× [20.20–20.93] | 1528.00 → 24.00 |
+| `stages` | 13345.15 [12943.54–13845.77] | 1364.03 [1344.53–1398.12] | 9.78× [9.63–9.88] | 98064.16 → 1808.02 |
+| `descriptions` | 9751.91 [8352.35–15591.45] | 1317.00 [1288.23–1334.73] | 7.41× [6.46–9.24] | 14608.11 → 1808.02 |
+| `registration` | 15167.36 [14579.51–15333.07] | 2885.57 [2825.12–2924.33] | 5.26× [5.15–5.37] | 100952.18 → 4664.03 |
+
+The same processor name previously had three validators. Stage and registry construction compiled regular expressions on each call and description construction used a precompiled pattern. All three now use `ProcessorFactory.isValidType`. The syntax remains `[a-z][a-z0-9._-]{0,63}`. One ordinary stage measured 15.19× [15.16–15.27]. The three batches measured 9.78× [9.63–9.88] for stages (98064 → 1808 B/op), 7.41× [6.46–9.24] for descriptions and 5.26× [5.15–5.37] for registration. Separate profiles of 64 stages put regular expression matching at the top of the baseline CPU stacks. Boolean, integer and regex helper arrays led allocation weights. The candidate sampled the shared character check and mainly allocated stages and their result array. The two one-second warmups and three one-second measurements plus startup recorded 115 → 21 collections and 76.42 → 20.72 ms of pauses. These fixed-duration profiles complete different numbers of batches. Use JMH for per-batch cost.
+
+```sh
+git worktree add --detach reports/local/plugin-types-base 61c7d662aa8e9990c152e2004b6f054d753e3c3f
+(cd reports/local/plugin-types-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/plugin-types.json --base reports/local/plugin-types-base --collect plugin-types
+python3 scripts/paired_workload.py reports/performance-audit/plugin-types-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
