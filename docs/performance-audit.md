@@ -3604,7 +3604,7 @@ Separate full-process JFR recordings include startup, two 1 s warmups and three 
 | `32-10000` | A | `TimSort.mergeLo` (61) | `Object[]` | 13 | 19.32 |
 | `32-10000` | B | `IntervalCoverage.update` (68) | `int[]` | 7 | 11.10 |
 
-**Heap retained between evaluations.** [DurationFootprint](../validation/DurationFootprint.java), SHA-256 `47f99521dd05e6dbaacf13fdb9c42fe0734d551fe00fb0b9cc5353ea4709f84c`, uses the same two JARs in eight other Java 17 JVMs (ABBA, BAAB). For each row, run the entire case once for warmup, then once for measurement. Each evaluation follows an adjacent reversal of an 8 ms turn with 10 ms spacing. Speakers alternate or every retained turn has its own speaker. The driver checks the reported union, duration, speaker count, first speaker duration, score, window size and evictions. Live heap is sampled after explicit collections with Serial GC compacting on every full collection immediately before and after closing the evaluators. References to sessions and the common starting snapshot stay live across both samples. One more sample uses the same input with no evaluations. Each pair shows **additional live heap over input only / bytes released by close** per session, across four JVMs per side. Each sample includes 64 small or 4 large sessions. A keeps a cached snapshot and metrics in its window after close. This noisy diagnostic includes JVM heap variation, separate from JMH allocation per operation. It cannot size a deployment.
+**Heap retained between evaluations.** [DurationFootprint](https://github.com/g5n-dev/ominicat/blob/63a0fc97595a363c0973ee0395d274234c49bd19/validation/DurationFootprint.java), SHA-256 `47f99521dd05e6dbaacf13fdb9c42fe0734d551fe00fb0b9cc5353ea4709f84c`, uses the same two JARs in eight other Java 17 JVMs (ABBA, BAAB). For each row, run the entire case once for warmup, then once for measurement. Each evaluation follows an adjacent reversal of an 8 ms turn with 10 ms spacing. Speakers alternate or every retained turn has its own speaker. The driver checks the reported union, duration, speaker count, first speaker duration, score, window size and evictions. Live heap is sampled after explicit collections with Serial GC compacting on every full collection immediately before and after closing the evaluators. References to sessions and the common starting snapshot stay live across both samples. One more sample uses the same input with no evaluations. Each pair shows **additional live heap over input only / bytes released by close** per session, across four JVMs per side. Each sample includes 64 small or 4 large sessions. A keeps a cached snapshot and metrics in its window after close. This noisy diagnostic includes JVM heap variation, separate from JMH allocation per operation. It cannot size a deployment.
 
 | Turns | Speakers | Reports | A bytes | B bytes |
 | ---: | ---: | ---: | --- | --- |
@@ -3630,7 +3630,8 @@ done
 mkdir -p reports/local/time-order-heap
 a=reports/local/time-order-base/ominicat-server/target/ominicat-server.jar
 b=ominicat-server/target/ominicat-server.jar
-javac --release 17 -cp "$a" -d reports/local/time-order-heap validation/DurationFootprint.java
+git show 63a0fc97595a363c0973ee0395d274234c49bd19:validation/DurationFootprint.java > reports/local/time-order-heap/DurationFootprint.java
+javac --release 17 -cp "$a" -d reports/local/time-order-heap reports/local/time-order-heap/DurationFootprint.java
 for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
   java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/time-order-heap:$jar" DurationFootprint
 done
@@ -3688,7 +3689,8 @@ Repeat the [live heap diagnostic](#out-of-order-speech-durations) using `Duratio
 mkdir -p reports/local/coverage-size-heap
 a=reports/local/coverage-size-base/ominicat-server/target/ominicat-server.jar
 b=ominicat-server/target/ominicat-server.jar
-javac --release 17 -cp "$a" -d reports/local/coverage-size-heap validation/DurationFootprint.java
+git show 63a0fc97595a363c0973ee0395d274234c49bd19:validation/DurationFootprint.java > reports/local/coverage-size-heap/DurationFootprint.java
+javac --release 17 -cp "$a" -d reports/local/coverage-size-heap reports/local/coverage-size-heap/DurationFootprint.java
 for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
   java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/coverage-size-heap:$jar" DurationFootprint
 done
@@ -3758,6 +3760,84 @@ for trial in speaker-union speaker-lookup; do
   python3 scripts/paired_workload.py "reports/local/$trial.json" --base reports/local/speaker-totals-base --collect "$trial"
   python3 scripts/paired_workload.py "reports/performance-audit/$trial-2027-01-01/paired.json"
 done
+```
+
+## Retaining the successor for ordered overlap
+
+For nondecreasing starts, when the next interval covers the previous tail, only the difference in their start times can leave the union. The queue holds the successor itself. When the next interval ends sooner, several later intervals may cover the tail. Only this case needs a coverage record. A gap before a later overlap leaves its queue entry intact. This accounting applies independently to all turns and each speaker.
+
+Across 144 fresh JVMs, the [overlap workloads](#rolling-speech-duration-with-overlaps) check the complete moving report. The new `varied` cases change speakers unevenly and cycle through 17 durations from 0 to 51 ms. Neither capacity is a multiple of the period. The expected per-speaker and overall unions come from independent millisecond bit sets at each phase.
+
+Baseline `91dfe2e` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/adjacent-2027-01-01/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 129.46 [128.11–131.66] | 129.70 [128.00–132.30] | 1.00× [0.99–1.01] | 584.00 → 584.00 |
+| `overlap-256` | 142.84 [139.26–144.59] | 137.68 [136.52–138.83] | 1.04× [1.03–1.06] | 616.00 → 584.00 |
+| `shared-256` | 147.56 [146.40–148.81] | 141.87 [140.68–143.47] | 1.04× [1.04–1.05] | 648.00 → 584.00 |
+| `nested-256` | 145.13 [143.69–147.33] | 142.72 [141.86–143.99] | 1.02× [1.01–1.02] | 616.00 → 600.00 |
+| `varied-256` | 177.61 [171.24–182.51] | 173.18 [171.49–177.30] | 1.03× [1.02–1.04] | 725.18 → 710.12 |
+| `reversed-256` | 457.37 [454.15–464.59] | 473.48 [454.70–554.88] | 0.97× [0.90–1.01] | 536.51 → 536.51 |
+| `gap-10000` | 140.01 [137.91–141.42] | 140.60 [138.66–145.27] | 1.00× [0.99–1.00] | 584.00 → 584.00 |
+| `overlap-10000` | 147.75 [142.02–168.97] | 145.68 [143.18–146.80] | 1.01× [0.97–1.08] | 622.67 → 584.00 |
+| `shared-10000` | 160.21 [156.30–163.72] | 153.78 [150.17–156.38] | 1.04× [1.02–1.06] | 648.00 → 584.00 |
+| `nested-10000` | 151.64 [149.96–153.53] | 149.94 [146.33–154.64] | 1.01× [1.01–1.01] | 616.00 → 600.00 |
+| `varied-10000` | 194.55 [186.02–223.05] | 183.93 [180.25–187.13] | 1.06× [1.02–1.11] | 731.85 → 710.12 |
+| `reversed-10000` | 728.54 [633.55–780.12] | 738.72 [638.70–802.36] | 0.99× [0.91–1.09] | 536.51 → 536.51 |
+
+With 10000 turns of 26 ms, the additional heap over input alone measured 749104 → 109200 B (−85.4%) and the moving case measured 1.04× [1.02–1.06] with 648 → 584 B/op. For 16 ms turns the same window measured 1.01× [0.97–1.08] with 623 → 584 B/op and 378208 → 58240 B (−84.6%) retained. The 256-turn case measured 1.04× [1.03–1.06]. The 10000-turn gap, nested and varied controls measured 1.00× [0.99–1.00], 1.01× [1.01–1.01] and 1.06× [1.02–1.11]. The biggest increase was 3.5% on `reversed-256`.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `shared-10000` | A | `ConversationEvaluatorProcessor.report` (34) | `String` | 60 | 82.10 |
+| `shared-10000` | B | `OrderedIntervals.add` (54) | `Object[]` | 57 | 67.64 |
+
+Repeat the [live heap diagnostic](#out-of-order-speech-durations) using `DurationFootprint` (SHA-256 `248e2ebd5196753fed57f58e31588e46b255edd93e1fd6f89e35f2893a0f518e`) with `--ordered` and these JARs. Use two alternating speakers, starts spaced 10 ms apart and 64 moving reports. Each pair gives extra heap over input alone / bytes released at close per session, four JVMs per side, in ABBA and BAAB order. Run this after building the two JARs as shown below.
+
+| Turns | Span ms | Reports | A bytes | B bytes |
+| ---: | ---: | ---: | --- | --- |
+| 256 | 8 | 64 | 965/960, 962/960, 962/960, 962/960 | 964/960, 962/960, 964/960, 977/960 |
+| 10000 | 8 | 64 | 1090/960, 1090/960, 1024/960, 1090/960 | 1024/960, 1090/960, 1090/960, 1024/960 |
+| 256 | 16 | 64 | 10656/10656, 10656/10656, 10660/10656, 10656/10656 | 2500/2496, 2496/2496, 2496/2496, 2500/2496 |
+| 10000 | 16 | 64 | 378208/378208, 378208/378208, 378208/378208, 378208/378208 | 58240/58240, 58240/58240, 58240/58240, 58240/58240 |
+| 256 | 26 | 64 | 20193/20192, 20193/20192, 20193/20192, 20193/20192 | 3905/3904, 3905/3904, 3905/3904, 3905/3904 |
+| 10000 | 26 | 64 | 749104/749104, 749104/749104, 749104/749104, 749104/749104 | 109200/109200, 109200/109200, 109200/109200, 109200/109200 |
+
+```sh
+mkdir -p reports/local/adjacent-heap
+a=reports/local/adjacent-base/ominicat-server/target/ominicat-server.jar
+b=ominicat-server/target/ominicat-server.jar
+javac --release 17 -cp "$a" -d reports/local/adjacent-heap validation/DurationFootprint.java
+for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
+  java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/adjacent-heap:$jar" DurationFootprint --ordered
+done
+```
+
+The reversed control uses the unordered path after its initial setup. It measured 0.97× [0.90–1.01] and 0.99× [0.91–1.09] at 256 and 10000 turns. Given this spread, a [second run](../reports/performance-audit/adjacent-repeat-2027-01-01/paired.json) repeated the entire 144-process matrix on the same artifacts and settings. The reversed cases measured 1.01× [0.98–1.07] and 0.99× [0.98–1.01]. The shared overlap case at 10000 measured 1.04× [1.04–1.05]. Both matrices are shown separately. Run the collection command again with a different output path to repeat it.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 129.41 [128.67–129.86] | 129.83 [128.03–131.52] | 1.00× [0.99–1.01] | 584.00 → 584.00 |
+| `overlap-256` | 141.84 [140.29–144.33] | 138.67 [137.13–140.15] | 1.02× [1.02–1.03] | 616.00 → 584.00 |
+| `shared-256` | 146.60 [144.18–152.56] | 144.04 [142.74–145.79] | 1.02× [1.01–1.03] | 648.00 → 584.00 |
+| `nested-256` | 145.11 [143.06–147.50] | 143.44 [141.32–145.78] | 1.01× [1.00–1.02] | 616.00 → 600.00 |
+| `varied-256` | 176.62 [174.28–179.55] | 174.23 [172.89–177.07] | 1.01× [1.01–1.02] | 725.18 → 710.12 |
+| `reversed-256` | 468.27 [451.84–523.40] | 464.01 [455.52–475.34] | 1.01× [0.98–1.07] | 536.51 → 536.51 |
+| `gap-10000` | 139.74 [137.25–141.83] | 141.16 [137.99–143.64] | 0.99× [0.99–0.99] | 584.00 → 584.00 |
+| `overlap-10000` | 143.43 [141.06–146.27] | 143.25 [139.91–147.56] | 1.00× [0.99–1.01] | 616.00 → 584.00 |
+| `shared-10000` | 159.85 [156.71–166.77] | 152.99 [148.98–156.17] | 1.04× [1.04–1.05] | 648.00 → 584.00 |
+| `nested-10000` | 152.69 [149.21–155.98] | 149.87 [148.68–151.15] | 1.02× [1.00–1.03] | 616.00 → 600.00 |
+| `varied-10000` | 186.47 [183.31–189.40] | 184.88 [181.09–188.95] | 1.01× [1.00–1.02] | 725.18 → 710.12 |
+| `reversed-10000` | 710.24 [636.63–777.72] | 717.78 [626.11–807.68] | 0.99× [0.98–1.01] | 536.51 → 536.51 |
+
+```sh
+git worktree add --detach reports/local/adjacent-base 91dfe2e8804b9762f63581e168eb725412aa5c70
+(cd reports/local/adjacent-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/adjacent.json --base reports/local/adjacent-base --collect adjacent
+python3 scripts/paired_workload.py reports/performance-audit/adjacent-2027-01-01/paired.json
 ```
 
 ## Remaining optimization candidates

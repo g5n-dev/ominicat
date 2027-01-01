@@ -5,6 +5,7 @@ import io.ominicat.conversation.EvaluationFrame;
 import io.ominicat.conversation.PolicyRules;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
+import java.util.BitSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -24,9 +25,14 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class WindowIntervalProbe implements FrameSink {
     @Param({"reversed-256", "gap-256", "overlap-256", "shared-256", "nested-256",
-            "reversed-10000", "gap-10000", "overlap-10000", "shared-10000", "nested-10000"})
+            "reversed-10000", "gap-10000", "overlap-10000", "shared-10000", "nested-10000",
+            "varied-256", "varied-10000"})
     public String scenario;
 
+    // A period coprime to both capacities changes which speaker the new turn replaces.
+    private static final int[] LENGTHS = {0, 15, 8, 51, 2, 16, 16, 5, 25, 40, 4, 6, 12, 8, 19, 24, 2};
+    private record Totals(long duration, long speech, long a, long b) {}
+    private Totals[] varied;
     private ConversationEvaluatorProcessor processor;
     private int capacity;
     private int span;
@@ -43,6 +49,11 @@ public class WindowIntervalProbe implements FrameSink {
             case "shared" -> 26;
             case "nested" -> 0;
             case "reversed" -> -1;
+            case "varied" -> {
+                varied = new Totals[LENGTHS.length];
+                for (int i = 0; i < varied.length; i++) varied[i] = coverage(i);
+                yield 0;
+            }
             default -> throw new IllegalArgumentException(scenario);
         };
         processor = new ConversationEvaluatorProcessor("a",
@@ -52,11 +63,35 @@ public class WindowIntervalProbe implements FrameSink {
         evaluate();
     }
 
+    private static boolean speakerA(int phase) { return phase % 3 != 1; }
+
+    private Totals coverage(int from) {
+        BitSet a = new BitSet();
+        BitSet b = new BitSet();
+        int duration = 0;
+        for (int i = 0; i < capacity; i++) {
+            int phase = (from + i) % LENGTHS.length;
+            int end = i * 10 + LENGTHS[phase];
+            duration = Math.max(duration, end);
+            (speakerA(phase) ? a : b).set(i * 10, end);
+        }
+        int speechA = a.cardinality();
+        a.or(b);
+        return new Totals(duration, a.cardinality(), speechA, b.cardinality());
+    }
+
     private void append() throws Exception {
         long index = next++;
         boolean a = (index & 1) == 0;
         long begin = 10 * (span < 0 ? index ^ 1L : index);
-        long end = begin + (span < 0 ? 8 : span != 0 ? span : a ? 36 : 4);
+        long end;
+        if (varied != null) {
+            int phase = (int) (index % LENGTHS.length);
+            a = speakerA(phase);
+            end = begin + LENGTHS[phase];
+        } else {
+            end = begin + (span < 0 ? 8 : span != 0 ? span : a ? 36 : 4);
+        }
         expected = new Frame.Transcript("ok", a ? "a" : "b", begin, end, true, -1, "s-" + index, 0, "party");
         processor.process(expected, this);
         if (expected != null) throw new IllegalStateException("missing transcript");
@@ -66,7 +101,13 @@ public class WindowIntervalProbe implements FrameSink {
         append();
         EvaluationFrame result = processor.evaluate();
         long duration, speech, a, b;
-        if (span < 0) {
+        if (varied != null) {
+            var totals = varied[(int) ((next - capacity) % LENGTHS.length)];
+            duration = totals.duration();
+            speech = totals.speech();
+            a = totals.a();
+            b = totals.b();
+        } else if (span < 0) {
             // Swap each adjacent pair. Starting on B adds two positions to the range.
             duration = 10L * (capacity - 1 + ((next - capacity) % 2 == 0 ? 0 : 2)) + 8;
             speech = 8L * capacity;

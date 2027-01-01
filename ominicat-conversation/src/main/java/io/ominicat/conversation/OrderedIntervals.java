@@ -35,7 +35,8 @@ final class OrderedIntervals {
         private Turn last;
         private long end;
         private long millis;
-        private ArrayDeque<Overlap> overlaps;
+        private ArrayDeque<Turn> successors;
+        private ArrayDeque<Overlap> nested;
         private ArrayDeque<Overlap> open;
 
         void add(Turn turn) {
@@ -46,10 +47,15 @@ final class OrderedIntervals {
                 while (!open.isEmpty() && open.getLast().include(turn)) open.removeLast();
             }
             if (last != null && turn.startMillis() < last.endMillis()) {
-                var overlap = new Overlap(last);
-                if (overlaps == null) overlaps = new ArrayDeque<>();
-                overlaps.addLast(overlap);
-                if (!overlap.include(turn)) {
+                if (turn.endMillis() >= last.endMillis()) {
+                    // A single successor already covers the rest of the older turn.
+                    if (successors == null) successors = new ArrayDeque<>();
+                    successors.addLast(turn);
+                } else {
+                    var overlap = new Overlap(last);
+                    overlap.include(turn);
+                    if (nested == null) nested = new ArrayDeque<>();
+                    nested.addLast(overlap);
                     if (open == null) open = new ArrayDeque<>();
                     open.addLast(overlap);
                 }
@@ -62,12 +68,17 @@ final class OrderedIntervals {
 
         void remove(Turn turn) {
             long lost = turn.endMillis() - turn.startMillis();
-            if (overlaps != null && !overlaps.isEmpty() && overlaps.getFirst().owner == turn) {
-                var overlap = overlaps.removeFirst();
+            if (nested != null && !nested.isEmpty() && nested.getFirst().owner == turn) {
+                var overlap = nested.removeFirst();
                 lost -= overlap.covered;
                 // If no later turn reached this end, the greatest remaining
                 // end is the furthest one seen inside the expiring interval.
-                if (open != null && open.peekFirst() == overlap) end = open.removeFirst().reach;
+                if (open.peekFirst() == overlap) end = open.removeFirst().reach;
+            } else if (successors != null && !successors.isEmpty()
+                    && successors.getFirst().startMillis() < turn.endMillis()) {
+                // An intervening gap puts all later starts at or after this end.
+                // Only the immediate successor can therefore satisfy this check.
+                lost = successors.removeFirst().startMillis() - turn.startMillis();
             }
             millis -= lost;
             if (--count == 0) {

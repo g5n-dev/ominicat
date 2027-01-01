@@ -645,6 +645,12 @@ Java 17 coverage and SBOM passed 835 tests and 512 stress seeds. Java 21 passed 
 
 Java 17 coverage and SBOM passed 838 tests with 512 stress seeds. Java 21 passed 62 focused tests. Independent checks cover changes in global overlap, equal-length replacements that change one speaker total, retained snapshots, delayed reports and speaker rotation.
 
+## Retaining the successor for ordered overlap
+
+[Simple ordered overlap](performance-audit.md#retaining-the-successor-for-ordered-overlap) now needs only a successor reference. With 10000 turns of 26 ms, the additional heap over input alone measured 749104 → 109200 B (−85.4%) and the moving case measured 1.04× [1.02–1.06] with 648 → 584 B/op. A second matrix of 144 JVMs measured 1.04× [1.04–1.05] on the same artifacts.
+
+Java 17 coverage and SBOM passed 839 tests with 512 stress seeds. Java 21 passed 63 focused tests. A dedicated eviction sequence interleaves gaps, ties, partial overlaps, nesting and zero-length turns across two speakers.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

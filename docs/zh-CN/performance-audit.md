@@ -3604,7 +3604,7 @@ done
 | `32-10000` | A | `TimSort.mergeLo` (61) | `Object[]` | 13 | 19.32 |
 | `32-10000` | B | `IntervalCoverage.update` (68) | `int[]` | 7 | 11.10 |
 
-**评估之间常驻的堆内存。** [DurationFootprint](../../validation/DurationFootprint.java) 的 SHA-256 为 `47f99521dd05e6dbaacf13fdb9c42fe0734d551fe00fb0b9cc5353ea4709f84c`，另用八个 Java 17 JVM 和相同的两个 JAR（ABBA、BAAB）。每行完整预热一次，随后测量一次。发言起点间隔 10 毫秒，时长 8 毫秒，相邻两轮互换。说话人交替出现或窗口中每轮各有一人。每次评估都检查发言并集、总时长、说话人数、首位说话人时长、得分、窗口大小和淘汰数。关闭评估器前后分别用串行 GC 每次强制压实并显式回收并读取活跃堆大小，两次均保留会话与共同起始快照的引用。另采样相同输入但不评估的情形。每对数值表示每会话**相对只写入时多占的堆内存 / 关闭时释放的字节数**。每侧列出四个 JVM 的结果，每次采样小窗口 64 个会话或大窗口 4 个会话。A 关闭后窗口仍缓存快照和时长指标。这项诊断受 JVM 堆波动影响，与 JMH 每次操作分配量分别统计，不能用于推算部署容量。
+**评估之间常驻的堆内存。** [DurationFootprint](https://github.com/g5n-dev/ominicat/blob/63a0fc97595a363c0973ee0395d274234c49bd19/validation/DurationFootprint.java) 的 SHA-256 为 `47f99521dd05e6dbaacf13fdb9c42fe0734d551fe00fb0b9cc5353ea4709f84c`，另用八个 Java 17 JVM 和相同的两个 JAR（ABBA、BAAB）。每行完整预热一次，随后测量一次。发言起点间隔 10 毫秒，时长 8 毫秒，相邻两轮互换。说话人交替出现或窗口中每轮各有一人。每次评估都检查发言并集、总时长、说话人数、首位说话人时长、得分、窗口大小和淘汰数。关闭评估器前后分别用串行 GC 每次强制压实并显式回收并读取活跃堆大小，两次均保留会话与共同起始快照的引用。另采样相同输入但不评估的情形。每对数值表示每会话**相对只写入时多占的堆内存 / 关闭时释放的字节数**。每侧列出四个 JVM 的结果，每次采样小窗口 64 个会话或大窗口 4 个会话。A 关闭后窗口仍缓存快照和时长指标。这项诊断受 JVM 堆波动影响，与 JMH 每次操作分配量分别统计，不能用于推算部署容量。
 
 | 轮数 | 说话人数 | 报告数 | A 字节 | B 字节 |
 | ---: | ---: | ---: | --- | --- |
@@ -3630,7 +3630,8 @@ done
 mkdir -p reports/local/time-order-heap
 a=reports/local/time-order-base/ominicat-server/target/ominicat-server.jar
 b=ominicat-server/target/ominicat-server.jar
-javac --release 17 -cp "$a" -d reports/local/time-order-heap validation/DurationFootprint.java
+git show 63a0fc97595a363c0973ee0395d274234c49bd19:validation/DurationFootprint.java > reports/local/time-order-heap/DurationFootprint.java
+javac --release 17 -cp "$a" -d reports/local/time-order-heap reports/local/time-order-heap/DurationFootprint.java
 for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
   java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/time-order-heap:$jar" DurationFootprint
 done
@@ -3688,7 +3689,8 @@ done
 mkdir -p reports/local/coverage-size-heap
 a=reports/local/coverage-size-base/ominicat-server/target/ominicat-server.jar
 b=ominicat-server/target/ominicat-server.jar
-javac --release 17 -cp "$a" -d reports/local/coverage-size-heap validation/DurationFootprint.java
+git show 63a0fc97595a363c0973ee0395d274234c49bd19:validation/DurationFootprint.java > reports/local/coverage-size-heap/DurationFootprint.java
+javac --release 17 -cp "$a" -d reports/local/coverage-size-heap reports/local/coverage-size-heap/DurationFootprint.java
 for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
   java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/coverage-size-heap:$jar" DurationFootprint
 done
@@ -3758,6 +3760,84 @@ for trial in speaker-union speaker-lookup; do
   python3 scripts/paired_workload.py "reports/local/$trial.json" --base reports/local/speaker-totals-base --collect "$trial"
   python3 scripts/paired_workload.py "reports/performance-audit/$trial-2027-01-01/paired.json"
 done
+```
+
+## 按序重叠只保留后继引用
+
+当起点单调不减且下一轮覆盖前一轮剩余部分时，淘汰只会使并集失去两个起点间的时长。队列仅保留后继发言本身。若下一轮更早结束，之后可能有多轮发言覆盖这段时间，此时才需要记录覆盖量。当前发言结束后有间隙时，后面的重叠项仍留在队列中。全局和每位说话人分别统计。
+
+144 个独立 JVM 通过[重叠试验](#重叠发言的滚动时长统计)校验完整的移动报告。新增 `varied` 场景使用不均衡的说话人和 17 个循环变化的时长，范围为 0 到 51 毫秒。两种容量都不是周期的整数倍。各相位的说话人和整体发言并集分别通过独立的逐毫秒位集校验。
+
+基线 `91dfe2e`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/adjacent-2027-01-01/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 129.46 [128.11–131.66] | 129.70 [128.00–132.30] | 1.00× [0.99–1.01] | 584.00 → 584.00 |
+| `overlap-256` | 142.84 [139.26–144.59] | 137.68 [136.52–138.83] | 1.04× [1.03–1.06] | 616.00 → 584.00 |
+| `shared-256` | 147.56 [146.40–148.81] | 141.87 [140.68–143.47] | 1.04× [1.04–1.05] | 648.00 → 584.00 |
+| `nested-256` | 145.13 [143.69–147.33] | 142.72 [141.86–143.99] | 1.02× [1.01–1.02] | 616.00 → 600.00 |
+| `varied-256` | 177.61 [171.24–182.51] | 173.18 [171.49–177.30] | 1.03× [1.02–1.04] | 725.18 → 710.12 |
+| `reversed-256` | 457.37 [454.15–464.59] | 473.48 [454.70–554.88] | 0.97× [0.90–1.01] | 536.51 → 536.51 |
+| `gap-10000` | 140.01 [137.91–141.42] | 140.60 [138.66–145.27] | 1.00× [0.99–1.00] | 584.00 → 584.00 |
+| `overlap-10000` | 147.75 [142.02–168.97] | 145.68 [143.18–146.80] | 1.01× [0.97–1.08] | 622.67 → 584.00 |
+| `shared-10000` | 160.21 [156.30–163.72] | 153.78 [150.17–156.38] | 1.04× [1.02–1.06] | 648.00 → 584.00 |
+| `nested-10000` | 151.64 [149.96–153.53] | 149.94 [146.33–154.64] | 1.01× [1.01–1.01] | 616.00 → 600.00 |
+| `varied-10000` | 194.55 [186.02–223.05] | 183.93 [180.25–187.13] | 1.06× [1.02–1.11] | 731.85 → 710.12 |
+| `reversed-10000` | 728.54 [633.55–780.12] | 738.72 [638.70–802.36] | 0.99× [0.91–1.09] | 536.51 → 536.51 |
+
+10000 轮、每轮 26 毫秒时，相对仅输入额外占用的堆内存为 749104 → 109200 B (−85.4%)，移动评估为 1.04× [1.02–1.06]，分配量为 648 → 584 B/op。每轮 16 毫秒时，相同窗口为 1.01× [0.97–1.08]，分配量为 623 → 584 B/op，常驻空间为 378208 → 58240 B (−84.6%)。256 轮时为 1.04× [1.03–1.06]。10000 轮有间隙、嵌套与多种时长的对照分别为 1.00× [0.99–1.00]、1.01× [1.01–1.01] 和 1.06× [1.02–1.11]。耗时增幅最大的是 `reversed-256`，增加 3.5%。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `shared-10000` | A | `ConversationEvaluatorProcessor.report` (34) | `String` | 60 | 82.10 |
+| `shared-10000` | B | `OrderedIntervals.add` (54) | `Object[]` | 57 | 67.64 |
+
+使用本轮 JAR 和 `DurationFootprint`（SHA-256 为 `248e2ebd5196753fed57f58e31588e46b255edd93e1fd6f89e35f2893a0f518e`）加 `--ordered` 复测[常驻堆内存](#乱序发言的时长)。两位说话人轮流发言，起点间隔 10 毫秒，移动评估 64 份报告。每对数值表示每会话相对只写入时多占的堆内存 / 关闭时释放的字节数，每侧四个 JVM，顺序为 ABBA 和 BAAB。按下方命令构建两个 JAR 后再运行本诊断。
+
+| 轮数 | 时长毫秒 | 报告数 | A 字节 | B 字节 |
+| ---: | ---: | ---: | --- | --- |
+| 256 | 8 | 64 | 965/960, 962/960, 962/960, 962/960 | 964/960, 962/960, 964/960, 977/960 |
+| 10000 | 8 | 64 | 1090/960, 1090/960, 1024/960, 1090/960 | 1024/960, 1090/960, 1090/960, 1024/960 |
+| 256 | 16 | 64 | 10656/10656, 10656/10656, 10660/10656, 10656/10656 | 2500/2496, 2496/2496, 2496/2496, 2500/2496 |
+| 10000 | 16 | 64 | 378208/378208, 378208/378208, 378208/378208, 378208/378208 | 58240/58240, 58240/58240, 58240/58240, 58240/58240 |
+| 256 | 26 | 64 | 20193/20192, 20193/20192, 20193/20192, 20193/20192 | 3905/3904, 3905/3904, 3905/3904, 3905/3904 |
+| 10000 | 26 | 64 | 749104/749104, 749104/749104, 749104/749104, 749104/749104 | 109200/109200, 109200/109200, 109200/109200, 109200/109200 |
+
+```sh
+mkdir -p reports/local/adjacent-heap
+a=reports/local/adjacent-base/ominicat-server/target/ominicat-server.jar
+b=ominicat-server/target/ominicat-server.jar
+javac --release 17 -cp "$a" -d reports/local/adjacent-heap validation/DurationFootprint.java
+for jar in "$a" "$b" "$b" "$a" "$b" "$a" "$a" "$b"; do
+  java -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 -Xms512m -Xmx512m -cp "reports/local/adjacent-heap:$jar" DurationFootprint --ordered
+done
+```
+
+相邻逆序对照在初始化后使用乱序路径。256 与 10000 轮分别为 0.97× [0.90–1.01] 和 0.99× [0.91–1.09]。考虑到波动，[第二次测量](../../reports/performance-audit/adjacent-repeat-2027-01-01/paired.json)用相同制品和设置完整复测了全部 144 个进程。两项逆序对照分别为 1.01× [0.98–1.07] 和 0.99× [0.98–1.01]。10000 轮且说话人内也有重叠时为 1.04× [1.04–1.05]。两轮数据分开展示。更换采集命令的输出路径即可复测。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `gap-256` | 129.41 [128.67–129.86] | 129.83 [128.03–131.52] | 1.00× [0.99–1.01] | 584.00 → 584.00 |
+| `overlap-256` | 141.84 [140.29–144.33] | 138.67 [137.13–140.15] | 1.02× [1.02–1.03] | 616.00 → 584.00 |
+| `shared-256` | 146.60 [144.18–152.56] | 144.04 [142.74–145.79] | 1.02× [1.01–1.03] | 648.00 → 584.00 |
+| `nested-256` | 145.11 [143.06–147.50] | 143.44 [141.32–145.78] | 1.01× [1.00–1.02] | 616.00 → 600.00 |
+| `varied-256` | 176.62 [174.28–179.55] | 174.23 [172.89–177.07] | 1.01× [1.01–1.02] | 725.18 → 710.12 |
+| `reversed-256` | 468.27 [451.84–523.40] | 464.01 [455.52–475.34] | 1.01× [0.98–1.07] | 536.51 → 536.51 |
+| `gap-10000` | 139.74 [137.25–141.83] | 141.16 [137.99–143.64] | 0.99× [0.99–0.99] | 584.00 → 584.00 |
+| `overlap-10000` | 143.43 [141.06–146.27] | 143.25 [139.91–147.56] | 1.00× [0.99–1.01] | 616.00 → 584.00 |
+| `shared-10000` | 159.85 [156.71–166.77] | 152.99 [148.98–156.17] | 1.04× [1.04–1.05] | 648.00 → 584.00 |
+| `nested-10000` | 152.69 [149.21–155.98] | 149.87 [148.68–151.15] | 1.02× [1.00–1.03] | 616.00 → 600.00 |
+| `varied-10000` | 186.47 [183.31–189.40] | 184.88 [181.09–188.95] | 1.01× [1.00–1.02] | 725.18 → 710.12 |
+| `reversed-10000` | 710.24 [636.63–777.72] | 717.78 [626.11–807.68] | 0.99× [0.98–1.01] | 536.51 → 536.51 |
+
+```sh
+git worktree add --detach reports/local/adjacent-base 91dfe2e8804b9762f63581e168eb725412aa5c70
+(cd reports/local/adjacent-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/adjacent.json --base reports/local/adjacent-base --collect adjacent
+python3 scripts/paired_workload.py reports/performance-audit/adjacent-2027-01-01/paired.json
 ```
 
 ## 其余优化候选

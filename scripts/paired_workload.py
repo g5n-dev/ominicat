@@ -42,6 +42,15 @@ SPEAKER_TOTALS = dict(
         'RollingEvaluation', 'WindowIntervals', 'OrderedIntervals', 'ConversationEvaluatorProcessor',
         'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')])
 WORKLOADS = {
+    'adjacent': dict(
+        fixture='WindowIntervalProbe', method='evaluate', parameter='scenario',
+        scenarios=[f'{kind}-{n}' for n in (256, 10000) for kind in (
+            'gap', 'overlap', 'shared', 'nested', 'varied', 'reversed')],
+        variants={'A': None, 'B': None}, source=CONVERSATION + 'OrderedIntervals.java',
+        shared=[CONVERSATION + name + '.java' for name in (
+            'Turn', 'ConversationWindow', 'ConversationSnapshot', 'ConversationMetrics',
+            'RollingEvaluation', 'WindowIntervals', 'IntervalCoverage', 'UnorderedIntervals',
+            'ConversationEvaluatorProcessor', 'PolicyRules', 'TurnCandidates', 'LiteralSearch', 'Evidence')]),
     'speaker-lookup': dict(SPEAKER_TOTALS, fixture='SpeakerLookupProbe', scenarios=[
         f'{kind}-{n}' for kind in ('steady', 'variable', 'rare', 'replace') for n in (256, 10000)]),
     'speaker-union': dict(SPEAKER_TOTALS, fixture='ReorderedDurationProbe', scenarios=[

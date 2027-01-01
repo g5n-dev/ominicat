@@ -1,16 +1,16 @@
+import com.sun.management.HotSpotDiagnosticMXBean;
 import io.ominicat.conversation.ConversationEvaluatorProcessor;
 import io.ominicat.conversation.ConversationSnapshot;
 import io.ominicat.conversation.ConversationWindow;
 import io.ominicat.conversation.PolicyRules;
 import io.ominicat.core.Frame;
-import com.sun.management.HotSpotDiagnosticMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
 import java.lang.ref.Reference;
 import java.util.List;
 
 /** Estimate the extra heap for evaluation and the portion released by close. */
-public final class DurationFootprint {
+public record DurationFootprint(int span) {
     private static final MemoryMXBean MEMORY = ManagementFactory.getMemoryMXBean();
 
     private static long live() {
@@ -18,14 +18,14 @@ public final class DurationFootprint {
         return MEMORY.getHeapMemoryUsage().getUsed();
     }
 
-    private static Frame.Transcript input(int i, int speakers) {
-        long start = 10L * (i ^ 1);
-        return new Frame.Transcript("ok", "s" + (i % speakers), start, start + 8,
+    private Frame.Transcript input(int i, int speakers) {
+        long start = 10L * (span == 0 ? i ^ 1 : i);
+        return new Frame.Transcript("ok", "s" + (i % speakers), start, start + (span == 0 ? 8 : span),
                 true, -1, "id-" + i, 0, "party");
     }
 
-    private static ConversationEvaluatorProcessor[] batch(ConversationSnapshot snapshot, int size, int speakers,
-                                                           int reports, boolean evaluate) throws Exception {
+    private ConversationEvaluatorProcessor[] batch(ConversationSnapshot snapshot, int size, int speakers,
+                                                    int reports, boolean evaluate) throws Exception {
         var sessions = new ConversationEvaluatorProcessor[size == 256 ? 64 : 4];
         for (int j = 0; j < sessions.length; j++) {
             var current = new ConversationEvaluatorProcessor("s0", List.of(
@@ -37,11 +37,15 @@ public final class DurationFootprint {
                 if (!evaluate) continue;
                 var result = current.evaluate();
                 var stats = result.metrics();
+                long duration = span == 0 ? 10L * size + (k % 2 == 0 ? 18 : -2) : 10L * (size - 1) + span;
+                long speech = span == 0 ? 8L * size : Math.min(duration, (long) span * size);
+                long own = span == 0 ? speech / speakers
+                        : Math.min(10L * (size - speakers) + span, (long) span * size / speakers);
                 if (result.retainedTurns() != size || result.evictedTurns() != k + 1
-                        || result.score() != 1.0 || stats.speechMillis() != 8L * size
-                        || stats.durationMillis() != 10L * size + (k % 2 == 0 ? 18 : -2)
+                        || result.score() != 1.0 || stats.speechMillis() != speech
+                        || stats.durationMillis() != duration
                         || stats.speakerSpeechMillis().size() != speakers
-                        || stats.speakerSpeechMillis().get("s0") != 8L * size / speakers) {
+                        || stats.speakerSpeechMillis().get("s0") != own) {
                     throw new AssertionError("invalid evaluation");
                 }
             }
@@ -49,7 +53,7 @@ public final class DurationFootprint {
         return sessions;
     }
 
-    private static long withoutEvaluation(ConversationSnapshot snapshot, int size, int speakers, int reports)
+    private long withoutEvaluation(ConversationSnapshot snapshot, int size, int speakers, int reports)
             throws Exception {
         var sessions = batch(snapshot, size, speakers, reports, false);
         long bytes = live();
@@ -57,7 +61,7 @@ public final class DurationFootprint {
         return bytes;
     }
 
-    private static void measure(int size, int speakers, int reports, boolean print) throws Exception {
+    private void measure(int size, int speakers, int reports, boolean print) throws Exception {
         var window = new ConversationWindow(size);
         for (int i = 0; i < size; i++) window.add(input(i, speakers));
         var snapshot = window.snapshot();
@@ -70,6 +74,7 @@ public final class DurationFootprint {
         Reference.reachabilityFence(snapshot);
         Reference.reachabilityFence(window);
         if (print) {
+            if (span != 0) System.out.print(span + " ");
             System.out.printf("%d %d %d %d %d%n", size, speakers, reports,
                     (before - inputs) / sessions.length, (before - after) / sessions.length);
         }
@@ -84,11 +89,23 @@ public final class DurationFootprint {
                 || vm.getVMOption("DisableExplicitGC").getValue().equals("true")) {
             throw new IllegalArgumentException("Use -XX:+UseSerialGC -XX:MarkSweepAlwaysCompactCount=1 with explicit GC");
         }
+        if (args.length == 1 && args[0].equals("--ordered")) {
+            for (int span : new int[]{8, 16, 26}) {
+                var probe = new DurationFootprint(span);
+                for (int size : new int[]{256, 10000}) {
+                    probe.measure(size, 2, 64, false);
+                    probe.measure(size, 2, 64, true);
+                }
+            }
+            return;
+        }
+        if (args.length != 0) throw new IllegalArgumentException("Expected no arguments or --ordered");
+        var probe = new DurationFootprint(0);
         for (int size : new int[]{256, 10000}) {
             for (int speakers : new int[]{2, size}) {
                 for (int reports : new int[]{1, 64}) {
-                    measure(size, speakers, reports, false);
-                    measure(size, speakers, reports, true);
+                    probe.measure(size, speakers, reports, false);
+                    probe.measure(size, speakers, reports, true);
                 }
             }
         }
