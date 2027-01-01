@@ -69,6 +69,10 @@ Run `python3 scripts/paired_transport.py reports/local/offline.json --base repor
 
 Run the [voice controls](../docs/performance-audit.md#voice-from-microphone-packets-to-synthesized-pcm) with `--collect voice-base` across two builds and `--collect voice-chunks` on one build. All three local HTTP fixtures require the synthetic configuration. The timing endpoint is verified audio on the client.
 
+## Ordered background synthesis
+
+The [overlap checks](../docs/performance-audit.md#processing-the-next-utterance-during-speech-synthesis) use `--collect speech-queue-off` across builds and `--collect speech-overlap` on one build. For pairs, `first` ends at validation of the second WAV by the transcription peer. `complete` includes both replies.
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

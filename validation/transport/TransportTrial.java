@@ -22,7 +22,7 @@ final class TransportTrial {
         /** Number of scheduled starts skipped in the measured window, excluding warmup. */
         default long skippedSlots() { return 0; }
 
-        /** Return the nanoTime when the first response was verified, after verifying all responses. */
+        /** Return the nanoTime of the specified first milestone, after verifying all responses. */
         long run(int index) throws Exception;
     }
 

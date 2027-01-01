@@ -21,6 +21,8 @@ ARCHIVES = {
     'configured': 'offline-configs-2027-01-01',
     'voice-base': 'voice-chain-2027-01-01',
     'voice-chunks': 'voice-chunks-2027-01-01',
+    'speech-queue-off': 'speech-queue-off-2027-01-01',
+    'speech-overlap': 'speech-overlap-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -461,3 +463,13 @@ class TransportEvidenceTest(unittest.TestCase):
             row[field] = value
             with self.assertRaises(ValueError), redirect_stdout(StringIO()):
                 trial.summarize(stale)
+
+    def test_speech_overlap_changes_only_the_explicit_queue_setting(self):
+        default = self.matrix_metadata('speech-queue-off')
+        overlap = self.matrix_metadata('speech-overlap')
+        self.assertEqual(default['hashes']['B'], overlap['hashes']['runtime'])
+        self.assertEqual(default['hashes']['fixture'], overlap['hashes']['fixture'])
+        self.assertEqual(default['compiled'], overlap['compiled'])
+        a, b = (default['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.SPEECH_QUEUE}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.SPEECH_FACTORY}, {name for name in a if a[name] != b[name]})

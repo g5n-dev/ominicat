@@ -56,17 +56,49 @@ class VoiceRecoveryTest {
 
     @ParameterizedTest @MethodSource("stalls")
     void interruptStartsCleanOnTheSameSocket(Path path, Stage stalled) throws Exception {
-        interrupt(path, stalled, false);
+        interrupt(path, stalled, false, false);
     }
 
     @ParameterizedTest @MethodSource("examples")
     void interruptAfterTheFirstPcmChunkKeepsItsPublishedPosition(Path path) throws Exception {
-        interrupt(path, Stage.SPEECH, true);
+        interrupt(path, Stage.SPEECH, true, false);
     }
 
-    private static void interrupt(Path path, Stage stalled, boolean chunks) throws Exception {
+    @ParameterizedTest @MethodSource("examples")
+    void queuedInterruptionRetiresTheHeldSpeechBeforeReusingTheSession(Path path) throws Exception {
+        interrupt(path, Stage.SPEECH, true, true);
+    }
+
+    @ParameterizedTest @MethodSource("examples")
+    void queuedSpeechStillHonorsIdleExpiryAndReleasesTheWorker(Path path) throws Exception {
+        expire(path, Stage.SPEECH, true, true);
+    }
+
+    @ParameterizedTest @MethodSource("examples")
+    void nextRecognitionAndChatCanStartWithoutOvertakingTheFirstSpeech(Path path) throws Exception {
+        try (var peer = new Peer(Stage.SPEECH, true);
+             var server = new OminiCatServer(peer.config(path, false, true), new PluginRegistry()).start();
+             var socket = new RawWebSocketClient(server.port())) {
+            peer.startHeldTurn(socket);
+            sendTurn(socket, NEW, OLD.length / 2);
+            assertTrue(peer.nextChat.await(3, SECONDS), "next turn blocked by speech");
+            assertEquals(List.of(Stage.ASR, Stage.CHAT, Stage.SPEECH, Stage.ASR, Stage.CHAT),
+                    peer.requests.stream().map(Request::stage).toList());
+            peer.finishSample = true;
+            peer.release.countDown();
+            expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(new byte[2]), 24000, 1,
+                    "speech", HEAD.length / 2)));
+            expect(socket, BOUNDARY);
+            expect(socket, BOUNDARY);
+            verifyReplacement(socket, true, HEAD.length / 2 + 1);
+            awaitEmpty(server);
+            peer.verifyRequests();
+        }
+    }
+
+    private static void interrupt(Path path, Stage stalled, boolean chunks, boolean queued) throws Exception {
         try (var peer = new Peer(stalled, chunks);
-             var server = new OminiCatServer(peer.config(path, false), new PluginRegistry()).start();
+             var server = new OminiCatServer(peer.config(path, false, queued), new PluginRegistry()).start();
              var socket = new RawWebSocketClient(server.port())) {
             peer.startHeldTurn(socket);
             socket.text(INTERRUPT);
@@ -80,17 +112,17 @@ class VoiceRecoveryTest {
 
     @ParameterizedTest @MethodSource("stalls")
     void idleExpiryReleasesTheOnlySlotForANewSessionWithoutPeerEof(Path path, Stage stalled) throws Exception {
-        expire(path, stalled, false);
+        expire(path, stalled, false, false);
     }
 
     @ParameterizedTest @MethodSource("examples")
     void expiryAfterTheFirstPcmChunkStartsANewTrackOnReconnect(Path path) throws Exception {
-        expire(path, Stage.SPEECH, true);
+        expire(path, Stage.SPEECH, true, false);
     }
 
-    private static void expire(Path path, Stage stalled, boolean chunks) throws Exception {
+    private static void expire(Path path, Stage stalled, boolean chunks, boolean queued) throws Exception {
         try (var peer = new Peer(stalled, chunks);
-             var server = new OminiCatServer(peer.config(path, true), new PluginRegistry()).start()) {
+             var server = new OminiCatServer(peer.config(path, true, queued), new PluginRegistry()).start()) {
             try (var first = new RawWebSocketClient(server.port())) {
                 first.socket.setSoTimeout(IDLE_MILLIS + 3000);
                 long sent = System.nanoTime();
@@ -159,6 +191,8 @@ class VoiceRecoveryTest {
         private final HttpServer http;
         private final WorkerThreads.TaskExecutor executor = WorkerThreads.executor("voice-recovery-", 4);
         private final CountDownLatch held = new CountDownLatch(1);
+        private final CountDownLatch nextChat = new CountDownLatch(1);
+        private volatile boolean finishSample;
         private final CountDownLatch release = new CountDownLatch(1);
         private final CountDownLatch finished = new CountDownLatch(1);
         private final ConcurrentLinkedQueue<Request> requests = new ConcurrentLinkedQueue<>();
@@ -177,7 +211,7 @@ class VoiceRecoveryTest {
             http.start();
         }
 
-        RuntimeConfig config(Path path, boolean expire) throws IOException {
+        RuntimeConfig config(Path path, boolean expire, boolean queued) throws IOException {
             var example = RuntimeConfig.load(path);
             assertEquals(120, example.idleTimeoutSeconds());
             assertEquals(10, example.initializationTimeoutSeconds());
@@ -189,7 +223,10 @@ class VoiceRecoveryTest {
                 assertEquals("30", options.get("timeoutSeconds"));
                 options.put("baseUrl", "http://127.0.0.1:" + http.getAddress().getPort() + "/v1");
                 options.put("model", "local-fixture");
-                if (chunks && type.equals("openai-speech")) options.put("pcmChunkMillis", "10");
+                if (type.equals("openai-speech")) {
+                    if (chunks) options.put("pcmChunkMillis", "10");
+                    if (queued) options.put("providerQueueCapacity", "16");
+                }
                 if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
             });
         }
@@ -205,6 +242,7 @@ class VoiceRecoveryTest {
             try (exchange) {
                 int n = stage == Stage.ASR ? turn.incrementAndGet() : turn.get();
                 requests.add(new Request(stage, n, exchange.getRequestBody().readAllBytes()));
+                if (n == 2 && stage == Stage.CHAT) nextChat.countDown();
                 boolean hold = n == 1 && stage == stalled;
                 String tag = n == 1 ? "old" : "new";
                 String delta = "data: {\"choices\":[{\"delta\":{\"content\":\"" + tag + " reply\"}}]}\n\n";
@@ -223,7 +261,9 @@ class VoiceRecoveryTest {
                 out.flush();
                 if (hold) {
                     held.countDown();
-                    try { release.await(24, SECONDS); }
+                    try {
+                        if (release.await(24, SECONDS) && finishSample) out.write(0);
+                    }
                     catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
                     finally { finished.countDown(); }
                 }
@@ -231,7 +271,7 @@ class VoiceRecoveryTest {
         }
 
         void verifyRequests() throws IOException {
-            assertEquals(1, finished.getCount(), "old peer reached EOF before recovery");
+            if (!finishSample) assertEquals(1, finished.getCount(), "old peer reached EOF before recovery");
             var actual = List.copyOf(requests);
             var expected = new ArrayList<>(List.of(Stage.values()).subList(0, stalled.ordinal() + 1));
             expected.addAll(List.of(Stage.values()));
@@ -251,7 +291,7 @@ class VoiceRecoveryTest {
                     case CHAT -> {
                         String prompt = JSON.readTree(bytes).path("messages").path(1).path("content").asText();
                         assertTrue(prompt.contains(old ? "old question" : "new question"));
-                        if (!old) assertFalse(prompt.contains("old question"));
+                        if (!old) assertEquals(finishSample, prompt.contains("old question"));
                     }
                     case SPEECH -> assertEquals(old ? "old reply" : "new reply", JSON.readTree(bytes).path("input").asText());
                 }

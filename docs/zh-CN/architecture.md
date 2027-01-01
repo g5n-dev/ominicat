@@ -134,7 +134,9 @@ WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时�
 
 ### HTTP 适配器与响应所有权
 
-内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。
+默认情况下，内置 `openai-chat`、`openai-transcribe` 和 `openai-speech` 工厂创建同步 `Processor`。会话工作线程发起 HTTP 请求并读取响应。JDK Flow 回调向 [PublisherInputStream](../../ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java) 交付一个按需请求的 `List<ByteBuffer>` 批次。终态单独记录，先前收到的字节始终先于 EOF 或错误交付。回调不使用 `AsyncEmitter`，也不执行下游阶段。批次和终态共用一把锁，无须为每个批次创建队列项，也没有独立的读取线程。原始响应字节预算单独计量。
+
+显式启用 `providerQueueCapacity` 时，[有序适配器](ominicat-providers/README.md#有序后台语音合成)封装同一合成实现。一个额外工作线程负责合成状态及 HTTP 请求，`AsyncEmitter` 经现有 FIFO 从下一阶段恢复。适配器在提交任务前注册取消动作，重置或关闭状态前等待原工作线程退出。会话准入计数不统计提供方线程。
 
 `ChatFactory` 决定何时重置 `contentIdleTimeoutMillis`，只有成功交付非空正文增量才会启动下一次等待。`BodyDeadline` 在可续期的时限与固定响应时限间取较早者。传输等待和缓冲事件检查共用该时钟，HTTP 读取器无需了解 SSE 语法。
 

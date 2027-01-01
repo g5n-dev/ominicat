@@ -739,6 +739,10 @@ The [transcript timing check](performance-audit.md#when-the-transcript-reply-arr
 
 The [five-stage microphone-to-PCM check](performance-audit.md#voice-from-microphone-packets-to-synthesized-pcm) uses 60 Java 17 JVMs, two real server revisions and local synthetic HTTP peers. With 5 s of paced audio the optional 20 ms frames improve time to first verified PCM 131.43× on the same build, with similar total duration and 86% higher combined CPU. Adding 120 ms and 180 ms upstream waits lowers that ratio to 14.93×. Check recording stop and playback separately.
 
+## Processing the next utterance during speech synthesis
+
+With [ordered speech](performance-audit.md#processing-the-next-utterance-during-speech-synthesis), the second utterance can reach ASR during a held first synthesis. Reset joins the old worker, saturation fails explicitly and both example configurations pass the cancellation and recovery cases. Across 84 fresh JVMs the five-second pair improves time to second upload validation 122.53× on one build. End-to-end completion of both replies remains near 10 s. Check packet gaps during upstream calls next. Java 17 coverage and SBOM passed 878 tests with 512 stress seeds. Java 21 passed 120 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

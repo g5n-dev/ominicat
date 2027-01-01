@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.ominicat.core.Frame;
+import io.ominicat.core.WorkerThreads;
 import io.ominicat.core.spi.PluginRegistry;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 /** Real five-stage voice configuration with local ASR, SSE and PCM fixtures. */
 public final class VoiceRoundTrip {
@@ -27,6 +29,7 @@ public final class VoiceRoundTrip {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final byte[][] pcm;
     private final String[][] inputs;
+    private final AtomicLongArray validated;
     private final AtomicInteger asr = new AtomicInteger();
     private final AtomicInteger chat = new AtomicInteger();
     private final boolean delayed;
@@ -35,6 +38,7 @@ public final class VoiceRoundTrip {
     private VoiceRoundTrip(int count, int size, int millis, boolean paced, boolean delayed) throws Exception {
         this.delayed = delayed;
         speech = new SynthesisPeer(size, paced, millis);
+        validated = new AtomicLongArray(count);
         pcm = new byte[count][PACKETS * BYTES];
         inputs = new String[count][PACKETS];
         var codec = new FrameCodec();
@@ -49,12 +53,13 @@ public final class VoiceRoundTrip {
         }
     }
 
-    private static RuntimeConfig configuration(Path file, int port, int millis) throws IOException {
+    private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued) throws IOException {
         String url = "http://127.0.0.1:" + port + "/v1";
         String example = Files.readString(file).replace("\nport: 8080\n", "\nport: 0\n")
                 .replace("apiKeyEnv: OPENAI_API_KEY", "apiKeyEnv: \"\"\n      baseUrl: " + url)
                 .replaceAll("(?m)^      model: .+$", "      model: synthetic");
         if (millis > 0) example = example.replace("voice: alloy", "voice: alloy\n      pcmChunkMillis: \"" + millis + "\"");
+        if (queued) example = example.replace("voice: alloy", "voice: alloy\n      providerQueueCapacity: \"16\"");
         Path temporary = Files.createTempFile("ominicat-voice-", ".yaml");
         RuntimeConfig config;
         try {
@@ -101,6 +106,7 @@ public final class VoiceRoundTrip {
                     || !ByteBuffer.wrap(bytes, header + 44, pcm[index].length).equals(ByteBuffer.wrap(pcm[index]))) {
                 throw new IOException("unexpected microphone audio");
             }
+            validated.set(index, System.nanoTime());
             respond(exchange, "application/json", "{\"text\":\"question " + index + "\"}", delayed ? 120 : 0);
         }
     }
@@ -129,53 +135,81 @@ public final class VoiceRoundTrip {
         if (message.opcode() != 1 || !expected.equals(message.text())) throw new AssertionError("wrong voice output");
     }
 
-    private long exchange(RawWebSocketClient peer, int index) throws Exception {
+    private void send(RawWebSocketClient peer, int index) throws IOException {
         for (String input : inputs[index]) peer.text(input);
         peer.text(BOUNDARY);
+    }
+
+    private long receive(RawWebSocketClient peer, int index, boolean overlap) throws Exception {
         expect(peer, PREFIX);
         expect(peer, "{\"type\":\"text\",\"text\":\"" + index + "\"}");
-        long first = speech.receive(peer, index); // Includes the boundary produced by chat.
-        expect(peer, BOUNDARY); // Original microphone turn boundary.
+        long first = speech.receive(peer, index, overlap ? () -> {
+            send(peer, index + 1);
+            return null;
+        } : null);
+        expect(peer, BOUNDARY);
         return first;
+    }
+
+    private long exchange(RawWebSocketClient peer, int sample, boolean pair) throws Exception {
+        int index = pair ? sample * 2 : sample;
+        send(peer, index);
+        long first = receive(peer, index, pair);
+        if (!pair) return first;
+        receive(peer, index + 1, false);
+        // For a pair, measure until the ASR peer has validated the SECOND
+        // upload. Neither the first audio nor that upload completes the pair.
+        return validated.get(index + 1);
     }
 
     public static void main(String[] args) throws Exception {
         String scenario = args[0];
+        boolean pair = scenario.startsWith("pair-");
+        boolean queueTrial = pair || scenario.startsWith("single-");
         int millis = switch (args[1]) {
-            case "A" -> 0;
+            case "A" -> queueTrial ? 20 : 0;
             case "B" -> 20;
             default -> throw new IllegalArgumentException(args[1]);
         };
-        boolean paced = !scenario.equals("burst");
-        int size = switch (scenario) {
+        String workload = queueTrial ? scenario.substring(scenario.indexOf('-') + 1) : scenario;
+        boolean queued = queueTrial && args[1].equals("B");
+        boolean paced = !workload.equals("burst");
+        int size = switch (workload) {
             case "burst", "paced-1s" -> 48000;
             case "paced-5s", "delayed-5s" -> 240000;
             default -> throw new IllegalArgumentException(scenario);
         };
         int warmup = paced ? 2 : 48, samples = paced ? 5 : 128;
-        var trial = new VoiceRoundTrip(warmup + samples, size, millis, paced, scenario.equals("delayed-5s"));
+        int turns = (warmup + samples) * (pair ? 2 : 1);
+        var trial = new VoiceRoundTrip(turns, size, millis, paced, workload.equals("delayed-5s"));
         var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
         http.createContext("/v1/audio/transcriptions", trial::transcribe);
         http.createContext("/v1/chat/completions", trial::reply);
         http.createContext("/v1/audio/speech", trial.speech::respond);
+        // A held speech response must not occupy the only HTTP server worker.
+        var pool = pair ? WorkerThreads.executor("synthetic-voice-", 3) : null;
+        if (pair) http.setExecutor(pool);
         http.start();
         try {
-            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(), millis);
+            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(), millis, queued);
             try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
                 try (var client = new RawWebSocketClient(server.port())) {
                     if (client.status != 101) throw new AssertionError("upgrade");
                     client.socket.setSoTimeout(10000);
                     client.socket.setReceiveBufferSize(1 << 20);
-                    TransportTrial.run(scenario, trial.speech.frames() + 4, warmup, samples,
-                            index -> trial.exchange(client, index));
+                    TransportTrial.run(scenario, (trial.speech.frames() + 4) * (pair ? 2 : 1), warmup, samples,
+                            index -> trial.exchange(client, index, pair));
                     client.text(END);
                     expect(client, END);
                     if (client.read().closeCode() != 1000) throw new AssertionError("voice close");
                 }
                 TransportTrial.awaitRelease(server);
-                if (trial.asr.get() != warmup + samples || trial.chat.get() != trial.asr.get()
+                if (trial.asr.get() != turns || trial.chat.get() != trial.asr.get()
                         || trial.speech.requests() != trial.asr.get()) throw new AssertionError("provider counts");
             }
-        } finally { http.stop(0); }
+        } finally {
+            http.stop(0);
+            if (pool != null) pool.close();
+        }
     }
 }
