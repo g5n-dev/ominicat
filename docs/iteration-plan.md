@@ -491,6 +491,10 @@ Across all three extended runs (36 JVMs, nine paired blocks), mean time was 333.
 
 [Pending WebSocket writes](performance-audit.md#pending-websocket-writes) can time out independently of incoming heartbeats. A single 8 MiB reply held admission past six seconds on the baseline. A one-second deadline now frees the slot after close and cleanup and permits a new echo. An embedded event loop also verifies a late completion arriving ahead of the timer callback, and a timely completion with delayed timer dispatch. The default is disabled. Both voice examples set ten seconds. Across 90 JVMs the one and sixty-four frame controls measured 1.00× and 0.97×. Java 17 coverage and SBOM passed 736 tests and 512 stress seeds. Java 21 passed 115 targeted tests and Node passed 87 checks.
 
+## Integer settings and YAML loading
+
+[Integer settings and YAML loading](performance-audit.md#integer-settings-and-yaml-loading) rejects silent truncation, null numeric overrides and repeated keys. Four negative tests failed on the baseline. Java 17 coverage and SBOM now pass 742 tests and 512 stress seeds. Java 21 passes 79 targeted tests. Voice configuration first read measured 102.64 → 105.14 ms, repeated reads 1.69×.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

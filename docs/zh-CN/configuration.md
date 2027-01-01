@@ -14,6 +14,8 @@ java -jar ominicat-server/target/ominicat-server.jar --config config/demo.yaml
 
 ## 服务器设置
 
+每个映射内的键必须唯一，阶段和选项也一样。服务端口、容量、字节上限和超时秒数均填写整数。省略字段可使用默认值。显式填写 `null`、空值、小数或浮点数会导致启动失败。例如 `resetTimeoutSeconds: 0.8` 过去会被截为 `0` 并关闭时限。一秒应写成 `resetTimeoutSeconds: 1`。仍支持带引号的整数，插件继续自行校验字符串选项。
+
 ```yaml
 host: 127.0.0.1
 port: 8080

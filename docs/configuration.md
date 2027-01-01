@@ -14,6 +14,8 @@ Running without `--config` uses the same loopback echo defaults. Invalid command
 
 ## Server settings
 
+Each mapping key must be unique, including keys within a stage or its options. Supply whole numbers for server ports, capacities, byte limits and timeout seconds. Omit a field to use its default. An explicit `null`, blank, fraction or floating-point value fails at startup. For example, `resetTimeoutSeconds: 0.8` previously truncated to `0` and disabled the deadline. Use `resetTimeoutSeconds: 1` for one second. Quoted integer values remain supported. Each plugin still validates its own string options.
+
 ```yaml
 host: 127.0.0.1
 port: 8080

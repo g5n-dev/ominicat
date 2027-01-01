@@ -18,6 +18,7 @@ ARCHIVES = {
     'runtime-view': 'runtime-snapshot-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
+    'yaml': 'yaml-settings-2027-01-01',
     'writes': 'write-deadline-2027-01-01',
 }
 
@@ -58,6 +59,14 @@ class TransportEvidenceTest(unittest.TestCase):
         self.assertEqual({trial.TRANSPORT + 'ServerMetrics.java'}, set(b) - set(a))
         self.assertEqual({trial.SERVER, trial.TRANSPORT + 'OminiCatServer.java'},
                          {name for name in a if a[name] != b[name]})
+
+    def test_yaml_comparison_keeps_both_files_unchanged(self):
+        data = self.matrix_metadata('yaml')
+        a, b = (data['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'RuntimeConfig.java'},
+                         {name for name in a if a[name] != b[name]})
+        self.assertEqual({'config/demo.yaml', 'config/voice.yaml'},
+                         {name for name in a if name.startswith('config/')})
 
     def test_server_capacity_uses_existing_session_controls(self):
         data = self.matrix_metadata('capacity')

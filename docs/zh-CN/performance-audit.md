@@ -2404,6 +2404,29 @@ python3 scripts/paired_transport.py reports/local/write-deadline.json --collect 
 python3 scripts/paired_transport.py reports/performance-audit/write-deadline-2027-01-01/paired.json
 ```
 
+## 整数配置与 YAML 加载
+
+在 `8adad79`（A）中，`resetTimeoutSeconds: 0.8` 和 `resetTimeoutSeconds: -0.1` 都被截为零，意外关闭了时限。空白或空值可能恢复默认配置，重复键可覆盖限额。B 在加载 YAML 时拒绝这三类输入。省略字段与合法的显式零值保留原义。按需初始化的不可变 `ObjectReader` 每次读取都生成独立文档。插件仍自行校验选项。
+
+[24 个 JVM 的摘要与指纹](../../reports/performance-audit/yaml-settings-2027-01-01/paired.json)覆盖 `RuntimeConfig.load` 从本地文件系统读取 `config/demo.yaml` 和 `config/voice.yaml`，包含校验及解析结果核对。命令行启动时只读一次。以毫秒计的首次数据包括探针启动后首次读取及解析器初始化。重复读取的数据适用于嵌入式调用或工具。测试未运行监听器、工厂或外部服务。
+
+Apple M2 Pro，macOS 26.3 arm64，Homebrew Java 17.0.21.1，固定堆 512 MiB，单个调用方。每个文件按 ABBA、BAAB、ABBA 启动 12 个 JVM，每个进程预热 128 次，计时 512 次。方括号内为六个进程的时间范围或三个区组的 A/B 比值范围。箭头对比各进程 P99、CPU 时间和全部线程分配量的均值。含启动的独立语音配置 JFR 记录中，A / B 分别回收 2 / 2 次，总暂停 3.32 / 2.78 毫秒。
+
+| 文件 | A 微秒 | B 微秒 | 时间 A/B | P99 微秒 | CPU 微秒 | KiB/次 | 首次 A 毫秒 | 首次 B 毫秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `demo` | 242.06 [238.24–247.10] | 68.41 [67.83–68.95] | 3.54 [3.48–3.58] | 590.97 → 185.05 | 1054.27 → 318.70 | 74.63 → 28.89 | 102.40 [100.22–104.05] | 102.47 [101.84–103.49] |
+| `voice` | 271.33 [265.12–275.65] | 161.76 [103.53–181.08] | 1.69 [1.52–1.91] | 622.58 → 274.66 | 1244.33 → 680.80 | 123.96 → 82.52 | 102.64 [101.38–104.61] | 105.14 [103.86–107.02] |
+
+语音配置首次读取平均增加 2.50 毫秒，各进程范围有重叠。重复读取时，演示配置测得 3.54×，语音配置为 1.69×。语音配置每次分配从 123.96 降至 82.52 KiB。多次读取共用解析器设置，每次的文档、默认值和覆盖值保持独立。测试还在四个线程上交替读取两个文件。独立剖析分别只采到八个和两个 CPU 样本，无法按方法拆分 CPU 成本。
+
+```sh
+git worktree add --detach reports/local/yaml-base 8adad7967dd5fc45a07c47933c0989133c8b5144
+(cd reports/local/yaml-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/yaml.json --base reports/local/yaml-base --collect yaml
+python3 scripts/paired_transport.py reports/performance-audit/yaml-settings-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。

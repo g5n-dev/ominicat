@@ -2404,6 +2404,29 @@ python3 scripts/paired_transport.py reports/local/write-deadline.json --collect 
 python3 scripts/paired_transport.py reports/performance-audit/write-deadline-2027-01-01/paired.json
 ```
 
+## Integer settings and YAML loading
+
+At `8adad79` (A), `resetTimeoutSeconds: 0.8` and `resetTimeoutSeconds: -0.1` both disabled the deadline by truncating it to zero. Blank or null values could restore defaults. A duplicate key could replace a limit. B rejects all three during YAML loading. Omission and valid explicit zero keep their meanings. A single lazy immutable `ObjectReader` creates a fresh document on each read. Plugins retain their own option checks.
+
+The [24 JVM summaries and hashes](../reports/performance-audit/yaml-settings-2027-01-01/paired.json) cover `RuntimeConfig.load` of `config/demo.yaml` and `config/voice.yaml` from the local filesystem, including validation and checks of parsed settings. The CLI reads once on startup. The last two columns in milliseconds capture that first read including parser setup, after probe startup. Repeated loads apply to embedding or tooling. No listener, factory or provider ran.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, 512 MiB fixed heap, one caller. Per file, ABBA, BAAB and ABBA use 12 fresh JVMs, 128 warmups and 512 timed reads each. Brackets show the range of six processes for times and three blocks for the mean of A/B ratios. Arrows compare means of process P99s, CPU time and all-thread allocation. Separate voice JFR runs including startup observed 2 / 2 collections with 3.32 / 2.78 ms total pause for A / B.
+
+| File | A µs | B µs | Time A/B | P99 µs | CPU µs | KiB/read | First A ms | First B ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `demo` | 242.06 [238.24–247.10] | 68.41 [67.83–68.95] | 3.54 [3.48–3.58] | 590.97 → 185.05 | 1054.27 → 318.70 | 74.63 → 28.89 | 102.40 [100.22–104.05] | 102.47 [101.84–103.49] |
+| `voice` | 271.33 [265.12–275.65] | 161.76 [103.53–181.08] | 1.69 [1.52–1.91] | 622.58 → 274.66 | 1244.33 → 680.80 | 123.96 → 82.52 | 102.64 [101.38–104.61] | 105.14 [103.86–107.02] |
+
+The first read of the voice file took 2.50 ms longer on average, with overlapping process ranges. Repeat reads measured 3.54× for demo and 1.69× for voice. Voice allocation fell from 123.96 to 82.52 KiB/read. Parser setup is shared across reads, while documents, defaults and overrides are independent. Tests also alternate two files across four threads. The eight and two CPU samples from the separate profiles cannot support a CPU breakdown.
+
+```sh
+git worktree add --detach reports/local/yaml-base 8adad7967dd5fc45a07c47933c0989133c8b5144
+(cd reports/local/yaml-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/yaml.json --base reports/local/yaml-base --collect yaml
+python3 scripts/paired_transport.py reports/performance-audit/yaml-settings-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.
