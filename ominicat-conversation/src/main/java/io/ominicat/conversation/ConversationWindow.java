@@ -1,11 +1,11 @@
 package io.ominicat.conversation;
 
 import io.ominicat.core.Frame;
-import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
+import java.util.Objects;
 
 /** Session-confined, bounded final-transcript state. Deduplication covers the retained window. */
 public final class ConversationWindow {
@@ -14,8 +14,11 @@ public final class ConversationWindow {
 
     private final int maxTurns;
     private final int maxTextChars;
-    private final ArrayDeque<Turn> turns = new ArrayDeque<>();
-    private final Map<String, Turn> segments = new HashMap<>();
+    // Grow on demand. Once full, overwrite the oldest position without shifting all turns.
+    private Turn[] turns;
+    private int first;
+    private int size;
+    private Map<String, Turn> segments = new HashMap<>();
     private long evictedTurns;
     private ConversationSnapshot cachedSnapshot;
 
@@ -27,6 +30,7 @@ public final class ConversationWindow {
             throw new IllegalArgumentException("maxTextChars must be between 1 and 1048576");
         }
         this.maxTurns = maxTurns;
+        turns = new Turn[Math.min(16, maxTurns)];
         this.maxTextChars = maxTextChars;
     }
 
@@ -45,32 +49,38 @@ public final class ConversationWindow {
         if (!transcript.finalResult()) {
             return false;
         }
-        if (transcript.text().length() > maxTextChars) {
-            throw new IllegalArgumentException("transcript exceeds maxTextChars=" + maxTextChars);
-        }
-        if (transcript.speaker().length() > 128) {
-            throw new IllegalArgumentException("speaker must not exceed 128 characters");
-        }
+        checkLimits(transcript.text(), transcript.speaker());
         Turn turn = Turn.from(transcript);
         Turn committed = segments.get(turn.segmentId());
         if (committed != null) {
-            if (!sameCommittedFacts(committed, turn)) {
-                throw new IllegalArgumentException("conflicting final transcript for segmentId=" + turn.segmentId());
-            }
+            checkReplay(committed, turn);
             return false;
         }
-        if (turns.size() == maxTurns) {
+        if (size == maxTurns) {
             long nextEvictedTurns = Math.incrementExact(evictedTurns);
-            segments.remove(turns.removeFirst().segmentId());
+            segments.remove(turns[first].segmentId());
+            turns[first] = turn;
+            if (++first == maxTurns) first = 0;
             evictedTurns = nextEvictedTurns;
+        } else {
+            if (size == turns.length) turns = Arrays.copyOf(turns, Math.min(maxTurns, size * 2));
+            turns[size++] = turn;
         }
         cachedSnapshot = null;
-        turns.addLast(turn);
         segments.put(turn.segmentId(), turn);
         return true;
     }
 
-    Turn newest() { return turns.getLast(); }
+    int capacity() { return maxTurns; }
+    int size() { return size; }
+
+    /** Read only within this serialized operation. Index zero is always the oldest retained turn. */
+    Turn turn(int index) {
+        Objects.checkIndex(index, size);
+        int slot = first + index;
+        return turns[slot < maxTurns ? slot : slot - maxTurns];
+    }
+
     long evictedTurns() { return evictedTurns; }
 
     public ConversationSnapshot snapshot() {
@@ -83,20 +93,19 @@ public final class ConversationWindow {
 
     /** Immutable retained data for consumers that do not need interval metrics. */
     List<Turn> retainedTurns() {
-        return List.copyOf(turns);
-    }
-
-    /** Visit a suffix without exposing a mutable iterator or copying the whole window. */
-    void visitNewestFirst(Predicate<Turn> visitor) {
-        var iterator = turns.descendingIterator();
-        while (iterator.hasNext()) {
-            if (!visitor.test(iterator.next())) break;
-        }
+        if (first == 0 && size == turns.length) return List.of(turns);
+        Turn[] ordered = new Turn[size];
+        int tail = size - first;
+        System.arraycopy(turns, first, ordered, 0, tail);
+        if (first != 0) System.arraycopy(turns, 0, ordered, tail, first);
+        return List.of(ordered);
     }
 
     /** Drops retained state and resets the eviction count for a new conversation segment. */
     public void reset() {
-        turns.clear();
+        Arrays.fill(turns, 0, size, null);
+        size = 0;
+        first = 0;
         segments.clear();
         evictedTurns = 0;
         cachedSnapshot = null;
@@ -107,25 +116,44 @@ public final class ConversationWindow {
         if (snapshot.turns().size() > maxTurns) {
             throw new IllegalArgumentException("snapshot exceeds maxTurns=" + maxTurns);
         }
-        ConversationWindow restored = new ConversationWindow(maxTurns, maxTextChars);
-        for (Turn turn : snapshot.turns()) {
-            boolean added = restored.add(new Frame.Transcript(turn.text(), turn.speaker(), turn.startMillis(),
-                    turn.endMillis(), true, turn.confidence(), turn.segmentId(), turn.revision(), turn.role()));
-            if (!added) {
+        // Turn already validates the immutable transcript facts. Only the
+        // destination limits, uniqueness and derived metrics remain to check.
+        List<Turn> retained = snapshot.turns();
+        var index = new HashMap<String, Turn>(Math.max(16, retained.size() * 4 / 3 + 1));
+        for (Turn turn : retained) {
+            checkLimits(turn.text(), turn.speaker());
+            Turn previous = index.putIfAbsent(turn.segmentId(), turn);
+            if (previous != null) {
+                checkReplay(previous, turn);
                 throw new IllegalArgumentException("snapshot contains duplicate segmentId=" + turn.segmentId());
             }
         }
-        restored.evictedTurns = snapshot.evictedTurns();
-        ConversationSnapshot verified = restored.snapshot();
-        if (!verified.metrics().equals(snapshot.metrics())) {
+        var metrics = ConversationMetrics.from(retained);
+        if (!metrics.equals(snapshot.metrics())) {
             throw new IllegalArgumentException("snapshot metrics do not match retained turns");
         }
-        turns.clear();
-        turns.addAll(restored.turns);
-        segments.clear();
-        segments.putAll(restored.segments);
+        var verified = new ConversationSnapshot(retained, snapshot.evictedTurns(), metrics);
+        turns = retained.toArray(new Turn[Math.max(retained.size(), Math.min(16, maxTurns))]);
+        first = 0;
+        size = retained.size();
+        segments = index;
         evictedTurns = verified.evictedTurns();
         cachedSnapshot = verified;
+    }
+
+    private void checkLimits(String text, String speaker) {
+        if (text.length() > maxTextChars) {
+            throw new IllegalArgumentException("transcript exceeds maxTextChars=" + maxTextChars);
+        }
+        if (speaker.length() > 128) {
+            throw new IllegalArgumentException("speaker must not exceed 128 characters");
+        }
+    }
+
+    private static void checkReplay(Turn committed, Turn turn) {
+        if (!sameCommittedFacts(committed, turn)) {
+            throw new IllegalArgumentException("conflicting final transcript for segmentId=" + turn.segmentId());
+        }
     }
 
     private static boolean sameCommittedFacts(Turn first, Turn second) {
