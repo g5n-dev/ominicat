@@ -83,6 +83,8 @@ stages:
 
 示例为聊天阶段启用了 5000 毫秒的响应体读取空闲限制。省略 `bodyIdleTimeoutMillis` 时，默认值为 `0`，关闭此限制。设置范围为 `0..300000`。每次读取到字节后，下次读取重新计时。`timeoutSeconds` 仍分别限制请求和响应体总时长。WebSocket ping 可以刷新连接的 `idleTimeoutSeconds`，不会刷新提供方时限。详见 [HTTP 设置](ominicat-providers/README.md#http-设置)。
 
+如果聊天服务持续发送心跳却没有文本，可在 `openai-chat` 上设置 `contentIdleTimeoutMillis: "8000"`，从收到响应头起最多等待八秒，直至首段非空文本或 `[DONE]`。每次成功交付文本后重新计时。注释、空增量和零散字节能满足 `bodyIdleTimeoutMillis`，但不会延长正文等待。范围为 `0..300000` 毫秒，默认 `0` 关闭。选择时限时应考虑模型启动与长停顿。
+
 从响应头到达时起按实际经过时间计算响应体总时限。读到字节只重置空闲时限。已输出部分文本的请求若失败，不会再发出表示成功的 `TURN_END`。后续请求独立计时。
 
 内置工厂包括 `echo`、`rms-vad`、`audio-channel-split`、`transcript-gate`、`openai-transcribe`、`openai-chat`、`openai-speech`、`conversation-evaluator`、`prompt-template` 和 `step-flow`。各自的选项与帧行为见[插件文档](plugins.md)和[会话基础组件](ominicat-conversation/README.md)。不同提供方阶段可以使用不同端点、模型和凭据环境变量。

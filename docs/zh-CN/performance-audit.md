@@ -2644,6 +2644,38 @@ python3 scripts/paired_workload.py reports/performance-audit/control-write-2027-
 python3 scripts/paired_transport.py reports/performance-audit/control-reset-2027-01-01/paired.json
 ```
 
+## 聊天正文等待超时
+
+聊天流持续发送注释而没有正文时，读取空闲限制会被不断重置。`openai-chat` 的可选配置 `contentIdleTimeoutMillis` 从收到响应头开始计时，每段非空文本成功交付下游后重新计时。完整的 `[DONE]` 结束流。注释、只有角色的事件、空内容和半行数据都不重置该时钟。读取等待取当前最短的时限，处理缓冲事件时再次核对响应体时限。只有固定响应体总时限需要安排定时关闭。
+
+默认对照中，持续心跳满足了 900 毫秒的读取空闲预算，延迟到达的文本仍然交付。启用 650 毫秒的正文等待限制后，即使不断收到字节，客户端也能超时退出。检查覆盖静默、行分片、部分回复、阻塞的服务端处理器尚未释放时发出新请求、重复续期、慢消费者，以及更短的读取空闲或固定时限。单槽位 WebSocket 夹具验证持续心跳时以 `1011` 关闭、工作线程和准入计数归零，新连接收到一条恢复消息、边界和 `end`，关闭码为 `1000`。
+
+[成功的 HTTP 交互与 SHA-256 指纹](../../reports/performance-audit/content-timeout-2027-01-01/paired.json)比较基线 `6769e59`（A）、未设置新选项的候选版（B），以及在同一候选版中启用 5000 毫秒正文时钟（C）。语音合成对照没有聊天选项。`ProviderDeadlineProbe` 包含真实本机回环 HTTP 两端、合成请求、逐段按序核对及终止信号。聊天行中的数字为增量数。读取空闲用例另启用 5000 毫秒的字节读取限制。注释用例在每段正文前插入一条注释和一条空增量。这里只计量没有注入延迟的成功交互。
+
+Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、单调用线程、GC 分析、固定 512 MiB 堆。每行 18 个独立 JVM（ABCCBA、BCAACB、CABBAC），各预热 3 × 500 ms，测量 5 × 500 ms。含收尾的第 6 轮单独归档。耗时为每组 6 个进程均值的平均值及范围，比值为 3 个区组比值的平均值与范围，分配量包含两端。
+
+| 场景 | A 微秒 | B 微秒 | C 微秒 | A/B | B/C | KiB/op（A → B → C） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `chat-1` | 132.87 [126.03–143.25] | 137.16 [128.52–151.87] | 129.39 [123.51–136.03] | 0.97 [0.93–0.99] | 1.06 [1.04–1.10] | 79.10 → 79.56 → 79.12 |
+| `chat-128` | 177.89 [171.50–187.96] | 180.82 [170.25–194.08] | 179.46 [172.16–196.81] | 0.98 [0.94–1.01] | 1.01 [0.99–1.02] | 187.03 → 187.46 → 187.28 |
+| `chat-128-idle` | 176.70 [170.67–180.74] | 178.96 [172.51–184.87] | 176.78 [172.71–188.17] | 0.99 [0.96–1.01] | 1.01 [0.97–1.06] | 187.14 → 187.71 → 186.95 |
+| `chat-128-comments` | 225.63 [218.33–232.77] | 229.60 [219.43–241.45] | 224.74 [220.62–229.88] | 0.98 [0.94–1.01] | 1.02 [1.00–1.05] | 285.16 → 285.33 → 285.29 |
+| `chat-1024` | 565.86 [559.14–573.65] | 568.60 [557.62–576.49] | 585.35 [577.72–593.38] | 1.00 [0.98–1.00] | 0.97 [0.96–0.99] | 957.15 → 956.98 → 956.95 |
+| `speech-640` | 134.95 [122.70–154.62] | 134.34 [125.24–150.07] | 134.03 [124.29–149.69] | 1.01 [0.91–1.09] | 1.00 [0.93–1.05] | 50.24 → 50.35 → 50.15 |
+
+省略新设置时，单事件耗时均值比基线增加 3.2%，128 个事件时增加 1.6%。开启续期后，128 个事件的耗时均值从 180.82 变为 179.46 微秒，区组比值范围跨过 1。1024 个事件时开销更明显，从 568.60 增至 585.35 微秒（+2.9%），分配量基本不变。单事件开启与关闭的结果也有差异。这些耗时无法预测模型推理延迟。注释用例中，CPU 采样最多的是 Jackson 解析，分配采样权重最高的是 JSON 读取上下文。
+
+另对 `chat-128-comments` 进行整进程 JFR 记录，包括启动过程，在录制 JVM 中预热两轮、测量三轮，每轮一秒。按 A、B、C 顺序，垃圾回收次数为 19 → 20 → 20，累计暂停为 40.2 → 40.4 → 40.3 毫秒。
+
+```sh
+git worktree add --detach reports/local/content-timeout-base 6769e59e7f6225eec27bde73a0d7f766758dcd1e
+(cd reports/local/content-timeout-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/content-timeout.json --collect content-timeout --base reports/local/content-timeout-base
+python3 scripts/paired_workload.py reports/performance-audit/content-timeout-2027-01-01/paired.json
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=ChatContentTimeoutTest,StalledProviderRecoveryTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
 ## 其余优化候选
 
 采用新的刷出策略之前，还需要单独验证接收端停读、负载下的输出额度预留、排队工作取消及单帧尾延迟。改变调度策略时可复用[对照实验](#websocket-刷出时机的取舍)。

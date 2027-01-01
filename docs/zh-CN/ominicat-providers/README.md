@@ -100,6 +100,10 @@ stages:
 
 只有 `choices[0].delta.content` 为非空文本时才会输出文本帧。额外字段和后续候选也必须是有效 JSON。若有 `error` 字段或后缀格式错误，该事件会在交付文本前失败。
 
+`openai-chat` 的 `contentIdleTimeoutMillis` 限制等待非空 `choices[0].delta.content` 或 `[DONE]` 的时长。可设为 `0..300000` 毫秒，默认 `0` 关闭。设置 `contentIdleTimeoutMillis: "8000"` 后，从收到响应头到首段正文或完成信号最多等待八秒。每次成功交付文本后，从下游返回时开始下一次计时。空格也是文本。心跳、半行数据、角色变化、空字符串都不会重置该时钟。
+
+等待读取字节时使用最短的剩余预算，处理缓冲事件时再次检查响应时限。无需新增定时器或线程。固定的 `timeoutSeconds` 预算包含下游耗时，始终生效。正文等待超时会抛出 `HttpTimeoutException`，跳过 `TURN_END`。已交付的文本仍然可见。每个请求独立计时。
+
 附加选项包括 `systemPrompt`（默认 `Be concise and helpful.`）、`imagePrompt`（默认 `Describe this image.`）、`maxOutputTokens`（默认 1024，范围 1–16384）和 `maxInputChars`（默认 65536，范围 1–1000000）。请求使用 `max_completion_tokens`。图像以内联 data URL 发送，大小必须符合该适配器采用的响应字节预算。支持 SSE 注释与多行事件。缺少 `[DONE]` 标记即视为响应失败，因此截断输出不会产生表示成功的轮次边界。
 
 ## 语音合成

@@ -371,6 +371,25 @@ class PairedWorkloadTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     workload.summarize(data)
 
+    def test_content_clock_uses_the_same_candidate_with_and_without_renewal(self):
+        key = 'content-timeout'
+        path = workload.ROOT / 'reports/performance-audit/content-timeout-2027-01-01/paired.json'
+        data = workload.parse_json(key, workload.privacy_check(key, path.read_bytes()))
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        self.assertEqual(key, data['workload'])
+        self.assertEqual({'A': 'disabled', 'B': 'disabled', 'C': 'content'}, workload.WORKLOADS[key]['variants'])
+        self.assertEqual(18, len(data['rows']))
+        self.assertTrue(all(len(row['cases']) == 6 for row in data['rows']))
+        a, b = [data['hashes']['variants'][k]['sources'] for k in 'AB']
+        self.assertEqual({workload.BODY + 'ResponseBudget.java'}, set(b) - set(a))
+        self.assertEqual({workload.BODY + name + '.java' for name in
+                          ('ChatFactory', 'CompatibleClient', 'PublisherInputStream', 'BodyDeadline')},
+                         {k for k in a if a[k] != b[k]})
+        data['rows'].pop()
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_rejects_missing_cases_or_mixed_runs(self):
         for mutate in [lambda d: d['rows'].pop(),
                        lambda d: d['rows'][2].update(variant='B'),

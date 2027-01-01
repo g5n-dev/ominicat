@@ -54,12 +54,12 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "1f27e7a1f345cbb1099c6d88106d9182dd1a3c2fb8bdff1d389e6b6d06ca0587"
+      "source_sha256": "66363fb90a8de1c8e2a78722433ec33619b5fcb89d2573a97d11e381e4831bab"
     },
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "79d0f2d2ce4f3d1d1f4604944c7e86c3e1652db57c0591a9bfdd0f6cd3fc0d02"
+      "source_sha256": "23309b54eff588dc9526d9de0961742f4b7a0a70af805d6cb08fe2cea22d033b"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "b0fc7efbe69f8178573f2685a8473d266ab96e1740bd2540cbdebaf6366945c1"
+      "source_sha256": "cb6e5f9214e47193b7d7d2daa25d4a5e7861c0709060555cc1b65de443bd3e1c"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "b3ee63584fd1d3da6138322d30119527822f4f634dfdc990ff949ab6fadf6344"
+      "source_sha256": "c1dc90782a9d8368217e23f72ab043a7918bbd81d1a6dd883c04070b2e4641cb"
     },
     {
       "source": "docs/performance.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "80b9addadbccf0630cb88043d04cd6b88b90ea20b89f0588e8d34dfbfc4cbdee"
+      "source_sha256": "518ea0c3abce660939fe4b488b3c50ce7f4ae5b411eee949668a023ec5d96609"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",

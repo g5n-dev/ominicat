@@ -515,6 +515,10 @@ Java 17 coverage and SBOM passed 750 tests with 512 stress seeds. Java 21 passed
 
 [Standalone WebSocket controls](performance-audit.md#standalone-websocket-controls) preserve the four allowed inputs and output-only voice events. Tests change each byte independently, split inputs at every offset and check ownership, exact limits, alternate forms, duplicates and trailing JSON. Across 192 JMH forks `interrupt` reads measured 9.01× [8.95–9.04] and writes 5.75× [5.68–5.78]. Across 60 loopback JVMs and 245760 measured exchanges the single-stage reset through echo measured 66.09 → 59.71 µs. Four interrupts measured 102.04 → 92.97 µs and 10.82 → 3.44 KiB/op. Java 17 coverage and SBOM passed 754 tests with 512 stress seeds. Java 21 passed 127 focused tests.
 
+## Chat content idle timeout
+
+[Chat content idle timeout](performance-audit.md#chat-content-idle-timeout) adds `contentIdleTimeoutMillis` for `openai-chat` only. It defaults to `0`. A nonempty delta can renew this wait. Byte idle and fixed body deadlines remain independent. Heartbeat stalls close with `1011` and the only session slot can be reused. Java 17 coverage and SBOM passed 764 tests with 512 stress seeds. Java 21 passed 122 focused tests. In 108 JMH forks the disabled/enabled ratios were 1.01 [0.99–1.02] on 128 text events and 1.02 [1.00–1.05] with comments and empty deltas.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
