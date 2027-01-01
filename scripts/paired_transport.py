@@ -101,6 +101,9 @@ WORKLOADS['capacity'] = dict(WORKLOADS['timeout-counts'], changed=[],
 WORKLOADS['writes'] = dict(WORKLOADS['flush'], flags=['writes'],
                            shared=[*WORKLOADS['flush']['shared'], TRANSPORT + 'WriteDeadline.java',
                                    TRANSPORT + 'ServerMetrics.java', TRANSPORT + 'ServerCapacity.java'])
+WORKLOADS['yaml'] = dict(fixture='ConfigurationLoad', warmup=128, samples=512,
+                         cases={'demo': 1, 'voice': 1},
+                         shared=['config/demo.yaml', 'config/voice.yaml'], added=[], helpers=[], classes=[])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -136,7 +139,7 @@ def collect(base, workload):
                     cmd.extend(spec.get('candidate_args', []))
                 if 'modes' in spec:
                     cmd.append(side)
-                result = parse_json(case, subprocess.check_output(cmd, text=True, timeout=120))
+                result = parse_json(case, subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=120))
                 data['rows'].append(dict(side=side, block=block, **result))
                 print(case, block, side, round(result['complete']['totalNs'] / result['samples']), flush=True)
     if hashes(base, spec) != data['hashes']:

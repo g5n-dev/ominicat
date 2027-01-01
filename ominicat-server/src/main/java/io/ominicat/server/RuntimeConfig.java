@@ -1,7 +1,11 @@
 package io.ominicat.server;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -87,10 +91,7 @@ public record RuntimeConfig(
 
     /** Loads YAML, rejects unknown properties, and applies defaults for omitted settings. */
     public static RuntimeConfig load(Path path) throws IOException {
-        ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
-        mapper.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-        mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-        Document document = mapper.readValue(path.toFile(), Document.class);
+        Document document = Document.READER.readValue(path.toFile());
         if (document == null) throw new IllegalArgumentException("Configuration must be a YAML object");
         RuntimeConfig defaults = defaults();
         int sessions = document.maxSessions == null ? defaults.maxSessions : document.maxSessions;
@@ -121,6 +122,20 @@ public record RuntimeConfig(
 
     /** Jackson input DTO keeps missing values distinct from invalid explicit zero values. */
     public static final class Document {
+        // Initialized only on YAML input. The reader is immutable and each read creates a new document.
+        private static final ObjectReader READER = reader();
+
+        private static ObjectReader reader() {
+            var mapper = new ObjectMapper(new YAMLFactory());
+            mapper.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+            mapper.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+            mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+            // Truncating a fractional timeout to zero silently disables the deadline.
+            mapper.disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
+            mapper.configOverride(Integer.class).setSetterInfo(JsonSetter.Value.forValueNulls(Nulls.FAIL));
+            return mapper.readerFor(Document.class);
+        }
+
         public String host;
         public Integer port;
         public Integer queueCapacity;
