@@ -537,6 +537,12 @@ The [ASCII phrase scanner](performance-audit.md#ascii-phrases-in-mixed-text) avo
 
 Java 17 coverage and SBOM passed 779 tests and 512 stress seeds. Java 21 passed 43 focused tests. The Unicode sweep checks all code points and tests first-match offsets for each simple fold into ASCII. The seeded matcher oracle remains active.
 
+## Shared turn order
+
+[Shared turn order](performance-audit.md#shared-turn-order) removes a second array of turn references in the rolling evaluator and the temporary suffix list in the prompt. Full rendering at 10000 turns measured 1.20× [1.19–1.21] with 927 → 762 KiB/op. Moving evaluation at the same size measured 1.14× [1.10–1.18]. The 204 JMH forks reuse the same artifacts across all three matrices.
+
+Java 17 coverage and SBOM passed 782 tests and 512 stress seeds. Java 21 passed 51 focused tests. Independent FIFO checks cover repeated wraparound, duplicate identity, eviction overflow, rejected and successful restore and reset.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -262,6 +262,8 @@ Baseline `67d07c1` (A) and candidate (B) use one shared JMH 1.37 fixture and sep
 | `dense-10000` | 194250.72 [144403.72–257691.50] | 20258.43 [12364.45–31162.77] | 9.70× [8.21–10.73] | 95082.60 → 14720.03 |
 | `repeat-10000` | 2162821.90 [1194745.08–3077200.17] | 3448.68 [2220.09–5895.55] | 641.33× [540.55–787.47] | 3989.82 → 4394.71 |
 
+This section describes the index as measured here. See [shared turn order](#shared-turn-order) for the subsequent storage change.
+
 The per-session index applies to repeated evaluations with `evaluateOnTurnEnd` and 1–129 built-in rules. It holds one extra turn reference per configured slot and up to one logical membership bit per rule and slot. Bit set storage grows in machine words and may reserve extra space when it doubles. An append overwrites any expired slot. At the next evaluation each rule refreshes its surviving new slots, counts membership and rechecks at most eight matching turns for exact excerpt positions. Disjoint durations use rolling speaker totals. Out-of-order or overlapping input falls back to full interval unions until offending pairs leave the window. Restoring a snapshot discards the index. User code continues to receive complete immutable snapshots at every boundary. The mixed moving window gave 13.40× at 256 turns and 622.64× [351.92–896.10] at 10000 turns, with 83 → 4 KiB/op in the latter case. Eight early-matching phrases gave 9.70×. An unchanged window cost about 405 additional B/op despite shorter evaluation time. Standalone rules bypass the index. Their timing spread and the wide ranges on this shared host preclude attributing their differences to incremental updates.
 
 ```sh
@@ -2784,6 +2786,46 @@ git worktree add --detach reports/local/mixed-base d33f43d0163c566123967b60adb0b
 ./mvnw -B -ntp -DskipTests clean package
 for key in phrase-setup mixed-search; do
   python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/mixed-base --collect "$key"
+  python3 scripts/paired_workload.py "reports/performance-audit/$key-2027-01-01/paired.json"
+done
+```
+
+## Shared turn order
+
+The window now owns the retained turn order. It grows on demand and replaces the oldest slot at capacity. The prompt reads a suffix without a temporary list. The policy index rotates its own membership bits and reads evidence by logical turn position. Restore reuses immutable turns and builds one private position array and ID index. It rechecks window limits, duplicate and conflicting IDs and derived metrics before replacing state. Public snapshots remain immutable.
+
+The [prompt](../reports/performance-audit/window-prompt-2027-01-01/paired.json), [moving evaluation](../reports/performance-audit/window-eval-2027-01-01/paired.json) and [restore](../reports/performance-audit/window-restore-2027-01-01/paired.json) archives include source and artifact fingerprints and every iteration. They compare `257f163` (A) to B using the same two server JARs and the same fixture JAR throughout. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, one caller, fixed 512 MiB heap and GC profiler. The 204 fresh JVMs each ran 3 × 500 ms warmup and 5 × 500 ms measurement. Times show mean and range over six fork means per side. Ratios show mean and range of three blocks (ABBA, BAAB, ABBA).
+
+`PromptRenderProbe` checks exact output with omitted, complete or trimmed history. `EvaluationProbe` checks moving and repeated boundaries, including chronological evidence and durations. `LiteralEvaluationProbe` restores a snapshot, checks a full report, appends one turn and checks index construction and a second report.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `32-none` | 113.80 [111.82–115.61] | 115.09 [113.19–116.57] | 0.99× [0.98–1.00] | 600.01 → 600.01 |
+| `32-full` | 838.62 [824.42–848.62] | 674.76 [670.18–677.75] | 1.24× [1.23–1.25] | 3558.71 → 3112.03 |
+| `32-trimmed` | 173.02 [169.77–175.08] | 161.76 [160.81–163.22] | 1.07× [1.06–1.08] | 864.01 → 760.01 |
+| `256-none` | 120.77 [119.51–122.20] | 122.40 [121.58–124.23] | 0.99× [0.98–0.99] | 600.01 → 600.01 |
+| `256-full` | 5233.36 [5123.89–5358.24] | 4323.26 [4304.90–4369.34] | 1.21× [1.19–1.22] | 25158.91 → 20588.20 |
+| `256-trimmed` | 180.52 [178.72–182.52] | 169.74 [168.40–171.68] | 1.06× [1.06–1.07] | 864.01 → 760.01 |
+| `10000-none` | 123.73 [121.42–125.98] | 127.00 [126.00–128.12] | 0.97× [0.97–0.98] | 600.01 → 600.01 |
+| `10000-full` | 185942.70 [185474.05–186422.72] | 155408.71 [152980.35–156619.80] | 1.20× [1.19–1.21] | 949646.55 → 780652.06 |
+| `10000-trimmed` | 181.89 [178.89–183.67] | 162.68 [162.03–163.53] | 1.12× [1.11–1.12] | 904.01 → 784.01 |
+| `turn-256` | 1076.68 [1067.04–1091.89] | 1048.55 [1040.70–1056.27] | 1.03× [1.03–1.03] | 4189.35 → 4138.68 |
+| `turn-10000` | 1449.48 [1435.05–1493.67] | 1267.05 [1214.48–1320.24] | 1.14× [1.10–1.18] | 4207.97 → 4138.68 |
+| `dense-10000` | 4393.98 [4062.60–4680.99] | 3594.11 [3540.93–3683.52] | 1.22× [1.20–1.26] | 13002.72 → 12921.33 |
+| `repeat-10000` | 1158.58 [1043.98–1255.31] | 1005.33 [982.83–1041.40] | 1.15× [1.10–1.21] | 3989.35 → 3930.68 |
+| `restore-256` | 77720.74 [76522.41–81726.06] | 65669.65 [65230.14–65953.58] | 1.18× [1.17–1.20] | 72568.91 → 20763.43 |
+| `restore-10000` | 3643757.76 [3508858.83–3792003.43] | 3114449.79 [3077764.64–3135633.96] | 1.17× [1.14–1.19] | 2437477.59 → 439610.58 |
+| `han-10000` | 3084807.28 [3034819.01–3127504.80] | 2444980.37 [2373295.20–2501200.01] | 1.26× [1.25–1.27] | 2438352.98 → 440490.31 |
+| `mixed-10000` | 5042508.46 [4982445.03–5135566.03] | 4470863.60 [4420117.04–4502787.58] | 1.13× [1.11–1.15] | 2438680.97 → 440826.85 |
+
+At 10000 turns the complete prompt measured 1.20× [1.19–1.21] with 927 → 762 KiB/op. The trimmed prompt measured 1.12× [1.11–1.12]. Moving evaluation measured 1.03× [1.03–1.03] at 256 and 1.14× [1.10–1.18] at 10000. The unchanged window measured 1.15× [1.10–1.21]. Restoring 10000 English turns and checking both reports measured 1.17× [1.14–1.19]. The mixed-language restore at 10000 turns fell from 5.04 to 4.47 ms and from 2.44 to 0.44 MB/op. Dense moving evaluation measured 1.22× [1.20–1.26]. Skipping history cost an extra 1–3 ns across the three sizes with unchanged allocation. Separate JFR recordings include startup, two one-second warmups and three one-second measurements in each recording JVM. Array copying led CPU samples for the full prompt, with byte arrays leading sampled allocation weight. Despite less allocation per operation, that fixed-time run saw 78 → 106 collections and 71.0 → 91.5 ms of total pauses. Literal matching led CPU samples for moving evaluation and mixed restore. Moving evaluation still allocated excerpts and byte arrays, with 47 → 48 collections and 78.0 → 73.1 ms of pauses. On mixed restore the leading sampled allocation changed from transcripts to map entries. Collections fell from 9 to 3 and total pauses from 17.2 to 5.3 ms. These short recordings include different counts of operations.
+
+```sh
+git worktree add --detach reports/local/turn-order-base 257f1634d5e9d34e0a7260e0addccbd2e97c6b1e
+(cd reports/local/turn-order-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in window-prompt window-eval window-restore; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/turn-order-base --collect "$key"
   python3 scripts/paired_workload.py "reports/performance-audit/$key-2027-01-01/paired.json"
 done
 ```

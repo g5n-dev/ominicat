@@ -1,7 +1,6 @@
 package io.ominicat.conversation;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,49 +61,39 @@ final class PromptTemplate {
         long base = fixedLength + (long) transcriptUses * text.length();
         if (base > limit) throw new IllegalArgumentException("prompt exceeds maxPromptChars even without history");
         int length = (int) base;
-        History history = null;
+        int first = window.size();
         if (historyUses != 0) {
-            history = new History((limit - length) / historyUses);
-            window.visitNewestFirst(history::include);
-            length += history.length * historyUses;
+            int budget = (limit - length) / historyUses;
+            int used = 0;
+            while (first > 0) {
+                Turn turn = window.turn(first - 1);
+                long candidate = (long) used + turn.speaker().length() + 2 + turn.text().length()
+                        + (used == 0 ? 0 : 1);
+                if (candidate > budget) {
+                    if (used == 0) throw new IllegalArgumentException("latest turn exceeds maxPromptChars");
+                    break;
+                }
+                used = (int) candidate;
+                first--;
+            }
+            length += used * historyUses;
         }
         StringBuilder result = new StringBuilder(length);
         for (Part part : parts) {
             switch (part.kind) {
                 case LITERAL -> result.append(part.literal);
                 case TRANSCRIPT -> result.append(text);
-                case HISTORY -> history.appendTo(result);
+                case HISTORY -> appendHistory(result, window, first);
             }
         }
         return result.toString();
     }
 
-    /** Only complete lines from the newest suffix can contribute to this prompt. */
-    private static final class History {
-        private final int budget;
-        private final List<Turn> newest = new ArrayList<>();
-        private int length;
-
-        History(int budget) { this.budget = budget; }
-
-        boolean include(Turn turn) {
-            long candidate = (long) length + turn.speaker().length() + 2 + turn.text().length()
-                    + (newest.isEmpty() ? 0 : 1);
-            if (candidate > budget) {
-                if (newest.isEmpty()) throw new IllegalArgumentException("latest turn exceeds maxPromptChars");
-                return false;
-            }
-            newest.add(turn);
-            length = (int) candidate;
-            return true;
-        }
-
-        void appendTo(StringBuilder result) {
-            for (int i = newest.size() - 1; i >= 0; i--) {
-                if (i < newest.size() - 1) result.append('\n');
-                Turn turn = newest.get(i);
-                result.append(turn.speaker()).append(": ").append(turn.text());
-            }
+    private static void appendHistory(StringBuilder result, ConversationWindow window, int first) {
+        for (int i = first; i < window.size(); i++) {
+            if (i > first) result.append('\n');
+            Turn turn = window.turn(i);
+            result.append(turn.speaker()).append(": ").append(turn.text());
         }
     }
 }

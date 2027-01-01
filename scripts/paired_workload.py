@@ -24,7 +24,25 @@ BODY = 'ominicat-providers/src/main/java/io/ominicat/providers/'
 CORE = 'ominicat-core/src/main/java/io/ominicat/core/'
 CONVERSATION = 'ominicat-conversation/src/main/java/io/ominicat/conversation/'
 TRANSPORT = 'ominicat-server/src/main/java/io/ominicat/server/'
+WINDOW_FILES = [CONVERSATION + cls + '.java' for cls in (
+    'ConversationEvaluatorProcessor', 'RollingEvaluation', 'DisjointIntervals', 'ConversationMetrics',
+    'PolicyRules', 'LiteralSearch', 'Evidence', 'Turn', 'ConversationSnapshot')]
 WORKLOADS = {
+    'window-prompt': dict(fixture='PromptRenderProbe', method='render', parameter='scenario',
+                          scenarios=[f'{n}-{history}' for n in (32, 256, 10000)
+                                     for history in ('none', 'full', 'trimmed')],
+                          variants={'A': None, 'B': None}, source=CONVERSATION + 'ConversationWindow.java',
+                          shared=[CONVERSATION + 'PromptTemplateProcessor.java', CONVERSATION + 'PromptTemplate.java',
+                                  CONVERSATION + 'Turn.java', CONVERSATION + 'ConversationSnapshot.java'],
+                          helpers=['PromptCostProbe.java']),
+    'window-eval': dict(fixture='EvaluationProbe', method='evaluate', parameter='scenario',
+                        scenarios=['turn-256', 'turn-10000', 'dense-10000', 'repeat-10000'],
+                        variants={'A': None, 'B': None}, source=CONVERSATION + 'ConversationWindow.java',
+                        shared=WINDOW_FILES),
+    'window-restore': dict(fixture='LiteralEvaluationProbe', method='evaluate', parameter='scenario',
+                           scenarios=['restore-256', 'restore-10000', 'han-10000', 'mixed-10000'],
+                           variants={'A': None, 'B': None}, source=CONVERSATION + 'ConversationWindow.java',
+                           shared=WINDOW_FILES),
     'mixed-search': dict(fixture='LiteralEvaluationProbe', method='evaluate', parameter='scenario',
                          scenarios=['ascii', 'han', 'mixed', 'early', 'late', 'restore-256', 'restore-10000',
                                     'han-10000', 'mixed-10000'],

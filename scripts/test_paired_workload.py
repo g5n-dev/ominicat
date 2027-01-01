@@ -326,9 +326,23 @@ class PairedWorkloadTest(unittest.TestCase):
             key = workload.CONVERSATION + 'LiteralSearch.java'
             self.assertEqual(creation['variants'][side]['sources'][key], evaluation['variants'][side]['sources'][key])
 
+    def test_window_matrices_compare_the_same_two_server_builds(self):
+        audit = workload.ROOT / 'reports/performance-audit'
+        jars = []
+        for case in ['window-prompt', 'window-eval', 'window-restore']:
+            p = audit / f'{case}-2027-01-01/paired.json'
+            data = workload.parse_json(case, workload.privacy_check(case, p.read_bytes()))
+            self.assertEqual(case, data['workload'])
+            sides = data['hashes']['variants']
+            jars.append((sides['A']['jar'], sides['B']['jar'], data['hashes']['probe']))
+        self.assertEqual(1, len(set(jars)))
+
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'window-prompt': ('window-prompt-2027-01-01', 9),
+            'window-eval': ('window-eval-2027-01-01', 4),
+            'window-restore': ('window-restore-2027-01-01', 4),
             'checkpoints': ('step-checkpoints-2027-01-01', 12),
             'plugin-types': ('plugin-types-2027-01-01', 6),
             'speech-default': ('synthesis-default-2027-01-01', 3),

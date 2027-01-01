@@ -172,18 +172,18 @@ class PromptTemplateOracleTest {
     }
 
     @Test
-    void suffixVisitsOnlyAsManyTurnsAsRequestedAndSurvivesWraparound() {
+    void suffixReadsRemainChronologicalAcrossWraparoundAndReset() {
         var window = new ConversationWindow(40);
-        for (int i = 0; i < 1000; i++) window.add(transcript("x", "user", "id-" + i));
+        for (int i = 0; i < 1003; i++) window.add(transcript("x", "user", "id-" + i));
         List<String> ids = new ArrayList<>();
-        window.visitNewestFirst(turn -> {
-            ids.add(turn.segmentId());
-            return ids.size() < 3;
-        });
-        assertEquals(List.of("id-999", "id-998", "id-997"), ids);
+        for (int i = 1; i <= 3; i++) ids.add(window.turn(window.size() - i).segmentId());
+        assertEquals(List.of("id-1002", "id-1001", "id-1000"), ids);
         assertEquals(40, window.snapshot().turns().size());
+        assertThrows(IndexOutOfBoundsException.class, () -> window.turn(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> window.turn(40));
         window.reset();
-        window.visitNewestFirst(turn -> fail("window should be empty"));
+        assertEquals(0, window.size());
+        assertThrows(IndexOutOfBoundsException.class, () -> window.turn(0));
     }
 
     @Test

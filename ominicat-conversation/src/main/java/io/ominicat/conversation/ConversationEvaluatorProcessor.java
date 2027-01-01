@@ -14,7 +14,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
     private final List<PolicyRule> rules;
     private final boolean evaluateOnTurnEnd;
     private final String policyVersion;
-    private final int indexCapacity;
+    private final boolean indexable;
     private boolean evaluated;
     private RollingEvaluation rolling;
 
@@ -31,7 +31,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
         this.window = new ConversationWindow(maxTurns, maxTextChars);
         this.evaluateOnTurnEnd = evaluateOnTurnEnd;
         this.policyVersion = policyVersion;
-        indexCapacity = evaluateOnTurnEnd && RollingEvaluation.supports(this.rules) ? maxTurns : 0;
+        indexable = evaluateOnTurnEnd && RollingEvaluation.supports(this.rules);
     }
 
     public ConversationEvaluatorProcessor(String targetSpeaker, List<PolicyRule> rules, int maxTurns,
@@ -46,7 +46,7 @@ public final class ConversationEvaluatorProcessor implements Processor {
     @Override
     public void process(Frame frame, FrameSink next) throws Exception {
         if (frame instanceof Frame.Transcript transcript) {
-            if (window.add(transcript) && rolling != null) rolling.append(window.newest());
+            if (window.add(transcript) && rolling != null) rolling.advance();
         } else if (frame instanceof Frame.Control control
                 && (control.signal() == Frame.Signal.END
                 || evaluateOnTurnEnd && control.signal() == Frame.Signal.TURN_END)) {
@@ -57,11 +57,11 @@ public final class ConversationEvaluatorProcessor implements Processor {
 
     public EvaluationFrame evaluate() throws Exception {
         // Pay no indexing cost for a one-shot evaluation.
-        if (indexCapacity > 0 && evaluated) {
+        if (indexable && evaluated) {
             if (rolling == null) {
-                rolling = new RollingEvaluation(targetSpeaker, indexCapacity, rules, window.retainedTurns());
+                rolling = new RollingEvaluation(targetSpeaker, rules, window);
             }
-            return report(rolling.evaluate(), rolling.metrics(window), rolling.size(), window.evictedTurns());
+            return report(rolling.evaluate(), rolling.metrics(), window.size(), window.evictedTurns());
         }
         ConversationSnapshot snapshot = window.snapshot();
         List<RuleResult> results = new ArrayList<>(rules.size());
