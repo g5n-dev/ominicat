@@ -110,6 +110,8 @@ class VoiceRecoveryTest {
                 verifyReplacement(second, chunks, 0);
             }
             awaitEmpty(server);
+            // A provider stalled. No WebSocket timer fired on either connection.
+            TimeoutMetrics.assertTotals(server, 1);
             peer.verifyRequests();
         }
     }

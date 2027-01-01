@@ -2275,6 +2275,38 @@ python3 scripts/paired_transport.py reports/local/view.json --base reports/local
 python3 scripts/paired_transport.py reports/performance-audit/runtime-snapshot-2027-01-01/paired.json
 ```
 
+## WebSocket timeout counters
+
+The [48 process summaries and artifact fingerprints](../reports/performance-audit/timeout-counts-2027-01-01/paired.json) compare `1c94885` (A) with the extracted listener counters (B). Both run with `drainTimeoutSeconds: 10`. Each `SessionRoundTrip` operation opens one TCP connection, upgrades to WebSocket, verifies a ping and pong, text echo, `end`, close code `1000`, resource counters returning to zero and exactly one close per processor. The fixture waits 25 µs between resource polls. The numbered cases count pass-through stages. In `delay`, one factory sleeps for 5 ms. The first table covers complete calls, the second stops at the first verified pong. Both clocks include connection setup.
+
+The clocks cover normal sessions. Separate real socket tests race the four one-second deadlines and check the resulting close reason against the public metrics. Startup and drain can overlap during a slow factory. A heartbeat renews only idle. Provider stalls still contribute to the aggregate failure count and leave the four transport timeout counters alone. The endpoint emits a fixed set of four series with no connection identifiers or failure details.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, fixed 512 MiB heap, one outstanding session. Each case uses 12 fresh JVMs (ABBA, BAAB, ABBA) with 64 warmups and 192 measured sessions each. Times and CPU are µs per exchange. A and B show the average and range of six process means. A/B shows the mean and range of three block ratios. Arrows compare averages of per-process statistics including percentiles, all-thread allocation and process CPU for both peers. The cold column gives the first warmup in ms, after server startup.
+
+| Case | Full A µs | Full B µs | A/B | P50 µs | P99 µs | CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `one` | 807.26 [786.28–825.37] | 815.02 [807.61–819.40] | 0.99 [0.99–0.99] | 780.90 → 775.53 | 1504.94 → 1449.47 | 1987.71 → 2045.01 | 43.36 → 43.37 | 47.82 → 47.46 |
+| `four` | 814.83 [807.22–822.25] | 808.25 [789.92–839.29] | 1.01 [0.99–1.03] | 783.69 → 779.90 | 1662.01 → 1420.60 | 2039.78 → 2001.16 | 43.89 → 43.88 | 47.52 → 47.33 |
+| `sixteen` | 813.93 [802.14–832.62] | 820.31 [814.73–830.91] | 0.99 [0.98–1.01] | 785.17 → 789.36 | 1830.47 → 1516.06 | 2051.35 → 2122.08 | 46.04 → 46.04 | 47.43 → 47.27 |
+| `delay` | 8931.11 [8815.76–9074.69] | 8937.73 [8681.06–9101.33] | 1.00 [0.99–1.01] | 8738.97 → 8687.10 | 11593.01 → 12308.87 | 4887.87 → 4776.46 | 43.41 → 43.37 | 52.66 → 52.16 |
+
+| Case | Pong A µs | Pong B µs | A/B | P99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 542.16 [526.40–557.68] | 550.58 [545.09–558.03] | 0.98 [0.98–0.99] | 1055.47 → 1045.99 |
+| `four` | 548.92 [542.99–557.22] | 544.75 [525.85–567.31] | 1.01 [0.98–1.04] | 1032.17 → 999.02 |
+| `sixteen` | 545.89 [537.31–553.91] | 555.48 [549.81–562.98] | 0.98 [0.97–1.00] | 978.37 → 1096.75 |
+| `delay` | 1338.19 [1279.51–1446.59] | 1332.21 [1209.92–1411.90] | 1.01 [0.97–1.04] | 3376.28 → 3855.39 |
+
+Full calls measured 0.99× for one stage, 0.99× for sixteen, and 1.00× with the factory delay. At sixteen stages the mean of per-process P99 values changed from 1830.47 → 1516.06 µs. This comparison includes both peers. It does not time requests on a live network.
+
+```sh
+git worktree add --detach reports/local/timeout-counts-base 1c948859b9499d581103a15c38556cdceb7dbe1c
+(cd reports/local/timeout-counts-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/timeout-counts.json --base reports/local/timeout-counts-base --collect timeout-counts
+python3 scripts/paired_transport.py reports/performance-audit/timeout-counts-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 A new flush policy would need separate evidence for stalled readers, output reservations under pressure, cancellation of queued work and single-frame tails. Reuse the [controlled comparison](#websocket-flush-tradeoffs) when changing the scheduling policy.

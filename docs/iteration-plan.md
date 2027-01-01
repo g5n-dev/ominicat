@@ -474,6 +474,10 @@ Eight deployment cases failed on the original configuration. The same 16 recover
 
 Java 17 coverage and SBOM passed 722 tests with 512 stress seeds. Java 21 passed 49 focused tests including simultaneous reads, the metadata allowlist, changing counters and connection release.
 
+## WebSocket timeout counters
+
+[WebSocket timeout counters](performance-audit.md#websocket-timeout-counters) distinguish initialization, idle, reset and drain expiry. Only the winning close records an expiry. The listener counters share a single owner across Prometheus and Studio. The 48 JVM control measured 0.99× and 0.99× for one and sixteen stages with a sixteen-stage P99 of 1830.47 → 1516.06 µs. Java 17 coverage and SBOM passed 723 tests with 512 stress seeds. Java 21 passed 128 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

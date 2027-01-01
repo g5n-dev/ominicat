@@ -81,6 +81,7 @@ class ResetDeadlineTest {
             }
             await(() -> server.resources().admittedSessions() == 0);
             assertEquals(0, server.resources().pendingOutputBytes());
+            TimeoutMetrics.assertTotals(server, 1, "reset");
         } finally { release.countDown(); }
     }
 
@@ -111,6 +112,7 @@ class ResetDeadlineTest {
             assertTrue(stopped.await(3, SECONDS));
             await(() -> server.resources().admittedSessions() == 0);
             assertEquals(1, attempts.get());
+            TimeoutMetrics.assertTotals(server, 1, "reset");
         } finally { release.countDown(); }
     }
 
@@ -174,6 +176,8 @@ class ResetDeadlineTest {
                 finish(socket);
             }
             await(() -> server.resources().admittedSessions() == 0);
+            if (late) TimeoutMetrics.assertTotals(server, 1, "reset");
+            else TimeoutMetrics.assertTotals(server, 0);
         }
     }
 
@@ -228,6 +232,7 @@ class ResetDeadlineTest {
             assertTrue(stopped.await(3, SECONDS));
             await(() -> server.resources().admittedSessions() == 0 && server.resources().connections() == 0);
             assertEquals(0, NettyQueueProbe.sample(server).scheduledTasks());
+            TimeoutMetrics.assertTotals(server, 0);
         } finally { release.countDown(); }
     }
 
