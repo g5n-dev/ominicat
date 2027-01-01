@@ -26,7 +26,8 @@ final class PipelineAssembly {
         }
     }
 
-    Pipeline create(ActivitySession activity, BooleanSupplier stopped, SessionDeadline startup) {
+    Pipeline create(ActivitySession activity, BooleanSupplier stopped, SessionDeadline startup,
+                    DeadlineStage.Check check) {
         List<Processor> processors = new ArrayList<>(stages.size());
         try {
             var builder = Pipeline.builder();
@@ -37,7 +38,8 @@ final class PipelineAssembly {
                 Processor processor = plugins.createInterruptibly(stage.type(), stage.options());
                 processors.add(processor);
                 Processor decorated = EnvelopeProcessor.wrap(processor);
-                builder.add(activity == null ? decorated : activity.wrap(decorated, index, stage.type()));
+                if (activity != null) decorated = activity.wrap(decorated, index, stage.type());
+                builder.add(DeadlineStage.wrap(decorated, check));
             }
             var pipeline = builder.build();
             if (stopped.getAsBoolean()) throw new CancellationException("session closed during initialization");

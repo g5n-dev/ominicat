@@ -4,6 +4,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.netty.channel.group.ChannelGroup;
+import io.ominicat.core.AsyncEmitter;
+import io.ominicat.core.AsyncProcessor;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameSink;
 import io.ominicat.core.Processor;
@@ -25,6 +27,8 @@ class DelayedDeadlineTest {
     private final CountDownLatch paused = new CountDownLatch(1);
     private final CountDownLatch resume = new CountDownLatch(1);
     private Thread worker;
+    private AsyncEmitter callback;
+    private int lateCalls;
     private boolean returnNormally;
     private boolean interruptDuringStartup;
 
@@ -133,18 +137,114 @@ class DelayedDeadlineTest {
                 String reason = expected == null ? failure : "Pipeline " + expected + " timed out";
                 assertTrue(close.text().endsWith(reason), close::text);
             }
-            await(() -> server.resources().admittedSessions() == 0);
-            try (var fresh = new RawWebSocketClient(server.port())) {
-                fresh.text(END);
-                assertEquals(END, fresh.read().text());
-                assertEquals(1000, fresh.read().closeCode());
-            }
-            await(() -> server.resources().admittedSessions() == 0);
-            TimeoutMetrics.assertTotals(server, 1, expected == null ? new String[0] : new String[]{expected});
+            verifyRecovery(server, expected);
         } finally {
             release.countDown();
             resume.countDown();
         }
+    }
+
+    @Test void aStalledProcessorCannotStartAnotherQueuedInputOrEndAfterExpiry() throws Exception {
+        resumeAfterExpiry((frame, next) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("hold")) holdOperation();
+            else lateCalls++;
+        }, (frame, next) -> fail("no downstream output"), false, false);
+    }
+
+    @Test void aLateSynchronousEmissionCannotStartAnAsynchronousStage() throws Exception {
+        resumeAfterExpiry((frame, next) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("hold")) {
+                holdOperation();
+                next.accept(frame);
+            }
+        }, (AsyncProcessor) (frame, emitter) -> {
+            lateCalls++;
+            emitter.complete();
+        }, false, false);
+    }
+
+    @Test void aCallbackQueuedAfterDrainExpiryCannotStartTheNextStage() throws Exception {
+        resumeAfterExpiry((AsyncProcessor) (frame, emitter) -> {
+            if (frame instanceof Frame.Text text && text.text().equals("hold")) {
+                worker = Thread.currentThread();
+                callback = emitter;
+                entered.countDown();
+            } else emitter.complete();
+        }, (frame, next) -> lateCalls++, false, false);
+    }
+
+    @Test void aLateResetHookCannotStartAnotherHook() throws Exception {
+        lateHook(true);
+    }
+
+    @Test void aDrainExpiringDuringResetAlsoStopsTheNextHook() throws Exception {
+        lateHook(false);
+    }
+
+    private void lateHook(boolean useResetBudget) throws Exception {
+        resumeAfterExpiry(new Processor() {
+            @Override public void process(Frame frame, FrameSink next) { lateCalls++; }
+            @Override public void onInterrupt() { holdOperation(); }
+        }, new Processor() {
+            @Override public void process(Frame frame, FrameSink next) { lateCalls++; }
+            @Override public void onInterrupt() { lateCalls++; }
+        }, true, useResetBudget);
+    }
+
+    private void resumeAfterExpiry(Processor first, Processor second, boolean resetting, boolean resetBudget)
+            throws Exception {
+        returnNormally = true;
+        String phase = resetBudget ? "reset" : "drain";
+        var config = new RuntimeConfig("127.0.0.1", 0, 8, 1, 4096, 10, null,
+                Collections.nCopies(2, new RuntimeConfig.Stage("adversarial-test", Map.of())),
+                8, resetBudget ? 0 : 1, 0, resetBudget ? 1 : 0);
+        var creations = new AtomicInteger();
+        try (var server = ServerAdversarialTest.server(config, () -> switch (creations.incrementAndGet()) {
+            // The first two stages are preflight. Reconnect with a normal pipeline.
+            case 3 -> first;
+            case 4 -> second;
+            default -> (frame, next) -> next.accept(frame);
+        }).start()) {
+            try (var socket = new RawWebSocketClient(server.port())) {
+                try {
+                    socket.text(resetting ? INTERRUPT : "{\"type\":\"text\",\"text\":\"hold\"}");
+                    if (resetting) assertEquals(INTERRUPT, socket.read().text());
+                    assertTrue(entered.await(3, SECONDS));
+                    socket.text("{\"type\":\"text\",\"text\":\"queued\"}");
+                    if (!resetBudget) socket.text(END);
+                    socket.frame(9, new byte[]{42});
+                    assertEquals(10, socket.read().opcode());
+                    pauseLoop(server);
+                    Thread.sleep(1200);
+                    release.countDown();
+                    if (callback != null) {
+                        assertTrue(callback.tryEmit(new Frame.Text("late")));
+                        callback.complete();
+                    }
+                    worker.join(SECONDS.toMillis(3));
+                    assertFalse(worker.isAlive());
+                    assertEquals(0, lateCalls, "processor or hook entered after " + phase + " expiry");
+                } finally {
+                    release.countDown();
+                    resume.countDown();
+                }
+                var close = socket.read();
+                assertEquals(1011, close.closeCode());
+                assertTrue(close.text().endsWith("Pipeline " + phase + " timed out"), close::text);
+            }
+            verifyRecovery(server, phase);
+        }
+    }
+
+    private static void verifyRecovery(OminiCatServer server, String expected) throws Exception {
+        await(() -> server.resources().admittedSessions() == 0);
+        try (var fresh = new RawWebSocketClient(server.port())) {
+            fresh.text(END);
+            assertEquals(END, fresh.read().text());
+            assertEquals(1000, fresh.read().closeCode());
+        }
+        await(() -> server.resources().admittedSessions() == 0);
+        TimeoutMetrics.assertTotals(server, 1, expected == null ? new String[0] : new String[]{expected});
     }
 
     private void holdOperation() {

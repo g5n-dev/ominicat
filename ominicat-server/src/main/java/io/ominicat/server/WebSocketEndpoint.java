@@ -19,6 +19,7 @@ import io.ominicat.core.PipelineSession;
 import io.ominicat.core.SessionOptions;
 import io.ominicat.server.WebSocketWrites.OutputKind;
 import java.io.IOException;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ScheduledFuture;
@@ -53,7 +54,7 @@ final class WebSocketEndpoint {
         });
     }
 
-    private final class WsHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
+    private final class WsHandler extends SimpleChannelInboundHandler<WebSocketFrame> implements DeadlineStage.Check {
         private final ActivitySession activity;
         private final ServerCapacity.Session admission;
         private final AtomicBoolean terminating = new AtomicBoolean();
@@ -91,7 +92,8 @@ final class WebSocketEndpoint {
                             this::checkWorkerDeadlines);
                 }
                 pipeline = PipelineSession.openOnWorker(() -> {
-                    var chain = pipelines.create(activity, this::stopConstruction, startup);
+                    boolean timed = config.resetTimeoutSeconds() > 0 || config.drainTimeoutSeconds() > 0;
+                    var chain = pipelines.create(activity, this::stopConstruction, startup, timed ? this : null);
                     startup = null;
                     initialized = true;
                     return chain;
@@ -109,6 +111,18 @@ final class WebSocketEndpoint {
             if (terminating.get()) return true;
             if (config.resetTimeoutSeconds() > 0 || pastDrainDeadline()) checkWorkerDeadlines();
             return terminating.get();
+        }
+
+        // The previous stage can return after expiry while the loop is busy.
+        // The session worker cannot dispatch ordinary input during a reset.
+        @Override public void beforeDispatch() {
+            if (stopForExpiredDrain()) throw new CancellationException("drain expired before stage entry");
+        }
+
+        @Override public void beforeResetHook() {
+            // A reset may overlap an accepted drain. Check both clocks.
+            checkWorkerDeadlines();
+            if (terminating.get()) throw new CancellationException("session closed before reset hook");
         }
 
         private void cancelStartup() {

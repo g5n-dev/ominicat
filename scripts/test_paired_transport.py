@@ -40,6 +40,9 @@ ARCHIVES = {
     'rate-loop': 'rate-loop-2027-01-01',
     'free-loop': 'free-loop-2027-01-01',
     'fixed-loop': 'fixed-loop-2027-01-01',
+    'entry-assembly': 'entry-assembly-2027-01-01',
+    'entry-reset': 'entry-reset-2027-01-01',
+    'entry-plain': 'entry-plain-2027-01-01',
     'control-reset': 'control-reset-2027-01-01',
 }
 
@@ -206,6 +209,24 @@ class TransportEvidenceTest(unittest.TestCase):
             row['skippedSlots'] = invalid
             with self.assertRaisesRegex(ValueError, 'invalid scheduled starts'):
                 trial.summarize(data)
+
+    def test_entry_comparison_changes_only_assembly_and_worker_deadline_handling(self):
+        setup = self.matrix_metadata('entry-assembly')
+        self.assertEqual(setup, self.matrix_metadata('entry-assembly', 'entry-assembly-repeat-2027-01-01'))
+        baseline = self.matrix_metadata('group-text')['hashes']['B']
+        for key in ('entry-reset', 'entry-plain'):
+            data = self.matrix_metadata(key)
+            for side in 'AB':
+                self.assertEqual(setup['hashes'][side], data['hashes'][side])
+        a, b = (setup['hashes'][side] for side in 'AB')
+        for path, digest in baseline.items():
+            self.assertEqual(digest, a[path])
+        self.assertEqual({trial.TRANSPORT + 'DeadlineStage.java'}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'WebSocketEndpoint.java',
+                          trial.TRANSPORT + 'PipelineAssembly.java'}, {key for key in a if a[key] != b[key]})
+        self.assertEqual(['overlap'], trial.WORKLOADS['entry-assembly']['flags'])
+        self.assertEqual(['overlap'], trial.WORKLOADS['entry-reset']['flags'])
+        self.assertEqual(['writes', 'C'], trial.WORKLOADS['entry-plain']['flags'])
 
     def test_control_frame_trials_keep_both_reset_deadlines_identical(self):
         data = self.matrix_metadata('control-reset')
