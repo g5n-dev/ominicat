@@ -27,6 +27,8 @@ ARCHIVES = {
     'upstream-wait': 'upstream-wait-2027-01-01',
     'queue-deadline-off': 'queue-deadline-off-2027-01-01',
     'queue-deadline': 'queue-deadline-2027-01-01',
+    'first-speech-off': 'first-speech-off-2027-01-02',
+    'first-speech': 'first-speech-2027-01-02',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -504,3 +506,17 @@ class TransportEvidenceTest(unittest.TestCase):
         a, b = (before['hashes'][side] for side in 'AB')
         self.assertEqual(set(trial.TIMER_FILES), set(b) - set(a))
         self.assertEqual({trial.SERVER, *trial.QUEUE_TIMING}, {name for name in a if a[name] != b[name]})
+
+    def test_first_speech_verifies_the_same_four_pcm_packets_and_text(self):
+        control = self.matrix_metadata('first-speech-off')
+        both = self.matrix_metadata('first-speech')
+        self.assertEqual(control['hashes']['B'], both['hashes']['runtime'])
+        self.assertEqual(control['hashes']['fixture'], both['hashes']['fixture'])
+        self.assertEqual(control['compiled'], both['compiled'])
+        a, b = (control['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.SPEECH_TURN}, set(b) - set(a))
+        self.assertEqual({trial.SERVER, trial.SPEECH_FACTORY}, {name for name in a if a[name] != b[name]})
+        bad = copy.deepcopy(self.saved('first-speech'))
+        bad['rows'][-1]['responses'] = 5
+        with self.assertRaisesRegex(ValueError, 'workload'):
+            trial.summarize(bad)

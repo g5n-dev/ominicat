@@ -4778,6 +4778,55 @@ node --test scripts/test_console.cjs
 python3 scripts/verify_voice_completion.py "$BROWSER"
 ```
 
+## Speech before the final chat delta
+
+By default, speech waits for the end of the text turn, even with PCM chunks enabled. Holding the chat stream after the first sentence caused both example configurations to time out in the test waiting for the first audio. With an [explicit delimiter](../ominicat-providers/README.md#one-early-speech-request) and the HTTP queues enabled, the five-stage tests receive the prefix before the chat response ends, then check interruption, continued sample offsets, idle expiration with no successful boundary and reuse of the only slot. The original input containing both the prefix and a pending suffix is forwarded unchanged. The suffix must never reappear after recovery.
+
+The [revision control](../reports/performance-audit/first-speech-off-2027-01-02/paired.json) compares `376d271` and the candidate with early speech disabled. The [option comparison](../reports/performance-audit/first-speech-2027-01-02/paired.json) runs both modes on the same candidate. `FirstSpeechTrial` isolates the final two stages on a WebSocket. Chat and speech each have a queue of 16 frames. One text input triggers two SSE deltas and a completion marker. The speech peer serves identical samples in both modes. A makes one request. B sets `firstSpeechDelimiter` to `。` and makes two requests for a matching turn. In `miss` the delimiter is absent from both deltas. The client checks the original texts, their order relative to four 20 ms PCM packets, every sample and its position, and one successful boundary. The peers check each request and the trial requires a normal close and resource release.
+
+`burst` and `miss` introduce no extra delays. `tail-500` and `tail-5000` pause the SSE stream for 500 and 5000 ms between deltas. `cost` adds a 120 ms delay to each synthesis request, and `tail-cost` includes that cost and the 500 ms text pause. The first milestone ends at the first verified PCM packet. The full time ends after the final boundary. These are controlled delays and synthetic audio. Real synthesis of separate phrases can change audio duration, inflection, total latency and cost.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and fixed 512 MiB heap. Each row has 12 fresh JVMs in ABBA, BAAB and ABBA order. Each process warms up 48 immediate exchanges and measures 128, or warms up 2 delayed exchanges and measures 5. Times show means and ranges of six process means per side. Ratios use three paired blocks. Cold measures the entire first exchange on an established socket. CPU and allocation include the local peers. Separate JFR runs for `burst` recorded 3 → 4 collections with 5.67 → 8.78 ms of pauses.
+
+| Case | Milestone A ms | Milestone B ms | Milestone A/B | Full A ms | Full B ms | Full A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision-burst | 1.44 [1.42–1.48] | 1.45 [1.40–1.49] | 1.00× [0.98–1.02] | 1.52 [1.51–1.55] | 1.53 [1.49–1.56] | 1.00× [0.97–1.01] |
+| miss | 1.46 [1.43–1.51] | 1.46 [1.42–1.53] | 1.00× [0.96–1.03] | 1.53 [1.51–1.58] | 1.53 [1.49–1.59] | 1.00× [0.97–1.04] |
+| burst | 1.44 [1.38–1.46] | 1.30 [1.28–1.33] | 1.11× [1.10–1.12] | 1.51 [1.46–1.54] | 1.84 [1.80–1.86] | 0.82× [0.82–0.83] |
+| cost | 138.70 [135.88–140.29] | 139.96 [139.00–141.01] | 0.99× [0.98–1.00] | 139.82 [136.92–141.65] | 272.77 [270.75–274.17] | 0.51× [0.51–0.52] |
+| tail-500 | 519.93 [518.68–521.15] | 5.32 [5.13–5.58] | 97.84× [95.85–100.35] | 520.91 [519.51–522.16] | 520.11 [519.10–521.05] | 1.00× [1.00–1.00] |
+| tail-cost | 647.46 [644.51–651.01] | 139.41 [138.46–140.52] | 4.64× [4.62–4.68] | 648.69 [646.13–652.23] | 649.82 [647.54–650.83] | 1.00× [0.99–1.00] |
+| tail-5000 | 5019.37 [5016.13–5021.56] | 5.93 [5.63–6.54] | 848.14× [810.59–890.52] | 5020.38 [5017.52–5022.49] | 5021.45 [5020.21–5022.50] | 1.00× [1.00–1.00] |
+
+| Case | Process CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: |
+| revision-burst | 6017.22 → 6054.66 | 193.78 → 193.97 | 60.42 → 60.91 |
+| miss | 6062.47 → 5875.46 | 193.92 → 193.78 | 60.60 → 60.84 |
+| burst | 6024.88 → 7684.44 | 194.54 → 241.99 | 61.92 → 59.87 |
+| cost | 26203.67 → 40970.70 | 214.98 → 264.28 | 196.06 → 309.87 |
+| tail-500 | 30961.30 → 36449.00 | 234.32 → 278.57 | 580.77 → 561.82 |
+| tail-cost | 37313.13 → 49948.13 | 236.45 → 281.86 | 717.11 → 689.62 |
+| tail-5000 | 36780.23 → 44223.63 | 240.66 → 282.69 | 5083.66 → 5061.99 |
+
+The first verified PCM packet arrived in 5.93 ms instead of 5019.37 ms in the five-second pause case, an average 848.14× across the three blocks. Both complete responses took about 5.02 s. CPU increased 20.2% and allocation 17.5%. At 500 ms the first packet ratio was 97.84×, falling to 4.64× with a 120 ms cost per synthesis. Without a chat pause that same cost increased complete time from 139.82 to 272.77 ms with no earlier audio. Even the immediate burst cost 1.84 ms instead of 1.51 ms. A delimiter miss left completion at 1.53 ms. Enable the split only when the next text is likely to take long enough to justify another call. All data come from synthetic peers. These are delivery timings, independent of the downstream playback clock.
+
+Separate JFR recordings cover startup, 48 warmups and 128 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `burst` | A | `ImageLocation.decompress` (1) | `byte[]` | 3 | 5.67 |
+| `burst` | B | `ExchangeImpl.<init>` (4) | `byte[]` | 4 | 8.78 |
+
+```sh
+git worktree add --detach reports/local/first-speech-base 376d271e229f2512381a9d6899d0b8c6bcb60ead
+(cd reports/local/first-speech-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/first-speech-off.json --base reports/local/first-speech-base --collect first-speech-off
+python3 scripts/paired_transport.py reports/local/first-speech.json --collect first-speech
+python3 scripts/paired_transport.py reports/performance-audit/first-speech-off-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/first-speech-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

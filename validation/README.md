@@ -85,6 +85,10 @@ The [overlap checks](../docs/performance-audit.md#processing-the-next-utterance-
 
 From the repository root after packaging the server, `python3 scripts/verify_voice_completion.py "$BROWSER"` runs [four final playback checks](../docs/performance-audit.md#playing-the-last-reply-after-end) in a muted local Chromium executable. Use a synthetic microphone, the actual Studio worklet and loopback HTTP services. The probe does not record device input.
 
+## Audio during a streamed chat response
+
+The [first speech experiment](../docs/performance-audit.md#speech-before-the-final-chat-delta) uses `--collect first-speech-off` for the revision control and `--collect first-speech` for the delimiter comparison. The two-stage WebSocket fixture checks text, PCM bytes, positions, ordering and the number of HTTP requests. `VoiceRecoveryTest` covers the five-stage examples.
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

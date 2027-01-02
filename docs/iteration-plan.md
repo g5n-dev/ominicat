@@ -755,6 +755,10 @@ With [ordered speech](performance-audit.md#processing-the-next-utterance-during-
 
 [Final reply playback](performance-audit.md#playing-the-last-reply-after-end) fixes four early stops. All 12 Chrome checks on Java 17, 21 and 25 verified the last 120000 samples and bounded cleanup. Normal completion, lost events, reconnect and explicit cancellation are covered by the 97 page tests. Java 17 coverage and SBOM passed 902 tests with 512 stress seeds. Java 21 passed 129 targeted tests.
 
+## Speech before the final chat delta
+
+[Speech before the final chat delta](performance-audit.md#speech-before-the-final-chat-delta) optionally splits off one literal prefix per turn. The default waits for the boundary. A rejected text delivery now clears unspoken data even on direct processor reuse. Interruptions retain the PCM cursor. In 84 fresh JVMs the first packet arrived 848.14× earlier with a synthetic five-second pause, while a 120 ms cost per request with no pause raised completion from 139.82 to 272.77 ms. Java 17 coverage and SBOM passed 913 tests with 512 stress seeds. Java 21 passed 191 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

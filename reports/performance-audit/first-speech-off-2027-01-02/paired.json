@@ -1,0 +1,109 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "javaArgs": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "workload": "first-speech-off",
+  "hashes": {
+    "A": {
+      "ominicat-server/target/ominicat-server.jar": "f7c96c792d0b1114ef35cd52d7f54ae61d1a560105b42a4e302eb5eff47c50b0",
+      "ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java": "8de19a400ae9fd0025500009de4b70e64378e966f7c66d1e5bdb986e8f8fb162",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeConfig.java": "5a6ff093f9f1fa9f672685935bd278aa693d374cbb79337690085c328dcc571a",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java": "995bac6c45a110f5e275a1526e968775ce32941c77f70aec2c95b261fb1eff44",
+      "ominicat-providers/src/main/java/io/ominicat/providers/CompatibleClient.java": "c22be39ed561b9338869484c99dad6711374f3af481ce8ee2b0c4c466cef0e81",
+      "ominicat-providers/src/main/java/io/ominicat/providers/Options.java": "af6d10c67ea6b45a91f6c85e6a797bb87008f3edd99eed4d7f7073ccbc81e450",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SpeechPcm.java": "7822ad9b5ec07dcf381ffae43c00098484ea3b070c6d7d026c953747bb31c409",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ChatRequest.java": "d3f5edce29c33d2a6bebf966ad8990c8bff5c1478a493cc9e7384d107902f716",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ChatDelta.java": "4bf18c67973cf349dbe46380b652d43278c49b9d857e59caf908eced15732f92",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SseLines.java": "c184cb5db98e4b290e4fc912db4c56030f69415a31166d269edbc91b3a535159",
+      "ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java": "853762b12e62d558b34ed2102436f4560fb911092be48304ff743e2c2bf36ba9",
+      "ominicat-providers/src/main/java/io/ominicat/providers/BodyDeadline.java": "b05a240624bdfb978e849553c0f65108e40f2568b831258ad1d7469e2a6a7a81",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ResponseBudget.java": "ffcd8af8bfa8d8296cd6878eb1fb5af3ef79cdbea84a91cc696d8a645422c161",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ProviderTimers.java": "7410fd79a6e319f8362f3155ebe25a2b061f3ab14166a60ea98660a44d7ac187",
+      "ominicat-providers/src/main/java/io/ominicat/providers/QueueDeadline.java": "ce4c811378938a3f66a2923b986d5497b3cc5a32ec66d28a6b92bbc172519ed8",
+      "ominicat-providers/src/main/java/io/ominicat/providers/QueuedProvider.java": "99619a399b82fc94373694c5ccc998384a756063e14105361f96b141089b0ed7",
+      "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "293269f32701c8b0099dd18ee09ffe9c4fb8d57dd4b151da92df3ce4412ae708",
+      "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+      "ominicat-server/src/main/java/io/ominicat/server/WebSocketEndpoint.java": "4eb21dea5f0d06067d05c79f73ae3533511df32cc9be22c3e24e43bd40942e56",
+      "ominicat-server/src/main/java/io/ominicat/server/WebSocketWrites.java": "655b28ca83957192a8db9db08fb3215a482fa4e49cbe0cfa410764db2d7db7bd",
+      "ominicat-server/src/main/java/io/ominicat/server/DeadlineStage.java": "07e819cec255f53e12280a928b7c0280e08b999c2f2e177bbddebdb0a4058a6f",
+      "ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java": "cb5887756dd7a19f2c5fbf3c4403fe396b4e30e52904b51dbe5d1313681aeddd",
+      "ominicat-server/src/main/java/io/ominicat/server/InboundFrames.java": "3b367a2e210225026c62a7f27c59e314e848c6fd1489b33db898bc5d66aeba94",
+      "ominicat-server/src/main/java/io/ominicat/server/OutboundFrames.java": "0c22444f55c117ad3224b4fc72a7708ca3e98ddb1c0d1d648a5d32a5b57089ca",
+      "ominicat-server/src/main/java/io/ominicat/server/MediaOutput.java": "215458bbb7a6a4de413d0470d1e01bc5c302fa00a76fbc3fcf0b13e1f2cf847a",
+      "ominicat-server/src/main/java/io/ominicat/server/JsonBytes.java": "ffeb525033a02d30506ca755163576897519ffde4e3ed58f7faeaf0873e77ffb",
+      "ominicat-server/src/main/java/io/ominicat/server/PlainText.java": "baae23b9c3228d4f6cf04427c9e4acdb16fe2444ffef59802f90b0b38c47e53f",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SpeechFactory.java": "37fb72e1822485c0151c26e6e94578807871ef458da64f3c0c325c76fa998ac3"
+    },
+    "B": {
+      "ominicat-server/target/ominicat-server.jar": "862e6880aa23575320b3786d2fc4b7ffbc20bfbcd81c419ccdd6e5a52f26aa17",
+      "ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java": "8de19a400ae9fd0025500009de4b70e64378e966f7c66d1e5bdb986e8f8fb162",
+      "ominicat-server/src/main/java/io/ominicat/server/RuntimeConfig.java": "5a6ff093f9f1fa9f672685935bd278aa693d374cbb79337690085c328dcc571a",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ChatFactory.java": "995bac6c45a110f5e275a1526e968775ce32941c77f70aec2c95b261fb1eff44",
+      "ominicat-providers/src/main/java/io/ominicat/providers/CompatibleClient.java": "c22be39ed561b9338869484c99dad6711374f3af481ce8ee2b0c4c466cef0e81",
+      "ominicat-providers/src/main/java/io/ominicat/providers/Options.java": "af6d10c67ea6b45a91f6c85e6a797bb87008f3edd99eed4d7f7073ccbc81e450",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SpeechPcm.java": "7822ad9b5ec07dcf381ffae43c00098484ea3b070c6d7d026c953747bb31c409",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ChatRequest.java": "d3f5edce29c33d2a6bebf966ad8990c8bff5c1478a493cc9e7384d107902f716",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ChatDelta.java": "4bf18c67973cf349dbe46380b652d43278c49b9d857e59caf908eced15732f92",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SseLines.java": "c184cb5db98e4b290e4fc912db4c56030f69415a31166d269edbc91b3a535159",
+      "ominicat-providers/src/main/java/io/ominicat/providers/PublisherInputStream.java": "853762b12e62d558b34ed2102436f4560fb911092be48304ff743e2c2bf36ba9",
+      "ominicat-providers/src/main/java/io/ominicat/providers/BodyDeadline.java": "b05a240624bdfb978e849553c0f65108e40f2568b831258ad1d7469e2a6a7a81",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ResponseBudget.java": "ffcd8af8bfa8d8296cd6878eb1fb5af3ef79cdbea84a91cc696d8a645422c161",
+      "ominicat-providers/src/main/java/io/ominicat/providers/ProviderTimers.java": "7410fd79a6e319f8362f3155ebe25a2b061f3ab14166a60ea98660a44d7ac187",
+      "ominicat-providers/src/main/java/io/ominicat/providers/QueueDeadline.java": "ce4c811378938a3f66a2923b986d5497b3cc5a32ec66d28a6b92bbc172519ed8",
+      "ominicat-providers/src/main/java/io/ominicat/providers/QueuedProvider.java": "99619a399b82fc94373694c5ccc998384a756063e14105361f96b141089b0ed7",
+      "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "293269f32701c8b0099dd18ee09ffe9c4fb8d57dd4b151da92df3ce4412ae708",
+      "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+      "ominicat-server/src/main/java/io/ominicat/server/WebSocketEndpoint.java": "4eb21dea5f0d06067d05c79f73ae3533511df32cc9be22c3e24e43bd40942e56",
+      "ominicat-server/src/main/java/io/ominicat/server/WebSocketWrites.java": "655b28ca83957192a8db9db08fb3215a482fa4e49cbe0cfa410764db2d7db7bd",
+      "ominicat-server/src/main/java/io/ominicat/server/DeadlineStage.java": "07e819cec255f53e12280a928b7c0280e08b999c2f2e177bbddebdb0a4058a6f",
+      "ominicat-server/src/main/java/io/ominicat/server/FrameCodec.java": "cb5887756dd7a19f2c5fbf3c4403fe396b4e30e52904b51dbe5d1313681aeddd",
+      "ominicat-server/src/main/java/io/ominicat/server/InboundFrames.java": "3b367a2e210225026c62a7f27c59e314e848c6fd1489b33db898bc5d66aeba94",
+      "ominicat-server/src/main/java/io/ominicat/server/OutboundFrames.java": "0c22444f55c117ad3224b4fc72a7708ca3e98ddb1c0d1d648a5d32a5b57089ca",
+      "ominicat-server/src/main/java/io/ominicat/server/MediaOutput.java": "215458bbb7a6a4de413d0470d1e01bc5c302fa00a76fbc3fcf0b13e1f2cf847a",
+      "ominicat-server/src/main/java/io/ominicat/server/JsonBytes.java": "ffeb525033a02d30506ca755163576897519ffde4e3ed58f7faeaf0873e77ffb",
+      "ominicat-server/src/main/java/io/ominicat/server/PlainText.java": "baae23b9c3228d4f6cf04427c9e4acdb16fe2444ffef59802f90b0b38c47e53f",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SpeechFactory.java": "93644802a877894600fc3c1df37a776773f91a06d3e9d46dc8a009e692f13665",
+      "ominicat-providers/src/main/java/io/ominicat/providers/SpeechTurn.java": "b768b14c2aca60aa21b39b588281c6911dd066d53ec49a7e2fa2368c9e02db78"
+    },
+    "fixture": {
+      "validation/transport/TransportTrial.java": "ae46a01a7591c1e954fda5a42f49cf222b8caabd874822e658b2b9c6e21045f6",
+      "validation/transport/FirstSpeechTrial.java": "071e803ccf7bce717a1cd0fc4f9583c94ccb439885ff35e4a934dd5a609edeff",
+      "ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java": "1edeb3e725b82c15384e47ce12ac141bd6632b9eadaa1eb75eb8a460f375d79c",
+      "scripts/paired_transport.py": "7dedd5bfc5cada882ca3a4ee9d2626594d52674487590971ed11a7b84fa494f3",
+      "scripts/paired_workload.py": "497cd9f28f90835d329b99f5b71e4683d075445cba4a4809f7b3fd8d0ebed1b7"
+    }
+  },
+  "compiled": {
+    "FirstSpeechTrial.class": "1b96d6fd06d0125f8a4d116bb43124e2230b08547ee597b50782cb13f454271d",
+    "RawWebSocketClient$Message.class": "90f5604830e54f5d1574daba1d724a29c8190d71480a2b521b669ee056a0d7d4",
+    "RawWebSocketClient.class": "bfe4421716af86bd61fa140ea35d4f6b66fdbc451f0fe17d0f8e78c25556f7a4",
+    "TransportTrial$Exchange.class": "2eb40151095ed2daf7bbd30f3fc17e90ae6d7592eba782e667dccdfc9154147c",
+    "TransportTrial.class": "dd37e20b724f1d13ec04ae4374fe26cf766a23da156e0c54ef85f517bfebb66a"
+  },
+  "rows": [
+    {"side": "A", "block": 1, "allocatedBytes": 25392744, "warmup": 48, "skippedSlots": 0, "elapsedNs": 194081041, "samples": 128, "complete": {"p50Ns": 1481875, "totalNs": 194041711, "maxNs": 5380000, "p99Ns": 2595500}, "responses": 7, "first": {"p50Ns": 1425084, "totalNs": 185723835, "maxNs": 5335958, "p99Ns": 2552208}, "scenario": "burst", "cpuNs": 772934000, "coldNs": 60424250},
+    {"side": "B", "block": 1, "samples": 128, "elapsedNs": 191387375, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25481296, "coldNs": 61456000, "cpuNs": 775504000, "scenario": "burst", "first": {"totalNs": 178833085, "p50Ns": 1377459, "p99Ns": 1882208, "maxNs": 2040625}, "responses": 7, "complete": {"totalNs": 191342670, "p50Ns": 1427750, "p99Ns": 3050958, "maxNs": 4902500}},
+    {"side": "B", "block": 1, "complete": {"p99Ns": 3116583, "p50Ns": 1439458, "totalNs": 192995160, "maxNs": 4272875}, "responses": 7, "first": {"p99Ns": 3076667, "p50Ns": 1379125, "totalNs": 184116290, "maxNs": 4233875}, "scenario": "burst", "cpuNs": 750421000, "coldNs": 61869625, "allocatedBytes": 25398056, "warmup": 48, "skippedSlots": 0, "elapsedNs": 193035250, "samples": 128},
+    {"side": "A", "block": 1, "complete": {"maxNs": 4957625, "totalNs": 193912328, "p50Ns": 1472208, "p99Ns": 2532625}, "samples": 128, "elapsedNs": 193950792, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25395704, "coldNs": 60501250, "cpuNs": 785269000, "scenario": "burst", "first": {"maxNs": 4912000, "totalNs": 185761127, "p50Ns": 1416916, "p99Ns": 2490084}, "responses": 7},
+    {"side": "B", "block": 2, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25468096, "coldNs": 60169709, "cpuNs": 815152000, "scenario": "burst", "first": {"totalNs": 186676128, "p50Ns": 1408292, "p99Ns": 2112709, "maxNs": 3752625}, "responses": 7, "complete": {"totalNs": 198690209, "p50Ns": 1461292, "p99Ns": 3865084, "maxNs": 5308583}, "samples": 128, "elapsedNs": 198729125},
+    {"side": "A", "block": 2, "elapsedNs": 193014333, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25404000, "coldNs": 59559875, "cpuNs": 743863000, "scenario": "burst", "first": {"totalNs": 182047535, "p50Ns": 1430334, "p99Ns": 2053916, "maxNs": 2257125}, "responses": 7, "complete": {"totalNs": 192974116, "p50Ns": 1497166, "p99Ns": 2300417, "maxNs": 5114250}, "samples": 128},
+    {"side": "A", "block": 2, "elapsedNs": 193853750, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25393128, "coldNs": 60288833, "cpuNs": 790010000, "scenario": "burst", "first": {"totalNs": 185848756, "p50Ns": 1389834, "p99Ns": 3186750, "maxNs": 5051916}, "responses": 7, "complete": {"totalNs": 193811632, "p50Ns": 1436334, "p99Ns": 3293250, "maxNs": 5177625}, "samples": 128},
+    {"side": "B", "block": 2, "skippedSlots": 0, "elapsedNs": 199999209, "samples": 128, "complete": {"totalNs": 199955116, "maxNs": 4928791, "p99Ns": 3302334, "p50Ns": 1466709}, "responses": 7, "first": {"totalNs": 190625534, "maxNs": 4884041, "p99Ns": 3262959, "p50Ns": 1411625}, "scenario": "burst", "cpuNs": 761082000, "coldNs": 61419583, "allocatedBytes": 25393840, "warmup": 48},
+    {"side": "A", "block": 3, "coldNs": 60027625, "cpuNs": 797074000, "scenario": "burst", "first": {"p99Ns": 2936958, "maxNs": 4953042, "totalNs": 189185788, "p50Ns": 1436667}, "responses": 7, "complete": {"p99Ns": 2997083, "maxNs": 4994500, "totalNs": 197845492, "p50Ns": 1504750}, "samples": 128, "elapsedNs": 197888625, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25405448},
+    {"side": "B", "block": 3, "elapsedNs": 194914584, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25410840, "coldNs": 60160541, "cpuNs": 772129000, "scenario": "burst", "first": {"totalNs": 186712124, "p50Ns": 1380083, "p99Ns": 2917250, "maxNs": 5384667}, "responses": 7, "complete": {"totalNs": 194875127, "p50Ns": 1449000, "p99Ns": 2961375, "maxNs": 5433667}, "samples": 128},
+    {"side": "B", "block": 3, "cpuNs": 775692000, "coldNs": 60381292, "allocatedBytes": 25392464, "warmup": 48, "skippedSlots": 0, "elapsedNs": 193794833, "samples": 128, "complete": {"p50Ns": 1452958, "totalNs": 193750747, "maxNs": 4149667, "p99Ns": 3404084}, "responses": 7, "first": {"p50Ns": 1393792, "totalNs": 185675667, "maxNs": 4108250, "p99Ns": 3357042}, "scenario": "burst"},
+    {"side": "A", "block": 3, "elapsedNs": 193816375, "skippedSlots": 0, "warmup": 48, "allocatedBytes": 25400760, "coldNs": 61742375, "cpuNs": 732073000, "scenario": "burst", "first": {"totalNs": 181165794, "p50Ns": 1394291, "p99Ns": 2154333, "maxNs": 2453917}, "responses": 7, "complete": {"totalNs": 193773417, "p50Ns": 1454333, "p99Ns": 2499208, "maxNs": 4430292}, "samples": 128}
+  ]
+}
