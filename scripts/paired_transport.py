@@ -343,6 +343,28 @@ WORKLOADS['turn-decoding'] = dict(
            + [p for p in _TIMED_TURNS['added'] if p != TRANSPORT + 'InboundFrames.java']
            + [BODY + 'ProviderTimeout.java', CORE + 'FrameEnvelope.java'],
     changed=[TRANSPORT + 'InboundFrames.java'], added=[TRANSPORT + 'PlainTranscript.java'])
+WORKLOADS['audio-socket'] = dict(
+    WORKLOADS['mic-socket'],
+    shared=[p for p in WORKLOADS['mic-socket']['shared'] if p != TRANSPORT + 'InlineMedia.java']
+           + [*MIC_INGRESS, CORE + 'FrameEnvelope.java'],
+    changed=[TRANSPORT + 'InlineMedia.java', TRANSPORT + 'PlainTranscript.java'],
+    added=[TRANSPORT + 'PlainFields.java'])
+WORKLOADS['audio-writes'] = dict(
+    WORKLOADS['mic-writes'], shared=WORKLOADS['audio-socket']['shared'],
+    changed=WORKLOADS['audio-socket']['changed'], added=WORKLOADS['audio-socket']['added'])
+_SHORT = WORKLOADS['turn-decoding']
+WORKLOADS['audio-turns'] = dict(
+    _SHORT,
+    shared=[p for p in _SHORT['shared'] if p != TRANSPORT + 'InlineMedia.java'] + _SHORT['changed'],
+    changed=WORKLOADS['audio-socket']['changed'], added=WORKLOADS['audio-socket']['added'])
+WORKLOADS['extra-turns'] = dict(
+    WORKLOADS['audio-turns'], warmup=16384, samples=32768, iterations={},
+    cases={'together-extra-long': 3, 'wait-extra-long': 3})
+WORKLOADS['combined-turns'] = dict(
+    _SHORT,
+    shared=[p for p in _SHORT['shared'] if p not in (TRANSPORT + 'InlineMedia.java', CORE + 'PipelineSession.java')],
+    changed=[*_SHORT['changed'], TRANSPORT + 'InlineMedia.java', CORE + 'PipelineSession.java'],
+    added=_SHORT['added'] + WORKLOADS['audio-socket']['added'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

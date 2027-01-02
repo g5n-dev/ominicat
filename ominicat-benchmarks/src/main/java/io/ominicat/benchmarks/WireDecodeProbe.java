@@ -28,7 +28,8 @@ public class WireDecodeProbe {
             "image-envelope", "image-studio", "image-escaped", "escape-64k", "many-values",
             "start", "turn-end", "end", "interrupt", "interrupt-envelope", "spaced",
             "transcript-short", "transcript-studio", "transcript-legacy", "transcript-caption",
-            "transcript-escape", "transcript-large", "transcript-extra", "transcript-envelope"})
+            "transcript-escape", "transcript-large", "transcript-extra", "transcript-envelope",
+            "audio-positioned", "audio-extra", "audio-escaped", "audio-track"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
     private Object wire, content;
@@ -80,6 +81,9 @@ public class WireDecodeProbe {
             case "interrupt-envelope" -> new FrameEnvelope(new Frame.Control(Frame.Signal.INTERRUPT),
                     "a", "s", "t", "c", "", 1, 2, 3);
             case "interrupt", "spaced" -> new Frame.Control(Frame.Signal.INTERRUPT);
+            case "audio-positioned", "audio-extra" -> new Frame.Audio(payload(640), 16000, 1, "mic", 137600);
+            case "audio-escaped" -> new Frame.Audio(payload(640), 16000, 1, "a\"b", -1);
+            case "audio-track" -> new Frame.Audio(payload(640), 16000, 1, "麦克风🌐", 0);
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
             case "audio-3840" -> new Frame.Audio(payload(3840), 16000, 1);
             case "audio-48k" -> new Frame.Audio(payload(48000), 24000, 1);
@@ -101,6 +105,7 @@ public class WireDecodeProbe {
         }
         if ("transcript-legacy".equals(scenario)) json = json.substring(0, json.indexOf(",\"segmentId\"")) + "}";
         if ("transcript-extra".equals(scenario)) json = json.substring(0, json.length() - 1) + ",\"extra\":null}";
+        if ("audio-extra".equals(scenario)) json = json.substring(0, json.length() - 1) + ",\"extra\":true}";
         if ("spaced".equals(scenario)) json = "{ \"type\": \"interrupt\" }";
         if ("image-studio".equals(scenario)) {
             var image = (Frame.Image) expected;

@@ -843,6 +843,12 @@ Java 17 coverage and SBOM verification passed 951 tests with 512 stress seeds. J
 
 Java 17 coverage and SBOM passed 952 tests with 512 stress seeds. Java 21 and 25 passed 182 and 182 focused checks. Each of the three runtimes also passed 32768 seeds with 33554432 callback and lifecycle operations.
 
+## Reading PCM metadata
+
+[Reading PCM metadata](performance-audit.md#reading-pcm-metadata) shares a bounded field reader between the two supported short layouts. A 640-byte positioned packet measured 2.07× [2.03–2.09] and 4512 → 2656 B/op. Full 500-packet turns measured 1.00× with 5718.48 → 4856.34 KiB for all peers combined. A second full run saved about 858 KiB at 500 packets and took 1.5% longer. Check timing with the actual packet mix.
+
+Java 17 passed 956 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 178 and 89 focused tests. All 156 JMH forks and 216 socket processes checked their outputs.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
