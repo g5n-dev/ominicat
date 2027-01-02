@@ -515,6 +515,14 @@ WORKLOADS['result-wire'] = dict(
             'MediaBytes', 'ControlFrames', 'JsonBytes')] + [CORE + 'Frame.java', CORE + 'FrameEnvelope.java',
             *[CONVERSATION + name + '.java' for name in ('EvaluationFrame', 'ConversationMetrics', 'RuleResult',
                                                          'Evidence', 'flow/StepFlowProcessor')]])
+_RESULT_WIRE = WORKLOADS['result-wire']
+_RESULT_CODEC = [TRANSPORT + name + '.java' for name in ('BundledFrames', 'FrameCodec')]
+WORKLOADS['evidence-wire'] = dict(
+    _RESULT_WIRE, source=TRANSPORT + 'ResultOutput.java', added=[],
+    shared=[_RESULT_WIRE['source'], *[p for p in _RESULT_WIRE['shared'] if p not in _RESULT_CODEC]],
+    changed=_RESULT_CODEC,
+    scenarios=[*_RESULT_WIRE['scenarios'], 'result-equal', 'result-pairs', 'result-near', 'result-distinct',
+               'result-tight-distinct'])
 WORKLOADS['transcript-write'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario',
     scenarios=['transcript', 'transcript-mixed', 'transcript-envelope', 'transcript-260',

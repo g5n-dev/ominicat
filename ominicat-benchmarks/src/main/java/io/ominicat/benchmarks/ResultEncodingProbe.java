@@ -81,6 +81,7 @@ public class ResultEncodingProbe {
             case "wide" -> report(66, 2, simple);
             case "wrapped" -> new FrameEnvelope(report(66, 2, simple), "a", "s", "t", "r", "", 1, 2, 3);
             case "chinese" -> report(66, 2, chinese);
+            case "equal", "pairs", "near", "distinct", "tight-distinct" -> evidenceRows(name, chinese);
             case "mixed" -> report(129, 129, "Please check the order. 今天可以取件吗？🎵".repeat(5));
             case "emoji" -> report(66, 2, chinese + "🧭");
             case "dense", "reject" -> report(129, 129, simple);
@@ -90,6 +91,29 @@ public class ResultEncodingProbe {
             case "speech" -> new Frame.Audio(java.nio.ByteBuffer.allocate(960), 24000, 1, "speech", 240);
             default -> throw new IllegalArgumentException(name);
         };
+    }
+
+    /** Separate equal records from equal references, near misses and unrelated arrays. */
+    private static EvaluationFrame evidenceRows(String mode, String text) {
+        var results = new ArrayList<RuleResult>();
+        for (int i = 0; i < 129; i++) {
+            var items = new ArrayList<Evidence>();
+            for (int j = 0; j < 8; j++) {
+                int group = switch (mode) {
+                    case "equal" -> 0;
+                    case "pairs" -> i / 2;
+                    case "near" -> j == 7 ? i : 0;
+                    case "distinct", "tight-distinct" -> i;
+                    default -> throw new IllegalArgumentException("unknown evidence layout");
+                };
+                long start = 100L * group + 10L * j;
+                items.add(new Evidence("agent", start, start + 8, text + " " + group,
+                        "s-" + group + "-" + j, "support"));
+            }
+            results.add(new RuleResult("r-" + i, RuleResult.Status.PASS, 1.0, "Policy check " + i, items));
+        }
+        return new EvaluationFrame("agent", 1.0, results,
+                new ConversationMetrics(20000, 16000, 4000, Map.of("agent", 16000L)), 2000, 0);
     }
 
     private static EvaluationFrame report(int count, int matching, String excerpt) {

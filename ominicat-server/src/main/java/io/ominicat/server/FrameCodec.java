@@ -42,9 +42,10 @@ public final class FrameCodec {
     private final Map<Class<? extends Frame>, ResultSize> directResults;
 
     /** Keep the public codec independent of installed plugins. */
-    public FrameCodec() { this(Map.of()); }
+    public FrameCodec() { this(Map.of(), Map.of()); }
 
-    FrameCodec(Map<Class<? extends Frame>, ResultSize> directResults) {
+    FrameCodec(Map<Class<? extends Frame>, ResultSize> directResults, Map<Class<?>, Class<?>> mixins) {
+        if (!mixins.isEmpty()) mapper.setMixIns(mixins);
         this.directResults = Map.copyOf(directResults);
     }
 

@@ -35,6 +35,7 @@ public class WireEncodeProbe {
             "transcript-digits", "transcript-last", "transcript-tail-emoji", "transcript-cjk-exact",
             "result-step", "result-small", "result-sparse", "result-wide", "result-wrapped", "result-chinese",
             "result-emoji", "result-dense", "result-dense-zh", "result-reject", "result-reject-zh", "result-tight-zh",
+            "result-equal", "result-pairs", "result-near", "result-distinct", "result-tight-distinct",
             "result-mixed", "result-foreign", "result-text", "result-speech"})
     public String scenario;
     @Param({"legacy", "encoded"}) public String mode;
@@ -144,7 +145,7 @@ public class WireEncodeProbe {
             case "transcript-mixed", "transcript-envelope", "transcript-cjk", "transcript-ascii",
                     "transcript-escape", "transcript-emoji", "transcript-long-id", "transcript-260",
                     "transcript-2080", "transcript-digits", "transcript-last", "transcript-tail-emoji" -> 1_048_576;
-            case "result-tight-zh" -> size - 1;
+            case "result-tight-zh", "result-tight-distinct" -> size - 1;
             case "result-reject", "result-reject-zh" -> 1024;
             default -> result ? 1_048_576 : scenario.startsWith("reject-") ? 1024 : size;
         };

@@ -404,6 +404,19 @@ WORKLOADS['media-delivery'] = dict(
     shared=[p for p in _SHORT['shared'] + _SHORT['changed'] + _SHORT['added']
             if p not in _MEDIA_CHANGED] + [CORE + 'CancellationActions.java', TRANSPORT + 'PlainFields.java'],
     changed=_MEDIA_CHANGED, added=[])
+WORKLOADS['evidence-reports'] = dict(
+    fixture='ReportRoundTrip', warmup=512, samples=4096,
+    helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+    classes=['RawWebSocketClient.class', 'RawWebSocketClient$Message.class'],
+    cases=dict.fromkeys(('three', 'eight', 'absent', 'overlap', 'separate'), 2),
+    iterations={'overlap': (256, 1024), 'separate': (256, 1024)},
+    changed=[TRANSPORT + name + '.java' for name in ('BundledFrames', 'FrameCodec', 'ResultOutput')], added=[],
+    shared=[TRANSPORT + name + '.java' for name in ('WebSocketEndpoint', 'WebSocketWrites', 'PipelineAssembly',
+            'InboundFrames', 'OutboundFrames', 'PlainText', 'MediaOutput', 'MediaBytes', 'ControlFrames', 'JsonBytes')]
+    + [CORE + name + '.java' for name in ('Frame', 'FrameEnvelope', 'Pipeline', 'PipelineSession', 'SessionQueue')]
+    + [CONVERSATION + name + '.java' for name in ('EvaluationFrame', 'ConversationMetrics', 'Evidence', 'RuleResult',
+        'ConversationEvaluatorFactory', 'ConversationEvaluatorProcessor', 'PolicyRules', 'ConversationWindow',
+        'RollingEvaluation', 'flow/StepFlowProcessor')])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

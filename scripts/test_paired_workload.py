@@ -451,6 +451,7 @@ class PairedWorkloadTest(unittest.TestCase):
             'split': ('channel-split-2026-12-30', 8),
             'media-write': ('media-write-2027-01-01', 22),
             'result-wire': ('result-wire-2027-01-01', 16),
+            'evidence-wire': ('evidence-wire-2027-01-02', 21),
             'transcript-write': ('transcript-write-2027-01-01', 19),
             'transcript-read': ('transcript-read-2027-01-02', 12),
             'audio-fields': ('audio-fields-2027-01-02', 13),

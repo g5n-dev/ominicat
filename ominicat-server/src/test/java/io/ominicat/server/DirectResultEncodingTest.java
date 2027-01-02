@@ -3,6 +3,7 @@ package io.ominicat.server;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.ominicat.conversation.ConversationMetrics;
@@ -13,8 +14,10 @@ import io.ominicat.conversation.flow.StepFlowProcessor;
 import io.ominicat.core.Frame;
 import io.ominicat.core.FrameEnvelope;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class DirectResultEncodingTest {
@@ -76,6 +79,115 @@ class DirectResultEncodingTest {
             if (evidence.contains(large)) assertEquals(JsonBytes.OVERSIZE, direct.resultCapacity(report, 1024));
         }
         check(new StepFlowProcessor.StepEvent(null, null, 0, false));
+    }
+
+    @Test void repetitionDependsOnTheWholeArrayAndNeverCrossesMessages() throws Exception {
+        record PluginOutput(List<RuleResult> rules, BigDecimal amount) implements Frame { }
+        var metrics = new ConversationMetrics(0, 0, 0, Map.of());
+        for (String body : List.of("中文🎙️", "\ud800且\n", "\udc00", "x".repeat(8192), "\u0000\"\\\n")) {
+            var a = new Evidence("speaker", 3, 7, body, "Aa", null);
+            // Same Java hash, different segment id.
+            var b = new Evidence("speaker", 3, 7, body, "BB", null);
+            assertEquals(a.hashCode(), b.hashCode());
+            var copied = new Evidence("speaker", 3, 7, new String(body), "Aa", null);
+            var items = List.of(a, b, a, b);
+            var equal = List.of(copied, b, copied, b);
+            var other = List.of(a, b, a, a);
+            var rows = List.of(items, equal, List.<Evidence>of(), items, other, other, other,
+                    List.of(b, a, b, a), equal, items, equal);
+            var results = new ArrayList<RuleResult>();
+            for (var row : rows) {
+                results.add(new RuleResult("r-" + results.size(), RuleResult.Status.FAIL, 0.0, body, row));
+            }
+            var report = new EvaluationFrame("speaker", 0.0, results, metrics, 0, 0);
+            check(report);
+            check(new FrameEnvelope(report, "i", "s", "t", "r", "", 1, 2, 3));
+            check(report);
+            check(new PluginOutput(results, new BigDecimal("2.3400")));
+            // Force reallocation during a repeat, then fail inside the copied value.
+            byte[] expected = legacy.encode(report).getBytes(UTF_8);
+            for (boolean heap : new boolean[]{true, false}) {
+                for (int cap : new int[]{expected.length - 256, expected.length}) {
+                    var target = heap ? Unpooled.buffer(1, cap) : Unpooled.directBuffer(1, cap);
+                    var message = ResultOutput.encode(direct, report, target);
+                    if (cap < expected.length) {
+                        assertNull(message);
+                        assertEquals(0, target.refCnt());
+                    } else {
+                        assertNotNull(message);
+                        try { assertArrayEquals(expected, ByteBufUtil.getBytes(message.content())); }
+                        finally { assertTrue(message.release()); }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test void mixedRuleReportsMatchThePublicCodecAtTheByteLimit() throws Exception {
+        var random = new Random(541890);
+        String[] labels = {null, "", "台词🧭", "\0", "\ud800", "\udc00", "\ud800且", "A\n\"\\B"};
+        int cases = Integer.getInteger("ominicat.results.cases", 96);
+        assertTrue(cases > 0);
+        for (int i = 0; i < cases; i++) {
+            var results = new ArrayList<RuleResult>();
+            var items = new ArrayList<Evidence>();
+            int count = 6 + random.nextInt(24);
+            for (int j = 0; j < count; j++) {
+                if (j == 0 || random.nextInt(4) == 0) {
+                    items.clear();
+                    int size = random.nextInt(9);
+                    for (int k = 0; k < size; k++) {
+                        items.add(new Evidence(labels[random.nextInt(labels.length)],
+                                random.nextLong(), random.nextLong(), labels[random.nextInt(labels.length)],
+                                "seg-" + k, labels[random.nextInt(labels.length)]));
+                    }
+                }
+                results.add(new RuleResult("r-" + j, RuleResult.Status.PASS, 1.0, "detail " + j, items));
+            }
+            var report = new EvaluationFrame("agent", 1.0, results, new ConversationMetrics(0, 0, 0, Map.of()), 0, 0);
+            check(random.nextBoolean() ? report : new FrameEnvelope(report, "id", "s", "t", "c", "", 1, 2, 3));
+        }
+    }
+
+    @Test void reusedArraysAndSlicesHonorOffsetCapacityAndSurrogateState() throws Exception {
+        String[] pieces = {"first", "写入", "abc\ud83d", "\ude03尾", "\ud800", "x", "。".repeat(750),
+                "x".repeat(512), "y".repeat(513), "end\ud800"};
+        var mapper = new ObjectMapper();
+        var prefix = List.of(new Evidence("speaker", 0, 1, "evidence", "s", "role"));
+        byte[] expected = (mapper.writeValueAsString(prefix) + String.join("", pieces)).getBytes(UTF_8);
+        for (boolean heap : new boolean[]{true, false}) {
+            for (boolean grow : new boolean[]{true, false}) {
+                int size = expected.length + 12;
+                var owner = heap ? Unpooled.buffer(grow ? 1 : size, size)
+                        : Unpooled.directBuffer(grow ? 1 : size, size);
+                try {
+                    // Keep a prefix in the readable range. A fixed slice has a
+                    // different storage offset as well as a nonzero writer index.
+                    var target = grow ? owner : owner.writeZero(size).slice(5, size - 10).clear();
+                    target.writeShort(0x1234);
+                    try (var output = new ResultOutput(target); var json = mapper.createGenerator(output)) {
+                        new ResultOutput.RepeatedItems().serialize(prefix, json, mapper.getSerializerProviderInstance());
+                        json.flush();
+                        var source = new char[1024];
+                        for (int i = 0; i < pieces.length; i++) {
+                            if (i == 5) source = new char[1024];
+                            String text = pieces[i];
+                            int offset = i % 2 == 0 ? 3 : 31;
+                            text.getChars(0, text.length(), source, offset);
+                            output.write(source, offset, text.length());
+                            output.flush();
+                            java.util.Arrays.fill(source, '!');
+                        }
+                    }
+                    assertEquals(0x1234, target.readUnsignedShort());
+                    assertArrayEquals(expected, ByteBufUtil.getBytes(target));
+                    if (!grow) {
+                        assertEquals(0, owner.getByte(4));
+                        assertEquals(0, owner.getByte(size - 5));
+                    }
+                } finally { assertTrue(owner.release()); }
+            }
+        }
     }
 
     @Test void aSplitSurrogateCombinesOnlyWithALowSurrogateEvenAfterFlush() throws Exception {

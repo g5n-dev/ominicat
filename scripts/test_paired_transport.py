@@ -33,6 +33,7 @@ ARCHIVES = {
     'streaming-example': 'streaming-example-2027-01-02',
     'callback-reset': 'callback-reset-2027-01-02',
     'action-recovery': 'action-recovery-2027-01-02',
+    'evidence-reports': 'evidence-reports-2027-01-02',
     'callback-base': 'callback-base-2027-01-02',
     'audio-turns': 'audio-turns-2027-01-02',
     'extra-turns': 'extra-turns-2027-01-02',
@@ -461,17 +462,23 @@ class TransportEvidenceTest(unittest.TestCase):
                          self.matrix_metadata('media-delivery', 'media-repeat-2027-01-02'))
 
     def test_large_payload_and_control_messages_use_the_same_builds_in_both_trials(self):
-        timing = self.matrix_metadata('media-delivery', 'media-delivery-2027-01-02')
-        archive = trial.ROOT / 'reports/performance-audit/media-scan-2027-01-02/paired.json'
-        decode = trial.parse_json('decode', trial.privacy_check('decode', archive.read_bytes()))
+        self.check_wire_builds('media-delivery', 'media-scan', {'InlineMedia', 'InboundFrames'})
+
+    def test_repeated_evidence_uses_the_same_builds_in_both_trials(self):
+        self.check_wire_builds('evidence-reports', 'evidence-wire', {'BundledFrames', 'FrameCodec', 'ResultOutput'})
+
+    def check_wire_builds(self, transport, workload, changes):
+        timing = self.matrix_metadata(transport, transport + '-2027-01-02')
+        archive = trial.ROOT / 'reports/performance-audit' / (workload + '-2027-01-02') / 'paired.json'
+        wire = trial.parse_json(workload, trial.privacy_check(workload, archive.read_bytes()))
         for side in 'AB':
-            cost = decode['hashes']['variants'][side]
+            cost = wire['hashes']['variants'][side]
             server = timing['hashes'][side]
             self.assertEqual(cost['jar'], server[trial.SERVER])
             self.assertTrue(cost['sources'].items() <= server.items())
         old, new = (timing['hashes'][s] for s in 'AB')
         self.assertEqual(set(old), set(new))
-        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'InlineMedia.java', trial.TRANSPORT + 'InboundFrames.java'},
+        self.assertEqual({trial.SERVER} | {trial.TRANSPORT + name + '.java' for name in changes},
                          {name for name in old if old[name] != new[name]})
 
     def test_microphone_metadata_uses_the_same_builds_on_the_wire(self):
