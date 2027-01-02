@@ -85,6 +85,8 @@ The example opts into a 5000 ms body read-idle limit for chat. The range for `bo
 
 If a chat service keeps sending heartbeats without text, set `contentIdleTimeoutMillis: "8000"` on `openai-chat` to allow eight seconds for the first nonempty text or `[DONE]` after headers. The clock restarts after each successful text delivery. Comments, empty deltas and partial bytes can satisfy `bodyIdleTimeoutMillis` but never renew this wait. The range is `0..300000` ms and the default `0` disables it. Allow for model startup and long pauses when choosing this value.
 
+For chunked `openai-speech`, set `contentIdleTimeoutMillis: "12000"` to allow twelve seconds for one complete PCM packet or EOF. Use a positive `pcmChunkMillis`. The same `0..300000` ms range applies, with `0` disabling this clock. Only a full packet delivered downstream renews the wait. If `bodyIdleTimeoutMillis` is shorter, silence can time out first. Set both values with the expected synthesis startup time and packet size in mind.
+
 The body deadline uses elapsed time from the response headers. Reading bytes renews only the idle limit. A request that fails after partial text emits no successful `TURN_END`. The next request receives fresh budgets.
 
 The built-in factories are `echo`, `rms-vad`, `audio-channel-split`, `transcript-gate`, `openai-transcribe`, `openai-chat`, `openai-speech`, `conversation-evaluator`, `prompt-template`, and `step-flow`. Refer to [plugin documentation](plugins.md) and [conversation primitives](../ominicat-conversation/README.md) for individual options and frame behavior. Different provider stages can use different endpoints, models and credential environment variables.
@@ -113,6 +115,7 @@ Two further [provider options](../ominicat-providers/README.md#ordered-provider-
 | --- | --- | --- |
 | `providerQueueTimeoutMillis` | Per frame dispatched to an enabled provider queue, until that worker starts the frame | More frames, heartbeat traffic or an earlier response making progress |
 | `contentIdleTimeoutMillis` on `openai-chat` | Response headers, then after each nonempty text delta returns from the sink, until the next delta or `[DONE]` | SSE comments, partial lines, role changes or empty deltas |
+| `contentIdleTimeoutMillis` on chunked `openai-speech` | Response headers, then after each full PCM packet reaches the sink, until the next packet or EOF | Incomplete packets or updates at other stages |
 
 In this chain a user `interrupt` clears in-progress audio, prompt history and pending speech text. Send the replacement on the same connection. An unhandled provider timeout fails the session and requests a `1011` close. Reconnect for a new turn. No request or partially delivered output is replayed automatically.
 
@@ -126,7 +129,7 @@ java -jar ominicat-server/target/ominicat-server.jar --config config/voice-strea
 
 Send microphone PCM and then `turn_end` for each utterance. Recognition still uploads one completed utterance. The next upload and chat can progress while the previous synthesis is active. Speech stays in order, with one synthesis per nonempty reply. Each full audio frame has 480 mono samples at 24 kHz. A final frame may be shorter. The first packet still depends on the provider sending bytes before EOF. Clients that need a whole reply in one message can keep `config/voice.yaml`.
 
-The above session, write and HTTP budgets still apply. The three providers each use a separate ordered worker per active session. Recognition and chat each allow 64 waiting frames. Speech allows 320 so the next text burst and turn boundaries can wait behind an unfinished reply. The session also limits pending work and live asynchronous operations separately to 512 each. Each wait is capped at 30000 ms. Chat also requires text progress within 10000 ms. This increases peak worker and queue use. Pace microphone frames and allow for boundaries and unrelated frames when sizing queues. If a queue fills or a timeout fails this pipeline, reconnect and avoid replaying a partially delivered turn. Use `interrupt` on a live session to discard pending work immediately. Only the next reset after completion starts another reset timer.
+The above session, write and HTTP budgets still apply. The three providers each use a separate ordered worker per active session. Recognition and chat each allow 64 waiting frames. Speech allows 320 so the next text burst and turn boundaries can wait behind an unfinished reply. The session also limits pending work and live asynchronous operations separately to 512 each. Each wait is capped at 30000 ms. Chat also requires text progress within 10000 ms. Speech allows 12000 ms for the next complete packet or end of stream. This increases peak worker and queue use. Pace microphone frames and allow for boundaries and unrelated frames when sizing queues. If a queue fills or a timeout fails this pipeline, reconnect and avoid replaying a partially delivered turn. Use `interrupt` on a live session to discard pending work immediately. Only the next reset after completion starts another reset timer.
 
 ## Authentication and browser origins
 

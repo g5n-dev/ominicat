@@ -152,7 +152,7 @@ class ChatContentTimeoutTest extends ProviderHttpTestSupport {
         } finally { release.countDown(); }
     }
 
-    @Test void chatOnlyOptionRetainsWholeNumberBoundsAndEmptySuccess() throws Exception {
+    @Test void chatContentTimeoutRetainsWholeNumberBoundsAndEmptySuccess() throws Exception {
         for (String invalid : List.of("-1", "300001", "0.1", "")) {
             assertThrows(IllegalArgumentException.class, () -> new ChatFactory().create(options(CONTENT, invalid)));
         }

@@ -163,4 +163,4 @@ WebSocket 升级后，创建处理器期间仍响应心跳并执行传输超时�
 
 `ominicat_websocket_timeouts_total` 计数器的 `phase` 标签有五个固定值。`initialization` 表示处理器创建超时，`idle` 表示 WebSocket 读取空闲超时，`reset` 表示重置超时，`write` 表示待写超时，`drain` 表示接纳 `end` 后排空超时。最终导致关闭的超时还会使 `ominicat_session_failures_total` 增加一次。调整预算前先检查超时阶段，心跳只重置连接空闲计时器。未赢得关闭竞争的计时器、升级前的 HTTP 超时、提供方失败以及 `interrupt` 确认均不会增加这五个序列。
 
-独立的 `ominicat_provider_timeouts_total` 计数器只在内置 HTTP 提供方的超时导致会话关闭时增加。五个 `phase` 值分别为等待响应头（含建立连接）的 `request`、响应体固定时限的 `body`、等待读取的 `body_idle`、等待聊天内容的 `content_idle` 以及等待队列工作线程的 `queue`。每次此类关闭仍只向 `ominicat_session_failures_total` 计入一次。HTTP 状态码（如 `504`）、手动中断、已恢复的故障及传输层超时均不计入本组。指标标签不含消息、端点或会话标识。详见[超时校验](performance-audit.md#区分提供方超时)。
+独立的 `ominicat_provider_timeouts_total` 计数器只在内置 HTTP 提供方的超时导致会话关闭时增加。五个 `phase` 值分别为等待响应头（含建立连接）的 `request`、响应体固定时限的 `body`、等待读取的 `body_idle`、等待聊天文本或合成音频包的 `content_idle` 以及等待队列工作线程的 `queue`。每次此类关闭仍只向 `ominicat_session_failures_total` 计入一次。HTTP 状态码（如 `504`）、手动中断、已恢复的故障及传输层超时均不计入本组。指标标签不含消息、端点或会话标识。详见[超时校验](performance-audit.md#区分提供方超时)。

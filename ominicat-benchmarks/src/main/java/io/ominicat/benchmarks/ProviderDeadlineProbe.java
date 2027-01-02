@@ -42,7 +42,10 @@ public class ProviderDeadlineProbe implements FrameSink {
     private final AtomicReference<Throwable> fault = new AtomicReference<>();
     private HttpServer server;
     private Processor processor;
+    private static final int PACKET_BYTES = 960;
     private boolean chat;
+    private boolean chunked;
+    private int packets;
     private byte[] payload;
     private String[] expected;
     private int emitted, exchanges;
@@ -64,6 +67,8 @@ public class ProviderDeadlineProbe implements FrameSink {
             }
             payload = body.append("data: [DONE]\n\n").toString().getBytes(StandardCharsets.UTF_8);
         } else {
+            chunked = scenario.startsWith("pcm-");
+            packets = chunked ? (size + PACKET_BYTES - 1) / PACKET_BYTES : 1;
             payload = new byte[size];
             new Random(321875L).nextBytes(payload);
         }
@@ -75,7 +80,9 @@ public class ProviderDeadlineProbe implements FrameSink {
                     "baseUrl", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
                     "model", "test", "apiKeyEnv", "", "timeoutSeconds", "10",
                     "bodyIdleTimeoutMillis", scenario.endsWith("-idle") ? "5000" : "0"));
+            if (chunked) options.put("pcmChunkMillis", "20");
             if ("content".equals(mode)) {
+                if (chunked) options.put("contentIdleTimeoutMillis", "12000");
                 if (chat) options.put("contentIdleTimeoutMillis", "5000");
             } else if (!"disabled".equals(mode)) throw new IllegalArgumentException("unknown mode");
             processor = new PluginRegistry().create(chat ? "openai-chat" : "openai-speech", options);
@@ -103,7 +110,7 @@ public class ProviderDeadlineProbe implements FrameSink {
         emitted = 0;
         processor.process(PROMPT, this);
         if (!chat) processor.process(END, this);
-        check(emitted == (chat ? expected.length + 1 : 3));
+        check(emitted == (chat ? expected.length + 1 : packets + 2));
         check(requests.get() == ++exchanges);
         return emitted;
     }
@@ -114,10 +121,14 @@ public class ProviderDeadlineProbe implements FrameSink {
                 check(frame instanceof Frame.Text text && text.text().equals(expected[emitted]));
             } else check(emitted == expected.length && END.equals(frame));
         } else if (emitted == 0) check(PROMPT.equals(frame));
-        else if (emitted == 1) {
+        else if (emitted <= packets) {
+            int offset = (emitted - 1) * PACKET_BYTES;
+            int bytes = chunked ? Math.min(PACKET_BYTES, payload.length - offset) : payload.length;
+            long sample = chunked ? ((long) exchanges * payload.length + offset) / Short.BYTES : -1;
             check(frame instanceof Frame.Audio audio && audio.sampleRate() == 24000 && audio.channels() == 1
-                    && audio.data().equals(ByteBuffer.wrap(payload)));
-        } else check(emitted == 2 && END.equals(frame));
+                    && audio.startSample() == sample && audio.streamId().equals(chunked ? "speech" : "default")
+                    && audio.data().isReadOnly() && audio.data().equals(ByteBuffer.wrap(payload, offset, bytes)));
+        } else check(emitted == packets + 1 && END.equals(frame));
         emitted++;
     }
 
