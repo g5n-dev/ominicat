@@ -211,7 +211,7 @@ OminiCat／Camel 的调用线程用例汇总分别为 **66.34／1,122.60 ns/op**
 
 ### 结构提升的配对证据
 
-直接路径现在在组装流水线时绑定不可变的处理器／后继引用，每次阶段调用新建一个受保护的调用对象，持有所属线程、后继和输出，`finally` 清除全部三个引用。过滤、有序多输出、嵌套调用及错误线程／退休句柄拒绝均有测试；会话／异步分发和 generation 栅栏源码保持原样。
+2026 年的直接路径实验在组装流水线时绑定不可变的处理器与后继引用，每次阶段调用新建一个受保护的调用对象，持有所属线程、后继和输出，`finally` 清除全部三个引用。过滤、有序多输出、嵌套调用及错误线程／退休句柄拒绝均有测试；该实验保留了当时的会话分发、异步分发和代际检查。
 
 [![绑定源码的直接计划与调用生命周期](docs/assets/previews/reports--performance-audit--direct-state-2026-11-02--structure-zh-CN.png)](docs/assets/zh-CN/reports/performance-audit/direct-state-2026-11-02/structure.svg)
 
@@ -221,14 +221,16 @@ OminiCat／Camel 的调用线程用例汇总分别为 **66.34／1,122.60 ns/op**
 
 指标应在对应测试范围内阅读：`ns/op` 是每次操作的计时工作；`B/op` 是归一化分配量，不是保留内存，两者越低越好。配对 `C/B` 为候选块均值除以基线块均值；降幅使用 `100 × (1 − mean block ratio)` 计算，式中均值取三个配对块比值的算术平均。观察到的进程／块范围不是置信区间，单请求在途不代表饱和容量。[指标定义与计时边界](docs/zh-CN/performance.md)。
 
-代价也已实测：四阶段流水线构建每个实例约增加 **136 B**；独立预热 JVM 探针中，构建并首次调用约增加 **32 B**。只用于会话的非 async 流水线也付计划成本；async 流水线不组装这些节点。[完整源码改动、初始化成本、CPU／分配／GC 图及两次未通过的原型](docs/zh-CN/reports/performance-audit/direct-state-2026-11-02/README.md)。这些测量不建立生产容量或全框架排名。
+当时的两个独立探针在预热后的 JVM 中测得，四阶段流水线的构建分配约增加 **136 B**，构建加首次调用约增加 **32 B**。只用于会话的同步流水线也承担了这项构建成本。[完整源码改动、初始化成本、CPU／分配／GC 图及两次未通过的原型](docs/zh-CN/reports/performance-audit/direct-state-2026-11-02/README.md)。这些测量不能用来推算生产容量或给所有框架排名。
+
+[当前实现](docs/zh-CN/performance-audit.md#直接调用的流水线入口)在首次直接调用时绑定后继节点。仅用于会话的流水线跳过这一步。在独立的本机 Java 17 对照中，四阶段流水线的构建分配从 **288 降到 128 B/op**。完整会话计入工作线程退出后，耗时未见明确变化。
 
 <details>
 <summary>查看 OminiCat 的直接调用、异步续接与资源边界</summary>
 
 [![同步分发、会话工作线程与异步续接路径](docs/assets/previews/execution-path-zh-CN.png)](docs/assets/zh-CN/execution-path.svg)
 
-[Pipeline](ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) 预绑定直接路径的后继，每次新建受保护的调用对象；信封适配器仍有自己的保护与派生工作。[PipelineSession](ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) 用锁和 FIFO 管理会话工作。直接嵌入可省去会话调度，调用方自行负责串行访问和清理。配置发现和处理器组装在派发帧之前完成。
+[Pipeline](ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) 按需绑定直接路径的后继，每次新建受保护的调用对象。信封适配器仍负责自身的校验与派生。[PipelineSession](ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) 用锁和 FIFO 管理会话工作。直接嵌入可省去会话调度，调用方自行负责串行访问和清理。配置发现和处理器组装在派发帧之前完成。
 
 媒体构造会防御性复制字节；JSON／Base64 在网络边缘处理，均有实际成本。服务器的处理器在会话 worker 运行，解码与连接组装仍在 Netty I/O 回调中。这组实测使用 **Java 17 平台线程**，不证明虚拟线程或外部异步模型回调更快。
 

@@ -24,14 +24,18 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 
 | 入口 | 执行与所有权 | 成本边界 |
 | --- | --- | --- |
-| `Pipeline.process(frame, sink)` | 在调用方线程同步调用处理器。调用方串行访问有状态处理器，并负责清理。已被会话接管或包含 `AsyncProcessor` 的管线拒绝直接使用。 | 预绑定的 `DirectStage` 计划提供后继节点；每次处理器调用创建新的作用域内 `DirectInvocation`。不引入会话 FIFO 或阶段间编解码。 |
+| `Pipeline.process(frame, sink)` | 在调用方线程同步调用处理器。调用方串行访问有状态处理器，并负责清理。已被会话接管或包含 `AsyncProcessor` 的管线拒绝直接使用。 | 非空流水线在首次直接调用时绑定不可变的 `DirectStage` 链。每次调用处理器都会传入新的 `DirectInvocation`，仅在该次调用期间有效。不引入会话 FIFO 或阶段间编解码。 |
 | `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。`SessionQueue` 用按需增长的环形缓冲区保存帧，最大长度是配置容量。阶段编号零代表外部输入，异步续接的下一阶段编号与帧按位置对应。工作线程取走帧时清除引用。切换代次时，最多 8192 个槽位的环会清空占用的两个区段。更大的环在同一把锁内释放全部帧和阶段编号数组。首个数组最多存储 65536 项，上一代的积压数量可以加速这个数组在下一代的扩容。更大的积压按需分段，每段最多 65536 项。窗口移动时可以复用同样大小的空段。在发布完成通知前，工作线程释放队列数组和异步操作记录。指标仍可查询。 | 同步调用使用 `SessionInvocation` 保存续接并检查所属线程。执行仍有队列锁、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
 
-[![预绑定的直接阶段拓扑与逐次调用状态](../assets/previews/reports--performance-audit--direct-state-2026-11-02--structure-zh-CN.png)](../assets/zh-CN/reports/performance-audit/direct-state-2026-11-02/structure.svg)
+每次构建都固定处理器引用的顺序。数组还有空位时，构建器只复制已填充的部分。数组已满时，下次追加必须分配新空间，原数组就可以用作快照。会话根据快照[按阶段下标续接](performance-audit.md#会话路由与调用作用域)。仅用于会话的流水线不会构建直接调用链。
 
-在源码层面，构造具有 N 个阶段的非异步管线时，会创建 N 个私有不可变 `DirectStage` 节点和一个包含 N 个引用的数组。这描述拓扑结构，不是精确的物理堆对象数量。每个节点的 `processor` 和 `next` 引用均为 final；计划不保存逐次调用的帧、所属线程或输出。直接调用复用这份拓扑，同时保持调用状态独立。包含 `AsyncProcessor` 的管线跳过计划；仅通过会话使用的非异步管线仍需支付这笔组装成本。直接调用计划与[会话路由](performance-audit.md#会话路由与调用作用域)相互独立。
+非空同步流水线首次直接调用时，调用方从最后一个处理器向前逐个建立 `DirectStage` 节点。每个节点的 `processor` 和 `next` 引用都为 final。初始化期间对快照数组加锁，再通过 volatile 头节点发布整条链。处理器在锁外执行。并发调用共享拓扑，各自保存调用状态。[直接调用入口测量](performance-audit.md#直接调用的流水线入口)覆盖构建、首次使用、重复调用和打开会话。
 
-[配对结构实验报告](reports/performance-audit/direct-state-2026-11-02/README.md) 记录了这项取舍。在采用预建处理器桩的四阶段构造 fixture 中，管线构建的分配增加约 **136 B/op**；构建管线并进行首次直接调用的合计分配增加约 **32 B/op**。这些是在已预热 JVM 中测得的新管线成本，不是 JVM 冷启动延迟，也不是存活堆统计。评估实测稳态直接分发收益时，需要同时考虑新增的组装工作。这些不同的 fixture 无法给出精确的盈亏平衡调用次数，直接路径收益也不能证明默认会话执行变快。
+下图展示的是早期实现，它在构建流水线时就建立了直接调用链和索引。
+
+[![早期直接调用节点索引与逐次调用状态](../assets/previews/reports--performance-audit--direct-state-2026-11-02--structure-zh-CN.png)](../assets/zh-CN/reports/performance-audit/direct-state-2026-11-02/structure.svg)
+
+[配对结构实验报告](reports/performance-audit/direct-state-2026-11-02/README.md) 记录了早期预先建立调用链的成本。在采用预建处理器桩的四阶段构造 fixture 中，管线构建的分配增加约 **136 B/op**；构建管线并进行首次直接调用的合计分配增加约 **32 B/op**。这些是在已预热 JVM 中测得的新管线成本，不是 JVM 冷启动延迟，也不是存活堆统计。评估实测稳态直接分发收益时，需要同时考虑新增的组装工作。这些不同的 fixture 无法给出精确的盈亏平衡调用次数，直接路径收益也不能证明默认会话执行变快。
 
 Netty NIO 事件循环负责连接建立、帧解码和传输计时。升级后，服务端通过 `PipelineSession.openOnWorker` 在同一个会话工作线程上创建处理器、派发帧、编码输出并清理资源。`PipelineAssembly` 负责组装过程，失败时逆序关闭已创建的阶段。移交成功后由会话独占管线。Java 调用方仍可在已经构建好的管线上调用 `openSession`。
 

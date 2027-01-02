@@ -347,6 +347,16 @@ WORKLOADS = {
 
 
 # Repeat all steady direct controls with longer warmup on the construction builds.
+# Empty paths and lengths between growth points, including the five-stage voice chain.
+WORKLOADS['builder-sizes'] = dict(WORKLOADS['builder'],
+                                  scenarios=['build-0', 'build-3', 'build-5', 'build-9', 'build-33', 'build-63',
+                                             'mixed-5', 'first-0', 'first-1', 'first-5', 'steady-0', 'steady-5'])
+
+# Exercise the same seven public paths as DirectStateProbe on the shared deployment class path.
+WORKLOADS['direct-route'] = dict(WORKLOADS['routing'],
+                                 scenarios=['raw-direct-1', 'raw-direct-4', 'raw-direct-16', 'envelope-direct-4',
+                                            'raw-session-4', 'audio-direct-4', 'image-direct-4'])
+
 WORKLOADS['builder-steady'] = dict(WORKLOADS['builder'], warmup_iterations=16,
                                   scenarios=['steady-1', 'steady-4', 'steady-16'])
 # Repeat the first seven routing cases with the private generation-aware FIFO.
