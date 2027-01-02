@@ -855,7 +855,11 @@ Java 17 passed 956 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 ## Storage after session completion
 
-[Session storage](performance-audit.md#storage-after-session-completion) now returns frame and stage storage to zero slots before notifying the caller. `RetiredSessionStorageTest` checks this in the completion callback. All 288 lifetime processes confirmed the expected slot counts, including one million reference and one million stage slots after graceful drain. Verify startup argument reachability separately on virtual workers. Java 17 coverage and SBOM passed 965 tests with 512 stress seeds. Java 21 and 25 passed 191 and 191 focused checks.
+[Session storage](performance-audit.md#storage-after-session-completion) now returns frame and stage storage to zero slots before notifying the caller. `RetiredSessionStorageTest` checks this in the completion callback. All 288 lifetime processes confirmed the expected slot counts, including one million reference and one million stage slots after graceful drain. See the [worker launch checks](#releasing-the-worker-launch-arguments) for virtual thread reachability. Java 17 coverage and SBOM passed 965 tests with 512 stress seeds. Java 21 and 25 passed 191 and 191 focused checks.
+
+## Releasing the worker launch arguments
+
+[Worker launch](performance-audit.md#releasing-the-worker-launch-arguments) releases the startup references held by terminated virtual threads. `SessionLaunchRetentionTest` checked both roots across 60 groups of 64. `EndpointRetentionTest` reproduced retention of a real closed handler on Java 21 before the fix. In 72 JVMs the change in caller allocation was under 3 B per open for both launch modes. Java 17 coverage and SBOM passed 967 tests with 512 stress seeds. Java 21 and 25 passed 204 and 204 focused checks.
 
 ## Ready queue
 

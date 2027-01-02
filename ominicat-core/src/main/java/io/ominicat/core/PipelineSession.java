@@ -75,8 +75,33 @@ public final class PipelineSession implements AutoCloseable {
     private PipelineSession(SessionOptions options, FrameSink output, Pipeline claimed, Supplier<Pipeline> factory) {
         queue = new SessionQueue(options.queueCapacity());
         initializer = factory;
-        worker = WorkerThreads.unstarted("ominicat-session-", () -> run(claimed, output));
+        worker = WorkerThreads.unstarted("ominicat-session-", new Launch(this, claimed, output));
         worker.start();
+    }
+
+    // A terminated virtual thread can still reference its initial Runnable.
+    // Transfer all three references to the worker stack exactly once. A caller
+    // may retain either the session for metrics or the thread for diagnostics.
+    private static final class Launch implements Runnable {
+        private PipelineSession owner;
+        private Pipeline pipeline;
+        private FrameSink output;
+
+        Launch(PipelineSession owner, Pipeline pipeline, FrameSink output) {
+            this.owner = owner;
+            this.pipeline = pipeline;
+            this.output = output;
+        }
+
+        @Override public void run() {
+            var session = owner;
+            var claimed = pipeline;
+            var sink = output;
+            owner = null;
+            pipeline = null;
+            output = null;
+            session.run(claimed, sink);
+        }
     }
 
     private Pipeline initialize() {

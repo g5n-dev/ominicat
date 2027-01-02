@@ -5979,6 +5979,57 @@ python3 scripts/session_storage.py "reports/local/storage-$feature.json" --java 
 python3 scripts/session_storage.py "reports/performance-audit/session-storage-2027-01-02/java$feature.json" --java "$feature"
 ```
 
+## Releasing the worker launch arguments
+
+A caller may retain a completed session for metrics or its joined worker for diagnostics. On `d01169b` (A), both paths through a virtual thread could still reach the original sink. A real local WebSocket echo, end and normal close reproduced the problem in `EndpointRetentionTest` on Java 21. B transfers the references from the initial task to local variables on worker entry. This leaves the active sink strongly reachable during processing and releases this path when the worker exits.
+
+[Reference counts](../reports/performance-audit/session-launch-2027-01-02/retention.json) show what survived up to 30 explicit GC attempts after joining each worker. Each of the 60 groups holds either 64 sessions or 64 threads. A weak reference tracks the sink, processor, pipeline and session. The harness uses a fixed 128 MiB heap and repeats with `-Djdk.trackAllThreads=true` and `-Djdk.trackAllThreads=false`. The flag has no virtual worker to affect on Java 17. The initial `fbfa5b0` (O) only supports direct construction. A retained session there kept all 64 sinks and pipelines on all three runtimes. A held thread alone kept them on Java 21 and 25.
+
+On A, Java 17 released the arguments. Java 21 and 25 retained all 64 sinks for either root and all 64 sessions through the held threads. Only direct construction retained all 64 pipelines and processors. Deferred creation on the worker released both. On B, all groups released the sink, processor and pipeline. Only deliberately held sessions remained. These checks establish reachability for these roots after join. They do not measure time to reclamation during normal operation.
+
+The [build 17](../reports/performance-audit/session-launch-2027-01-02/build17.json), [build 21](../reports/performance-audit/session-launch-2027-01-02/build21.json), [build 25](../reports/performance-audit/session-launch-2027-01-02/build25.json), [deferred 17](../reports/performance-audit/session-launch-2027-01-02/deferred17.json), [deferred 21](../reports/performance-audit/session-launch-2027-01-02/deferred21.json), [deferred 25](../reports/performance-audit/session-launch-2027-01-02/deferred25.json) timing archives include source and JAR hashes. The Apple M2 Pro, macOS 26.3 arm64, runs Homebrew 17.0.21.1 and 21.0.13.1 and Temurin 25.0.5.1. Each case uses one caller and 12 fresh JVMs with default tracking, a fixed 512 MiB heap, 2048 warmups and five groups of 1024 sessions. The timer starts before pipeline construction. `build` creates the pipeline on the caller, `deferred` on the worker. Open time and allocated bytes end at return to the caller, excluding worker allocation. Joined time includes opening, one frame through four stages, one output, reverse cleanup and the physical join. Each session checks order and counters. Arrows compare six process means per side. Ratios show the mean and range across ABBA, BAAB and ABBA blocks.
+
+| Java | Creation | Open µs | A/B open | Joined µs | A/B joined | Caller B |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 17 | build | 23.68 → 23.27 | 1.02× [1.01, 1.03] | 42.73 → 42.16 | 1.01× [1.00, 1.02] | 1273.55 → 1272.11 |
+| 17 | deferred | 23.44 → 23.18 | 1.01× [1.00, 1.03] | 43.30 → 42.82 | 1.01× [1.00, 1.02] | 887.96 → 887.97 |
+| 21 | build | 3.80 → 3.65 | 1.04× [1.03, 1.05] | 13.29 → 13.08 | 1.02× [1.01, 1.02] | 1124.50 → 1127.46 |
+| 21 | deferred | 3.12 → 2.91 | 1.08× [1.02, 1.14] | 13.25 → 12.91 | 1.03× [1.00, 1.08] | 744.00 → 744.00 |
+| 25 | build | 4.05 → 3.80 | 1.07× [1.04, 1.09] | 13.24 → 12.78 | 1.04× [1.02, 1.05] | 1150.89 → 1150.69 |
+| 25 | deferred | 3.58 → 3.29 | 1.09× [1.05, 1.12] | 13.90 → 12.85 | 1.08× [1.03, 1.15] | 775.74 → 776.01 |
+
+The joined ratios range from 1.01× to 1.08× across these six comparisons. Several block ranges touch parity. Changes in caller allocation stay below 3 B in either direction. The short JFR recordings include artifact checks and only eight CPU samples each. These numbers support a lifetime fix without a large startup penalty. They cannot predict service throughput.
+
+Separate Java 17 JFR recordings cover startup and 2048 warmup and 5120 measured deferred sessions. Rows give the leading CPU leaf and sample count, the top weighted allocation class, collections and summed pauses.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `deferred` | A | `VarHandleByteArrayAsInts$ArrayHandle.index` (6) | `ConcurrentHashMap$Node[]` | 13 | 9.58 |
+| `deferred` | B | `VarHandleByteArrayAsInts$ArrayHandle.index` (5) | `ConcurrentHashMap$Node[]` | 13 | 9.96 |
+
+```sh
+git worktree add --detach reports/local/launch-base d01169b40e5c5f4764ed6d11c0b8b60c1bd0d1f8
+git worktree add --detach reports/local/launch-initial fbfa5b05087ab76dcefd14d76c42aabc631a9540
+for tree in reports/local/launch-initial reports/local/launch-base .; do
+  (cd "$tree" && ./mvnw -B -ntp -DskipTests clean package)
+done
+# Repeat this part with each matching JDK on PATH.
+feature=17
+for track in true false; do
+  for tree in reports/local/launch-initial reports/local/launch-base .; do
+    extra=
+    if [ "$tree" = reports/local/launch-initial ]; then extra=direct; fi
+    java -Djdk.trackAllThreads="$track" -Xms128m -Xmx128m \
+      -cp "ominicat-core/target/test-classes:$tree/ominicat-server/target/ominicat-server.jar" \
+      io.ominicat.core.SessionLaunchRetentionTest $extra
+  done
+done
+for mode in build deferred; do
+  python3 scripts/paired_session_setup.py "reports/local/$mode$feature.json" --launch "$mode" --java "$feature" --base reports/local/launch-base
+  python3 scripts/paired_session_setup.py "reports/performance-audit/session-launch-2027-01-02/$mode$feature.json" --launch "$mode" --java "$feature"
+done
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

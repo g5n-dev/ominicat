@@ -55,6 +55,8 @@ The same Java 17 bytecode runs on Java 17, 21 and 25. `WorkerThreads` uses named
 
 `WorkerThreads.TaskExecutor` has a bounded FIFO queue. A timeout from `Future.get` leaves the task active. Explicit cancellation of a queued `submit` future or a timed `invokeAll` marks it for removal. Before rejecting work on a full queue, a submitter can reclaim cancelled direct submissions in one scan. Capacities through 128 use a bounded scan on pressure. Larger queues share a cancellation flag to skip scans when every entry is live. A running task still occupies its worker until it exits. A wrapper enqueued by `ExecutorCompletionService` must run to publish its inner completion.
 
+The session worker takes the session, the optional claimed pipeline and the output sink from a single-use `Runnable`. It clears those fields before entering the event loop. A joined virtual thread can still reference its initial task. The worker stack owns those arguments during execution. Completion signals cleanup, while `Thread.join` also waits for the run method to return.
+
 Each session exclusively owns a fresh pipeline and its processor instances. Synchronous processor invocations, reset hooks and cleanup run serially on one session worker. A processor may emit zero, one or many frames synchronously. It must not retain a synchronous `FrameSink` for later use.
 
 `PipelineAssembly` checks identities before decoration. The server compares references against the acquired prefix of at most 64 stages. This avoids calling plugin equality code or retaining a global registry of live processors. The same check protects preflight and worker initialization even though the latter adds session-specific wrappers.
