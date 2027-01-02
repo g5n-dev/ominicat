@@ -5575,6 +5575,62 @@ python3 scripts/paired_workload.py reports/local/live-cancellation.json --base r
 python3 scripts/paired_workload.py reports/performance-audit/live-cancellation-2027-01-02/paired.json
 ```
 
+## Keeping a parked session alive
+
+A provider can keep a valid `AsyncEmitter` while the caller drops its last direct session reference. In the control at `073be91`, retaining only the callback failed to keep a parked worker alive with `-Djdk.trackAllThreads=false` on Java 21 and 25. An independent control with 64 open sessions lost all 64 replies on each of those two JVMs after forced GC. With default tracking, all replies arrived. Java 17 platform workers delivered all replies in both configurations.
+
+B keeps a strong owner reference on the active handle. Normal completion, cancellation and failure detach the list links and action, set the cancellation result and clear the volatile owner. A reader that sees the cleared owner can read the result directly. Only a weak session reference remains for late rejection accounting. The new test starts a child JVM with tracking disabled, retains 64 callbacks and weak session references and puts half the sessions into drain. It checks delivery after GC, rejects late work and keeps every retired callback reachable while the sessions are collected. The new test failed on A and passed on B with both virtual-thread JDKs. The separate control delivered 64 of 64 replies in all six runtime and tracking combinations on B.
+
+`HandleRetirementProbe` fills a session with callbacks, completes them in a fixed shuffle or reverse order, and checks normal completion and stale rejection. `SessionQueueProbe` repeats the [emission checks](#checking-a-live-callback-for-cancellation) against these same two runtime JARs. Timed runs use default tracking. The sixth iteration that closes the worker is separate.
+
+Baseline `073be91` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/active-owner-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `random-1` | 6497.53 [6428.98–6561.47] | 6468.01 [6373.74–6625.67] | 1.00× [1.00–1.01] | 80.08 → 80.08 |
+| `random-64` | 16021.05 [15910.68–16145.14] | 16026.31 [15844.47–16351.44] | 1.00× [0.99–1.01] | 3104.29 → 3104.39 |
+| `random-512` | 85464.47 [84026.80–87464.70] | 85432.02 [83818.67–88511.39] | 1.00× [0.99–1.01] | 24630.44 → 24649.01 |
+| `reverse-512` | 85837.27 [84424.68–87449.65] | 85503.40 [83034.40–88123.85] | 1.00× [0.98–1.02] | 24653.16 → 24660.34 |
+
+Streaming [measurements and fingerprints](../reports/performance-audit/owner-stream-2027-01-02/paired.json) use the same heap, fork order and durations.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `checked-worker-1` | 6315.30 [6262.08–6370.35] | 6257.95 [6174.70–6365.61] | 1.01× [1.01–1.01] | 100.08 → 92.08 |
+| `checked-worker-16` | 6381.31 [6310.08–6453.58] | 6375.56 [6323.03–6466.77] | 1.00× [1.00–1.01] | 97.51 → 104.08 |
+| `checked-worker-512` | 31810.99 [31623.49–32123.57] | 31202.40 [31091.09–31294.71] | 1.02× [1.02–1.03] | 104.38 → 104.37 |
+| `checked-callback-1` | 12728.67 [12562.51–12863.57] | 12684.52 [12455.06–13008.23] | 1.00× [0.99–1.02] | 112.16 → 112.16 |
+| `checked-callback-512` | 46886.22 [45443.03–47872.93] | 43021.98 [41505.08–44011.16] | 1.09× [1.08–1.09] | 1221.72 → 760.85 |
+| `worker-512` | 31413.02 [31311.45–31503.05] | 31438.32 [31184.61–31923.11] | 1.00× [0.99–1.00] | 104.38 → 104.37 |
+| `callback-512` | 45170.07 [43869.22–46317.49] | 44099.42 [42170.11–46353.42] | 1.03× [0.99–1.09] | 1106.38 → 984.06 |
+
+For 512 callbacks the two completion orders changed by less than 0.5%. Allocation went up by about 19 and 7 bytes per batch respectively. External emission with a cancellation check took 46.89 → 43.02 µs for 512 frames. Unchecked worker emission was stable and the unchecked external control varied across blocks. The single checked worker saved 8 bytes but the 16-frame batch used about 7 more. Treat these small changes as whole-batch measurements. The reason for this change is callback lifetime.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `random-512` | A | `LockSupport.unpark` (39) | `PipelineSession$Handle` | 6 | 7.18 |
+| `random-512` | B | `LockSupport.unpark` (51) | `PipelineSession$Handle` | 6 | 7.25 |
+| `checked-callback-512` | A | `LockSupport.unpark` (26) | `AbstractQueuedSynchronizer$ExclusiveNode` | 2 | 3.44 |
+| `checked-callback-512` | B | `AbstractQueuedSynchronizer.acquire` (52) | `AbstractQueuedSynchronizer$ExclusiveNode` | 2 | 3.50 |
+
+After building the two distributions below, repeat the streaming probe. Run the lifetime test with Java 21 and 25. To see the original failure, copy just this test into the baseline worktree before running it there.
+
+```sh
+python3 scripts/paired_workload.py reports/local/owner-stream.json --base reports/local/active-owner-base --collect live-cancellation
+python3 scripts/paired_workload.py reports/performance-audit/owner-stream-2027-01-02/paired.json
+./mvnw -B -ntp -pl ominicat-core -Dtest=RetiredCallbackRetentionTest test
+```
+
+```sh
+git worktree add --detach reports/local/active-owner-base 073be91b06f6bdcfeaa872cf23106b19a2ac38dd
+(cd reports/local/active-owner-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/active-owner.json --base reports/local/active-owner-base --collect active-owner
+python3 scripts/paired_workload.py reports/performance-audit/active-owner-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

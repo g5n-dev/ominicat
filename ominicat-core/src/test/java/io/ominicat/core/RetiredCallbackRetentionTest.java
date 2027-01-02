@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import java.lang.management.ManagementFactory;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -19,7 +21,7 @@ class RetiredCallbackRetentionTest {
 
     @Test void activeCallbackKeepsItsSessionAliveUntilTheOperationTerminates() throws Exception {
         assumeFalse(ManagementFactory.getRuntimeMXBean().getInputArguments().contains("-XX:+DisableExplicitGC"));
-        Active active = activeCallback();
+        Active active = activeCallback(false);
         for (int attempt = 0; attempt < 10; attempt++) { System.gc(); Thread.sleep(15); }
         PipelineSession session = active.session().get();
         try {
@@ -33,13 +35,58 @@ class RetiredCallbackRetentionTest {
         Reference.reachabilityFence(active.callback());
     }
 
-    private static Active activeCallback() throws Exception {
+    @Test void parkedVirtualWorkersDoNotDependOnJvmThreadTracking() throws Exception {
+        if (!WorkerThreads.virtualThreadsAvailable()) return;
+        assumeFalse(ManagementFactory.getRuntimeMXBean().getInputArguments().contains("-XX:+DisableExplicitGC"));
+        // Tracking is selected at JVM startup. Isolate this setting from the rest of the suite.
+        String classPath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx128m", "-Djdk.trackAllThreads=false", "-cp", classPath,
+                RetiredCallbackRetentionTest.class.getName()).inheritIO().start();
+        try {
+            assertTrue(child.waitFor(15, TimeUnit.SECONDS), "callback lifetime check timed out");
+            assertEquals(0, child.exitValue(), "untracked virtual worker lost its callback owner");
+        } finally {
+            if (child.isAlive()) child.destroyForcibly().waitFor(2, TimeUnit.SECONDS);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        assertTrue(WorkerThreads.virtualThreadsAvailable());
+        assertEquals("false", System.getProperty("jdk.trackAllThreads"));
+        var pending = new ArrayList<Active>();
+        for (int i = 0; i < 64; i++) pending.add(activeCallback(i % 2 == 0));
+        for (int i = 0; i < 10; i++) { System.gc(); Thread.sleep(20); }
+        for (var active : pending) deliver(active);
+        for (int i = 0; i < 30 && retained(pending) != 0; i++) { System.gc(); Thread.sleep(20); }
+        assertEquals(0, retained(pending), "retired callbacks retain session owners");
+        Reference.reachabilityFence(pending);
+    }
+
+    private static long retained(java.util.List<Active> pending) {
+        return pending.stream().filter(a -> a.session().get() != null).count();
+    }
+
+    private static void deliver(Active active) throws Exception {
+        var session = active.session().get();
+        assertNotNull(session, "active callback lost its session");
+        assertTrue(active.callback().tryEmit(new Frame.Text("reply")));
+        active.callback().complete();
+        session.finish();
+        session.completion().get(2, TimeUnit.SECONDS);
+        assertEquals(2, session.metrics().processed());
+        assertFalse(active.callback().isCancelled());
+        assertFalse(active.callback().tryEmit(new Frame.Text("late")));
+    }
+
+    private static Active activeCallback(boolean draining) throws Exception {
         ArrayBlockingQueue<AsyncEmitter> started = new ArrayBlockingQueue<>(1);
         PipelineSession session = Pipeline.builder().add((AsyncProcessor) (frame, emitter) -> started.add(emitter))
                 .build().openSession(new SessionOptions(2), frame -> { });
         assertTrue(session.trySubmit(new Frame.Text("request")));
         AsyncEmitter callback = started.poll(2, TimeUnit.SECONDS);
         assertNotNull(callback);
+        if (draining) session.finish();
         return new Active(new WeakReference<>(session), callback);
     }
 

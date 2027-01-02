@@ -361,6 +361,9 @@ WORKLOADS['live-cancellation'] = dict(
     variants={'A': None, 'B': None}, source=CORE + 'PipelineSession.java',
     shared=[CORE + name + '.java' for name in (
         'SessionQueue', 'SessionOptions', 'Pipeline', 'Frame', 'AsyncEmitter', 'SynchronousSink')])
+WORKLOADS['active-owner'] = dict(
+    WORKLOADS['retirement'],
+    shared=[*WORKLOADS['live-cancellation']['shared'], CORE + 'WorkerThreads.java'])
 WORKLOADS['queue-cursor'] = dict(
     fixture='SessionQueueProbe', method='burst', parameter='scenario', worker_teardown=True,
     scenarios=['input-1', 'input-512', 'worker-1', 'worker-16', 'worker-512', 'worker-1024',

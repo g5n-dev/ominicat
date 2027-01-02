@@ -552,6 +552,27 @@ class PairedWorkloadTest(unittest.TestCase):
         self.assertEqual({workload.BODY + 'ChatFactory.java', workload.BODY + 'ChatDelta.java'},
                          {key for key in sources[0] if sources[0][key] != sources[1][key]})
 
+    def test_active_owner_retirement_and_emission_use_the_same_runtime(self):
+        def load(label):
+            path = workload.ROOT / 'reports/performance-audit' / (label + '-2027-01-02') / 'paired.json'
+            data = workload.parse_json(label, workload.privacy_check(label, path.read_bytes()))
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            return data
+
+        retirement, stream = load('active-owner'), load('owner-stream')
+        self.assertEqual('active-owner', retirement['workload'])
+        self.assertEqual('live-cancellation', stream['workload'])
+        self.assertEqual(retirement['hashes']['probe'], stream['hashes']['probe'])
+        self.assertEqual(retirement['host'], stream['host'])
+        a, b = [retirement['hashes']['variants'][s] for s in 'AB']
+        self.assertEqual({workload.CORE + 'PipelineSession.java'},
+                         {path for path in a['sources'] if a['sources'][path] != b['sources'][path]})
+        for side, current in zip('AB', (a, b)):
+            other = stream['hashes']['variants'][side]
+            self.assertEqual(current['jar'], other['jar'])
+            self.assertTrue(other['sources'].items() <= current['sources'].items())
+
     def test_active_cancellation_checks_include_controls(self):
         path = workload.ROOT / 'reports/performance-audit/live-cancellation-2027-01-02/paired.json'
         data = workload.parse_json('poll', workload.privacy_check('poll', path.read_bytes()))

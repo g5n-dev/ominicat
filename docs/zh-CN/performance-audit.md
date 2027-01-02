@@ -5575,6 +5575,62 @@ python3 scripts/paired_workload.py reports/local/live-cancellation.json --base r
 python3 scripts/paired_workload.py reports/performance-audit/live-cancellation-2027-01-02/paired.json
 ```
 
+## 保持等待中的会话存活
+
+调用方放开最后一个会话强引用后，提供方可能仍持有有效的 `AsyncEmitter`。在 `073be91` 上，Java 21 和 25 使用 `-Djdk.trackAllThreads=false` 时，仅保留回调无法让已停驻的工作线程存活。独立对照保留 64 个开放会话的回调，强制 GC 后这两版 JVM 各丢失全部 64 个回复。默认跟踪下所有回复都能到达。Java 17 平台线程在两种设置下都能送达全部回复。
+
+B 在活跃句柄上保留会话强引用。正常完成、取消和失败会先断开链表和动作、写入取消结果，最后清空易失的所有者引用。读到空所有者的调用者能直接读取结果。仅保留一个会话弱引用供迟到拒绝计数。新测试在禁用跟踪的子 JVM 中保留 64 个回调和会话弱引用，让一半会话进入排空状态。测试强制 GC 后检查回复能否送达和迟到工作能否被拒，随后保留所有已退出的回调并验证会话可回收。两版虚拟线程 JDK 均在 A 上失败，在 B 上通过。B 的独立对照在 6 种运行时与跟踪设置组合中均送达 64 个回复。
+
+`HandleRetirementProbe` 用回调填满会话，按固定乱序或逆序完成，再检查完成状态与迟到拒绝。`SessionQueueProbe` 使用同一对运行时 JAR 复测[发帧时的查询](#查询活跃回调是否已取消)。计时采用默认跟踪。关闭工作线程的第六轮另存。
+
+基线 `073be91`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/active-owner-2027-01-02/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `random-1` | 6497.53 [6428.98–6561.47] | 6468.01 [6373.74–6625.67] | 1.00× [1.00–1.01] | 80.08 → 80.08 |
+| `random-64` | 16021.05 [15910.68–16145.14] | 16026.31 [15844.47–16351.44] | 1.00× [0.99–1.01] | 3104.29 → 3104.39 |
+| `random-512` | 85464.47 [84026.80–87464.70] | 85432.02 [83818.67–88511.39] | 1.00× [0.99–1.01] | 24630.44 → 24649.01 |
+| `reverse-512` | 85837.27 [84424.68–87449.65] | 85503.40 [83034.40–88123.85] | 1.00× [0.98–1.02] | 24653.16 → 24660.34 |
+
+流式发帧的[观测值和指纹](../../reports/performance-audit/owner-stream-2027-01-02/paired.json)采用同样的堆、进程顺序和时长。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `checked-worker-1` | 6315.30 [6262.08–6370.35] | 6257.95 [6174.70–6365.61] | 1.01× [1.01–1.01] | 100.08 → 92.08 |
+| `checked-worker-16` | 6381.31 [6310.08–6453.58] | 6375.56 [6323.03–6466.77] | 1.00× [1.00–1.01] | 97.51 → 104.08 |
+| `checked-worker-512` | 31810.99 [31623.49–32123.57] | 31202.40 [31091.09–31294.71] | 1.02× [1.02–1.03] | 104.38 → 104.37 |
+| `checked-callback-1` | 12728.67 [12562.51–12863.57] | 12684.52 [12455.06–13008.23] | 1.00× [0.99–1.02] | 112.16 → 112.16 |
+| `checked-callback-512` | 46886.22 [45443.03–47872.93] | 43021.98 [41505.08–44011.16] | 1.09× [1.08–1.09] | 1221.72 → 760.85 |
+| `worker-512` | 31413.02 [31311.45–31503.05] | 31438.32 [31184.61–31923.11] | 1.00× [0.99–1.00] | 104.38 → 104.37 |
+| `callback-512` | 45170.07 [43869.22–46317.49] | 44099.42 [42170.11–46353.42] | 1.03× [0.99–1.09] | 1106.38 → 984.06 |
+
+512 个回调的两种完成顺序耗时变化都小于 0.5%，每批分配分别增加约 19 和 7 字节。外部回调每帧查询取消的 512 帧耗时从 46.89 降到 43.02 微秒。无查询的工作线程发帧稳定，无查询的外部回调在不同组间波动。单帧工作线程查询节省 8 字节，16 帧批次多用约 7 字节。这些小幅变化是整批测量值。此次变更主要解决回调存活问题。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `random-512` | A | `LockSupport.unpark` (39) | `PipelineSession$Handle` | 6 | 7.18 |
+| `random-512` | B | `LockSupport.unpark` (51) | `PipelineSession$Handle` | 6 | 7.25 |
+| `checked-callback-512` | A | `LockSupport.unpark` (26) | `AbstractQueuedSynchronizer$ExclusiveNode` | 2 | 3.44 |
+| `checked-callback-512` | B | `AbstractQueuedSynchronizer.acquire` (52) | `AbstractQueuedSynchronizer$ExclusiveNode` | 2 | 3.50 |
+
+构建下方两个发行包后复测流式探针。分别用 Java 21 和 25 运行存活测试。将这一个测试复制到基线工作树再运行即可复现原失败。
+
+```sh
+python3 scripts/paired_workload.py reports/local/owner-stream.json --base reports/local/active-owner-base --collect live-cancellation
+python3 scripts/paired_workload.py reports/performance-audit/owner-stream-2027-01-02/paired.json
+./mvnw -B -ntp -pl ominicat-core -Dtest=RetiredCallbackRetentionTest test
+```
+
+```sh
+git worktree add --detach reports/local/active-owner-base 073be91b06f6bdcfeaa872cf23106b19a2ac38dd
+(cd reports/local/active-owner-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/active-owner.json --base reports/local/active-owner-base --collect active-owner
+python3 scripts/paired_workload.py reports/performance-audit/active-owner-2027-01-02/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。
