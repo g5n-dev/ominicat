@@ -93,6 +93,27 @@ class QueueDeadlineTest {
         return assertInstanceOf(ScheduledFuture.class, events.peek());
     }
 
+    @Test void localInputBehindARunningCallRetainsItsWaitDeadline() throws Exception {
+        Processor task = (frame, ignored) -> {
+            started.add(frame);
+            entered.countDown();
+            assertTrue(release.await(5, SECONDS));
+        };
+        var stage = QueuedProvider.wrap(task,
+                Map.of("providerQueueCapacity", "1", "providerQueueTimeoutMillis", "350"), Frame.Audio.class);
+        var pipeline = Pipeline.builder().add(stage).build();
+        try (var session = pipeline.openSession(new SessionOptions(8), delivered::add)) {
+            assertTrue(session.trySubmit(FIRST));
+            assertTrue(entered.await(2, SECONDS));
+            assertTrue(session.trySubmit(new Frame.Audio(java.nio.ByteBuffer.allocate(640), 16000, 1)));
+            session.finish();
+            var failure = assertThrows(ExecutionException.class, () -> session.completion().get(3, SECONDS));
+            assertInstanceOf(TimeoutException.class, failure.getCause());
+            assertEquals(List.of(FIRST), started);
+            assertTrue(delivered.isEmpty());
+        } finally { release.countDown(); }
+    }
+
     @Test void activeWorkCanOutlastItsQueueBudgetAndTheNextFrameGetsANewClock() throws Exception {
         try (var session = start(300)) {
             scheduler().schedule(() -> {}, 320, MILLISECONDS).get(2, SECONDS);

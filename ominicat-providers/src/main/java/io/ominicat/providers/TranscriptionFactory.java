@@ -154,7 +154,9 @@ public final class TranscriptionFactory implements DescribedProcessorFactory, Co
                 bufferedBytes = 0;
             }
         };
-        return QueuedProvider.wrap(transcription, options);
+        // Audio is only copied into the bounded local utterance. No provider
+        // call or downstream output can occur until a later boundary.
+        return QueuedProvider.wrap(transcription, options, Frame.Audio.class);
     }
 
     private static final class Track {

@@ -19,13 +19,13 @@ import java.util.StringJoiner;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.function.BiFunction;
 
 /** Real five-stage voice configuration with local ASR, SSE and PCM fixtures. */
 public final class VoiceRoundTrip {
     private static final String END = "{\"type\":\"end\"}";
     private static final String BOUNDARY = "{\"type\":\"turn_end\"}";
     private static final String PREFIX = "{\"type\":\"text\",\"text\":\"turn \"}";
-    private static final int PACKETS = 25;
     private static final int BYTES = 640;
     private static final ObjectMapper JSON = new ObjectMapper();
     private final byte[][] pcm;
@@ -55,14 +55,19 @@ public final class VoiceRoundTrip {
         } else secondRequests = null;
         speech = new SynthesisPeer(size, paced, millis, secondRequests);
         validated = new AtomicLongArray(count);
-        pcm = new byte[count][PACKETS * BYTES];
-        inputs = new String[count][PACKETS];
+        int packets = switch (scenario) {
+            case "mic-100" -> 100;
+            case "mic-500" -> 500;
+            default -> 25;
+        };
+        pcm = new byte[count][packets * BYTES];
+        inputs = new String[count][packets];
         var codec = new FrameCodec();
         var random = new Random(3496738);
         for (int turn = 0; turn < count; turn++) {
             random.nextBytes(pcm[turn]);
-            for (int part = 0; part < PACKETS; part++) {
-                long sample = ((long) turn * PACKETS + part) * (BYTES / 2);
+            for (int part = 0; part < packets; part++) {
+                long sample = ((long) turn * packets + part) * (BYTES / 2);
                 inputs[turn][part] = codec.encode(new Frame.Audio(
                         ByteBuffer.wrap(pcm[turn], part * BYTES, BYTES), 16000, 1, "mic", sample));
             }
@@ -70,12 +75,15 @@ public final class VoiceRoundTrip {
     }
 
     private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued, boolean upstream,
-                                                 boolean timed, boolean published) throws IOException {
+                                                 boolean timed, boolean published,
+                                                 boolean wide) throws IOException {
         String url = "http://127.0.0.1:" + port + "/v1";
         String example = Files.readString(file).replace("\nport: 8080\n", "\nport: 0\n")
                 .replace("apiKeyEnv: OPENAI_API_KEY", "apiKeyEnv: \"\"\n      baseUrl: " + url)
                 .replaceAll("(?m)^      model: .+$", "      model: synthetic");
         if (!published) example = customize(example, millis, queued, upstream, timed);
+        // Keep the 500-packet control inside the waiting bound on both builds.
+        if (wide) example = example.replaceFirst("providerQueueCapacity: \"64\"", "providerQueueCapacity: \"512\"");
         Path temporary = Files.createTempFile("ominicat-voice-", ".yaml");
         RuntimeConfig config;
         try {
@@ -97,7 +105,7 @@ public final class VoiceRoundTrip {
                 throw new AssertionError("synthetic endpoints required");
             }
             if (published) {
-                checkPublished(stage, millis);
+                checkPublished(stage, millis, wide);
                 continue;
             }
             if (stage.type().startsWith("openai-")) {
@@ -112,12 +120,12 @@ public final class VoiceRoundTrip {
         return config;
     }
 
-    private static void checkPublished(RuntimeConfig.Stage stage, int millis) {
+    private static void checkPublished(RuntimeConfig.Stage stage, int millis, boolean wide) {
         if (!stage.type().startsWith("openai-")) return;
         boolean speech = stage.type().equals("openai-speech");
         boolean chat = stage.type().equals("openai-chat");
         boolean stream = millis != 0;
-        String queue = speech ? "320" : "64";
+        String queue = speech ? "320" : wide && !chat ? "512" : "64";
         String content = stream && chat ? "10000" : stream && speech ? "12000" : null;
         var options = stage.options();
         if (!"30".equals(options.get("timeoutSeconds")) || !"10000".equals(options.get("bodyIdleTimeoutMillis"))
@@ -204,12 +212,14 @@ public final class VoiceRoundTrip {
         if (message.opcode() != 1 || !expected.equals(message.text())) throw new AssertionError("wrong voice output");
     }
 
-    private void send(RawWebSocketClient peer, int index) throws IOException {
+    long validatedAt(int index) { return validated.get(index); }
+
+    void send(RawWebSocketClient peer, int index) throws IOException {
         for (String input : inputs[index]) peer.text(input);
         peer.text(BOUNDARY);
     }
 
-    private long receive(RawWebSocketClient peer, int index, boolean overlap) throws Exception {
+    long receive(RawWebSocketClient peer, int index, boolean overlap) throws Exception {
         expect(peer, PREFIX);
         expect(peer, "{\"type\":\"text\",\"text\":\"" + index + "\"}");
         long first = speech.receive(peer, index, overlap ? () -> {
@@ -231,9 +241,22 @@ public final class VoiceRoundTrip {
         return secondRequests == null ? validated.get(index + 1) : first;
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws Exception { run(args, null); }
+
+    static void run(String[] args, BiFunction<VoiceRoundTrip, RawWebSocketClient, TransportTrial.Exchange> timing)
+            throws Exception {
         boolean published = args[0].startsWith("example-");
         String scenario = published ? args[0].substring("example-".length()) : args[0];
+        boolean buffered = false;
+        if (timing != null) {
+            if (!published || !args[1].equals("B")) throw new IllegalArgumentException("interactive example required");
+            buffered = switch (scenario) {
+                case "writes-500" -> false;
+                case "buffered-500" -> true;
+                default -> throw new IllegalArgumentException(scenario);
+            };
+            scenario = "mic-500";
+        }
         boolean waitTrial = scenario.startsWith("wait-");
         boolean gap = scenario.startsWith("gap-") || waitTrial && !scenario.equals("wait-burst");
         boolean offloadTrial = gap || waitTrial || scenario.equals("upstream-burst");
@@ -248,6 +271,7 @@ public final class VoiceRoundTrip {
         boolean queued = offloadTrial || queueTrial && args[1].equals("B");
         boolean upstream = waitTrial || offloadTrial && args[1].equals("B");
         boolean timed = waitTrial && args[1].equals("B");
+        if (workload.equals("mic-100") || workload.equals("mic-500")) workload = "burst";
         boolean paced = !workload.equals("burst");
         int size = switch (workload) {
             case "burst", "paced-1s", "0-asr", "500-asr", "500-chat", "5000-asr", "5000-chat" -> 48000;
@@ -268,14 +292,14 @@ public final class VoiceRoundTrip {
         http.start();
         try {
             RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(),
-                    millis, queued, upstream, timed, published);
+                    millis, queued, upstream, timed, published, timing != null);
             try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
-                try (var client = new RawWebSocketClient(server.port())) {
+                try (var client = new RawWebSocketClient(server.port(), "", buffered)) {
                     if (client.status != 101) throw new AssertionError("upgrade");
                     client.socket.setSoTimeout(10000);
                     client.socket.setReceiveBufferSize(1 << 20);
                     TransportTrial.run(args[0], (trial.speech.frames() + 4) * (pair ? 2 : 1), warmup, samples,
-                            index -> trial.exchange(client, index, pair));
+                            timing == null ? index -> trial.exchange(client, index, pair) : timing.apply(trial, client));
                     client.text(END);
                     expect(client, END);
                     if (client.read().closeCode() != 1000) throw new AssertionError("voice close");
