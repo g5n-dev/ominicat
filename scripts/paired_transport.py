@@ -315,6 +315,15 @@ WORKLOADS['first-speech'] = dict(
     FIRST_SPEECH, modes=('A', 'B'), shared=[*FIRST_SPEECH_SOURCES, SPEECH_FACTORY, SPEECH_TURN],
     cases=dict.fromkeys(('miss', 'burst', 'cost', 'tail-500', 'tail-cost', 'tail-5000'), 7),
     iterations=dict.fromkeys(('cost', 'tail-500', 'tail-cost', 'tail-5000'), (2, 5)))
+STREAMING_EXAMPLE = 'config/voice-streaming.yaml'
+WORKLOADS['streaming-example'] = dict(
+    VOICE, modes=('A', 'B'), streaming_config=STREAMING_EXAMPLE,
+    shared=[*UPSTREAM_SOURCES, *TIMER_FILES, SPEECH_TURN, STREAMING_EXAMPLE],
+    cases={'example-burst': {'A': 5, 'B': 54}, 'example-paced-1s': {'A': 5, 'B': 54},
+           'example-paced-5s': {'A': 5, 'B': 254}, 'example-delayed-5s': {'A': 5, 'B': 254},
+           'example-pair-paced-5s': {'A': 10, 'B': 508}},
+    iterations=dict.fromkeys(('example-paced-1s', 'example-paced-5s',
+                              'example-delayed-5s', 'example-pair-paced-5s'), (2, 5)))
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -352,7 +361,10 @@ def collect(base, workload):
                 if 'modes' in spec:
                     cmd.append(side)
                 if 'config' in spec:
-                    cmd.append(str(root / spec['config']))
+                    profile = spec['config']
+                    if side == 'B':
+                        profile = spec.get('streaming_config', profile)
+                    cmd.append(str(root / profile))
                 result = parse_json(case, subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=120))
                 data['rows'].append(dict(side=side, block=block, **result))
                 print(case, block, side, round(result['complete']['totalNs'] / result['samples']), flush=True)

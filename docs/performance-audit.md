@@ -4827,6 +4827,48 @@ python3 scripts/paired_transport.py reports/performance-audit/first-speech-off-2
 python3 scripts/paired_transport.py reports/performance-audit/first-speech-2027-01-02/paired.json
 ```
 
+## Choosing a voice example
+
+The [two published examples](../reports/performance-audit/streaming-example-2027-01-02/paired.json) use identical server code and a real loopback WebSocket. The launcher changes only the port, provider URLs, authentication and model names to run local synthetic HTTP peers. A uses `config/voice.yaml` and returns whole speech. B uses [interactive voice](configuration.md#interactive-voice) with 20 ms frames, three ordered queues, a 30 s queue wait and a 10 s chat progress limit. Both wait for the final chat delta before synthesis. This tests the combined choice of settings. For individual changes see [chunking](#voice-from-microphone-packets-to-synthesized-pcm) and [overlap](#processing-the-next-utterance-during-speech-synthesis).
+
+Each utterance sends 25 prerecorded 20 ms microphone frames without capture delays and a boundary. The test checks every uploaded WAV sample, the rolling 16-turn prompt, two chat deltas, all synthesized PCM and positions, both boundaries, peer counts, `1000` close and resource release. The first four milestones measure from the first microphone packet to the first verified reply audio. The one-second burst is unpaced. Paced cases send 960 bytes every 20 ms. The delayed case adds 120 ms for recognition and 180 ms for chat. For the pair, the client submits the next utterance after receiving the first audio message. Its milestone ends when the recognition peer validates the **second** complete upload. Full time includes both replies. No external models or sound devices participate.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and fixed 512 MiB heap. Each row has 12 fresh JVMs in ABBA, BAAB and ABBA order. Each process warms up 48 immediate exchanges and measures 128, or warms up 2 paced exchanges and measures 5. Times show means and ranges of six process means per side. Ratios use three paired blocks. Cold measures the first complete exchange after connection. CPU and allocation include the peers. The archive pins both YAML files and all fixture and runtime artifacts. Separate JFR runs for `example-burst` recorded 5 → 5 collections with 10.52 → 11.52 ms of pauses.
+
+| Case | Milestone A ms | Milestone B ms | Milestone A/B | Full A ms | Full B ms | Full A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| example-burst | 2.53 [2.49–2.57] | 2.29 [2.23–2.39] | 1.10× [1.09–1.11] | 2.54 [2.50–2.58] | 2.63 [2.57–2.74] | 0.96× [0.96–0.97] |
+| example-paced-1s | 1021.58 [1016.24–1024.30] | 37.84 [32.61–41.14] | 27.02× [26.14–27.77] | 1021.71 [1016.34–1024.45] | 1017.27 [1015.09–1019.21] | 1.00× [1.00–1.01] |
+| example-paced-5s | 5022.31 [5020.95–5024.26] | 37.00 [33.98–40.09] | 135.72× [134.92–136.65] | 5022.46 [5021.09–5024.39] | 5016.60 [5014.79–5019.75] | 1.00× [1.00–1.00] |
+| example-delayed-5s | 5343.27 [5338.67–5347.35] | 358.16 [354.78–360.61] | 14.92× [14.84–14.99] | 5343.41 [5338.78–5347.49] | 5336.70 [5332.98–5339.18] | 1.00× [1.00–1.00] |
+| example-pair-paced-5s | 5025.42 [5023.69–5027.56] | 42.56 [41.15–44.41] | 118.13× [115.26–121.64] | 10042.34 [10040.28–10044.18] | 10024.78 [10022.23–10026.74] | 1.00× [1.00–1.00] |
+
+| Case | Process CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: |
+| example-burst | 10750.19 → 13253.20 | 1045.06 → 1133.13 | 63.49 → 66.54 |
+| example-paced-1s | 111624.83 → 172767.27 | 1153.26 → 1205.62 | 1078.12 → 1060.61 |
+| example-paced-5s | 229854.33 → 444149.40 | 4806.41 → 4226.73 | 5092.38 → 5061.68 |
+| example-delayed-5s | 247663.83 → 467101.43 | 4808.16 → 4225.93 | 5425.58 → 5390.01 |
+| example-pair-paced-5s | 422601.43 → 804540.33 | 9609.98 → 8567.54 | 10117.69 → 10071.09 |
+
+The timeout trial also ran with the full published budgets. Holding a first synthesis for 5 s before headers and then sending five 20 ms frames 5.5 s apart kept body reads active. The second boundary expired behind it at 30017 ms. Three chat deltas about 6 s apart renewed the content limit twice. Continuing comments alone produced a close after 22112 ms from the initial upload. Each timeout produced `1011` and a fresh session completed on the only slot with a zero sample origin. An interrupted session also accepted another turn after the old 30 s queue alarms were due. The standard test suite uses a shortened wait for each limit under test.
+
+Choose B when the peer supplies PCM progressively and the client plays positioned chunks. At five seconds, first PCM improves by 135.72× and the second upload reaches ASR 118.13× sooner. Completing the response still takes about five seconds per turn. The added ASR and chat waits cut the first-PCM ratio to 14.92×. On five-second replies process CPU including both peers rises from 230 to 444 ms. With an immediate response, B takes 2.63 ms to finish against A’s 2.54 ms. Keep A for a simpler one-response client. These comparisons combine settings and do not isolate queue or packet costs.
+
+Separate JFR recordings cover startup, 48 warmups and 128 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `example-burst` | A | `Random.nextBytes` (4) | `byte[]` | 5 | 10.52 |
+| `example-burst` | B | `ServerImpl$Exchange.run` (2) | `byte[]` | 5 | 11.52 |
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=StreamingVoiceTest -Dominicat.testVoiceExampleTimeout=true -Dsurefire.failIfNoSpecifiedTests=false test
+python3 scripts/paired_transport.py reports/local/streaming-example.json --collect streaming-example
+python3 scripts/paired_transport.py reports/performance-audit/streaming-example-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -759,6 +759,10 @@ With [ordered speech](performance-audit.md#processing-the-next-utterance-during-
 
 [Speech before the final chat delta](performance-audit.md#speech-before-the-final-chat-delta) optionally splits off one literal prefix per turn. The default waits for the boundary. A rejected text delivery now clears unspoken data even on direct processor reuse. Interruptions retain the PCM cursor. In 84 fresh JVMs the first packet arrived 848.14× earlier with a synthetic five-second pause, while a 120 ms cost per request with no pause raised completion from 139.82 to 272.77 ms. Java 17 coverage and SBOM passed 913 tests with 512 stress seeds. Java 21 passed 191 targeted tests.
 
+## Choosing a voice example
+
+Added an optional interactive voice example and exercised backlog, interrupt, timeout and recovery over a real socket. The [configuration comparison](performance-audit.md#choosing-a-voice-example) measures 5022.31 → 37.00 ms to first PCM during a five-second stream and 5025.42 → 42.56 ms to receipt of the second upload. Budget for the extra CPU and outstanding frames. Timing a browser and a provider that withholds PCM remain separate checks. Java 17 coverage and SBOM passed 917 tests with 512 stress seeds. Java 21 passed 156 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

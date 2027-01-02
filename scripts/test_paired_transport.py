@@ -29,6 +29,7 @@ ARCHIVES = {
     'queue-deadline': 'queue-deadline-2027-01-01',
     'first-speech-off': 'first-speech-off-2027-01-02',
     'first-speech': 'first-speech-2027-01-02',
+    'streaming-example': 'streaming-example-2027-01-02',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -519,4 +520,16 @@ class TransportEvidenceTest(unittest.TestCase):
         bad = copy.deepcopy(self.saved('first-speech'))
         bad['rows'][-1]['responses'] = 5
         with self.assertRaisesRegex(ValueError, 'workload'):
+            trial.summarize(bad)
+
+    def test_shipped_examples_compare_both_yaml_files_on_one_artifact(self):
+        metadata = self.matrix_metadata('streaming-example')
+        runtime = metadata['hashes']['runtime']
+        self.assertNotEqual(runtime['config/voice.yaml'], runtime[trial.STREAMING_EXAMPLE])
+        data = self.saved('streaming-example')
+        pairs = [r for r in data['rows'] if r['scenario'] == 'example-pair-paced-5s']
+        self.assertEqual({('A', 10), ('B', 508)}, {(r['side'], r['responses']) for r in pairs})
+        bad = copy.deepcopy(data)
+        del bad['hashes']['runtime'][trial.STREAMING_EXAMPLE]
+        with self.assertRaisesRegex(ValueError, 'source or artifact'):
             trial.summarize(bad)

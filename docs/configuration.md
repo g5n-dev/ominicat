@@ -116,6 +116,18 @@ Two further [provider options](../ominicat-providers/README.md#ordered-provider-
 
 In this chain a user `interrupt` clears in-progress audio, prompt history and pending speech text. Send the replacement on the same connection. An unhandled provider timeout fails the session and requests a `1011` close. Reconnect for a new turn. No request or partially delivered output is replayed automatically.
 
+### Interactive voice
+
+Choose [the interactive example](../config/voice-streaming.yaml) for a client that can schedule several positioned PCM frames per reply, such as Studio. Build the server, set `OPENAI_API_KEY` in its environment for an account with access to the configured models, and start it with the following command. Live turns can incur provider charges.
+
+```sh
+java -jar ominicat-server/target/ominicat-server.jar --config config/voice-streaming.yaml
+```
+
+Send microphone PCM and then `turn_end` for each utterance. Recognition still uploads one completed utterance. The next upload and chat can progress while the previous synthesis is active. Speech stays in order, with one synthesis per nonempty reply. Each full audio frame has 480 mono samples at 24 kHz. A final frame may be shorter. The first packet still depends on the provider sending bytes before EOF. Clients that need a whole reply in one message can keep `config/voice.yaml`.
+
+The above session, write and HTTP budgets still apply. The three providers each use a separate ordered worker per active session. Recognition and chat each allow 64 waiting frames. Speech allows 320 so the next text burst and turn boundaries can wait behind an unfinished reply. The session also limits pending work and live asynchronous operations separately to 512 each. Each wait is capped at 30000 ms. Chat also requires text progress within 10000 ms. This increases peak worker and queue use. Pace microphone frames and allow for boundaries and unrelated frames when sizing queues. If a queue fills or a timeout fails this pipeline, reconnect and avoid replaying a partially delivered turn. Use `interrupt` on a live session to discard pending work immediately. Only the next reset after completion starts another reset timer.
+
 ## Authentication and browser origins
 
 ```yaml
