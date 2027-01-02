@@ -33,7 +33,9 @@ final class InboundFrames {
         // Keep small controls and Netty's established UTF-8 replacement semantics.
         if (bytes.readableBytes() < 512
                 || !ByteBufUtil.isText(bytes, bytes.readerIndex(), bytes.readableBytes(), StandardCharsets.US_ASCII)) {
-            return codec.decode(message.text());
+            String json = message.text();
+            Frame.Transcript transcript = PlainTranscript.decode(json);
+            return transcript == null ? codec.decode(json) : transcript;
         }
         // No retained reference, no changes to the frame's reader index. Jackson
         // consumes the full document and the returned media owns its own bytes.

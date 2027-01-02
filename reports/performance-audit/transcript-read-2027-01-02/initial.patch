@@ -1,0 +1,86 @@
+--- a/ominicat-server/src/main/java/io/ominicat/server/PlainTranscript.java
++++ b/ominicat-server/src/main/java/io/ominicat/server/PlainTranscript.java
+@@ -9,7 +9,4 @@
+ final class PlainTranscript {
+     private static final String PREFIX = "{\"type\":\"transcript\",\"text\":\"";
+-    private static final String ROLE = ",\"role\":\"";
+-    private static final String REVISION = ",\"revision\":";
+-    private static final String CONFIDENCE = ",\"confidence\":";
+     private final String input;
+     private int pos = PREFIX.length();
+@@ -19,19 +16,5 @@
+     static Frame.Transcript decode(String input) {
+         if (input.length() > 512 || !input.startsWith(PREFIX) || input.indexOf('\\') >= 0) return null;
+-        if (!hasKnownTail(input)) return null;
+         return new PlainTranscript(input).read();
+-    }
+-
+-    // Test only the last field name here. The full reader still checks
+-    // its value and every delimiter. An unfamiliar suffix uses the codec.
+-    private static boolean hasKnownTail(String input) {
+-        int end = input.length() - 2;
+-        if (input.charAt(end + 1) != '}') return false;
+-        if (input.charAt(end) == '"') {
+-            int start = input.lastIndexOf('"', end - 1);
+-            return input.startsWith(ROLE, start + 1 - ROLE.length());
+-        }
+-        int last = input.lastIndexOf(',');
+-        return input.startsWith(REVISION, last) || input.startsWith(CONFIDENCE, last);
+     }
+
+@@ -43,5 +26,5 @@
+         // Studio writes role here. The public codec writes it last.
+         String role = null;
+-        if (take(ROLE)) {
++        if (take(",\"role\":\"")) {
+             role = string();
+             if (role == null) return null;
+@@ -54,5 +37,5 @@
+         boolean complete = take("true");
+         if (!complete && !take("false")) return null;
+-        if (!take(CONFIDENCE)) return null;
++        if (!take(",\"confidence\":")) return null;
+         double confidence = confidence();
+         if (Double.isNaN(confidence)) return null;
+@@ -63,7 +46,7 @@
+         if (!take(",\"segmentId\":\"")) return null;
+         String id = string();
+-        if (id == null || !take(REVISION)) return null;
++        if (id == null || !take(",\"revision\":")) return null;
+         long revision = number();
+-        if (role == null && take(ROLE)) role = string();
++        if (role == null && take(",\"role\":\"")) role = string();
+         if (role == null || revision < 0 || !take("}") || pos != input.length()) return null;
+         return new Frame.Transcript(text, speaker, start, end, complete, confidence, id, revision, role);
+@@ -105,22 +88,16 @@
+     }
+
+-    // Both the significand and scale through nine decimal places are
+-    // exactly representable. One division gives the correctly rounded double.
++    // Bound decimal width below the codec limit. The following delimiter
++    // enforces the end of the token. Leave exponents to the general decoder.
+     private double confidence() {
+         int start = pos;
+-        if (!take("-1") && !take("0") && !take("1")) return Double.NaN;
+-        int whole = input.charAt(start) == '-' ? -1 : input.charAt(start) - '0';
+-        if (!take(".")) return whole;
+-        if (!digit()) return Double.NaN;
+-        int value = Math.abs(whole);
+-        int scale = 1;
+-        while (digit() && scale < 1_000_000_000) {
+-            value = value * 10 + (input.charAt(pos++) - '0');
+-            scale *= 10;
++        if (take("-1") || take("0") || take("1")) {
++            if (!take(".")) return input.charAt(start) == '-' ? -1 : input.charAt(start) - '0';
++            if (digit()) {
++                while (digit()) pos++;
++                if (pos - start <= 20) return Double.parseDouble(input.substring(start, pos));
++            }
+         }
+-        if (!digit()) return (whole < 0 ? -value : value) / (double) scale;
+-        // Delegate higher precision to the standard conversion.
+-        while (digit()) pos++;
+-        return pos - start <= 20 ? Double.parseDouble(input.substring(start, pos)) : Double.NaN;
++        return Double.NaN;
+     }
+ }

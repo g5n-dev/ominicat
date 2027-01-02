@@ -16,6 +16,7 @@ ARCHIVES = {
     'flush': 'transport-flush-2027-01-01',
     'speech-pcm': 'synthesis-frames-2027-01-01',
     'runtime-view': 'runtime-snapshot-2027-01-01',
+    'turn-decoding': 'turn-decoding-2027-01-02',
     'turn-timing': 'turn-timing-2027-01-01',
     'configured-long': 'offline-long-2027-01-01',
     'configured': 'offline-configs-2027-01-01',
@@ -432,6 +433,20 @@ class TransportEvidenceTest(unittest.TestCase):
             row['samples'] = count
             with self.assertRaises(ValueError):
                 trial.summarize(variant)
+
+    def test_transcript_costs_and_turn_timings_share_both_builds(self):
+        timing = self.matrix_metadata('turn-decoding')
+        archive = trial.ROOT / 'reports/performance-audit/transcript-read-2027-01-02/paired.json'
+        decode = trial.parse_json('decode', trial.privacy_check('decode', archive.read_bytes()))
+        for side in 'AB':
+            cost = decode['hashes']['variants'][side]
+            server = timing['hashes'][side]
+            self.assertEqual(cost['jar'], server[trial.SERVER])
+            self.assertTrue(cost['sources'].items() <= server.items())
+        old, new = (timing['hashes'][s] for s in 'AB')
+        self.assertEqual({trial.TRANSPORT + 'PlainTranscript.java'}, set(new) - set(old))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'InboundFrames.java'},
+                         {name for name in old if old[name] != new[name]})
 
     def test_turn_timing_preserves_the_offline_builds_and_checks_cpu_roles(self):
         timed = self.saved('turn-timing')

@@ -451,6 +451,7 @@ class PairedWorkloadTest(unittest.TestCase):
             'media-write': ('media-write-2027-01-01', 22),
             'result-wire': ('result-wire-2027-01-01', 16),
             'transcript-write': ('transcript-write-2027-01-01', 19),
+            'transcript-read': ('transcript-read-2027-01-02', 12),
             'control-read': ('control-read-2027-01-01', 8),
             'control-write': ('control-write-2027-01-01', 8),
             'text-count': ('text-count-2026-12-30', 15),

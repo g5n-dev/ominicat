@@ -336,6 +336,13 @@ WORKLOADS['mic-writes'] = dict(
     helpers=[*VOICE['helpers'], PROBES + 'VoiceRoundTrip.java'],
     classes=[*VOICE['classes'], 'VoiceRoundTrip.class'],
     cases={'example-writes-500': 54, 'example-buffered-500': 54})
+_TIMED_TURNS = WORKLOADS['turn-timing']
+WORKLOADS['turn-decoding'] = dict(
+    _TIMED_TURNS,
+    shared=_TIMED_TURNS['shared'] + _TIMED_TURNS['changed']
+           + [p for p in _TIMED_TURNS['added'] if p != TRANSPORT + 'InboundFrames.java']
+           + [BODY + 'ProviderTimeout.java', CORE + 'FrameEnvelope.java'],
+    changed=[TRANSPORT + 'InboundFrames.java'], added=[TRANSPORT + 'PlainTranscript.java'])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
