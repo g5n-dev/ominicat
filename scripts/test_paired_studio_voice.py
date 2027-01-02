@@ -10,29 +10,33 @@ import paired_studio_voice as voice
 
 def report(profile='delivery'):
     rows = []
-    for block, side, chunks in voice.plan(profile):
+    for block, side, packet_ms in voice.plan(profile):
         records = []
         for samples in (2400, 2400, 120000, 120000):
-            frames = samples // 480 if chunks else 1
-            delay = 5000 if profile == 'held' and samples == 120000 else 0
-            records.append(dict(sentMs=1, textMs=2, audioMs=3+delay, firstMs=4+delay, plannedMs=4+delay,
-                                wireMs=6+delay, handledMs=7+delay, feedMs=8+delay, reads=2,
+            frames = samples // (24 * packet_ms) if packet_ms else 1
+            delay = 0
+            if samples == 120000:
+                delay = 5000 if profile == 'held' or packet_ms == 0 else 120
+            records.append(dict(sentMs=1, textMs=2, audioMs=3 + delay, firstMs=4 + delay,
+                                plannedMs=4 + delay,
+                                wireMs=6 + delay, handledMs=7 + delay, feedMs=8 + delay, reads=2,
                                 endedMs=10 + delay + samples / 24, gapMs=0,
                                 frames=frames, buffers=frames, ended=samples))
         rows.append(dict(block=block, side=side, records=records))
     before = {name: 'a' * 64 for name in voice.FILES}
     after = {**before, voice.PAGE[2]: 'b' * 64, voice.JAR: 'b' * 64}
-    if profile in voice.EXAMPLE_PROFILES:
+    if voice.PROFILES[profile].published:
         before = {name: 'a' * 64 for name in voice.EXAMPLES}
         before[voice.STREAMING] = 'b' * 64
         after = before.copy()
-    return dict(host=dict(jvm=['java version "17.0"'], browser='test'), settings=voice.SETTINGS, profile=profile,
+    return dict(host=dict(jvm=['java version "17.0"'], browser='test'), settings=voice.PROFILES[profile].settings(),
+                profile=profile,
                 hashes=dict(before=before, after=after, probe={name: 'c' * 64 for name in voice.PROBE}), rows=rows)
 
 
 class VoiceBrowserTest(unittest.TestCase):
     def test_exclusively_local(self):
-        conf = voice.fixture(voice.ROOT, 4080, True)
+        conf = voice.fixture(voice.ROOT, 4080, 20)
         self.assertEqual(conf.count('baseUrl: http://127.0.0.1:4080/v1'), 3)
         self.assertNotIn('apiKeyEnv: OPENAI_API_KEY', conf)
         self.assertIn('\n      pcmChunkMillis: "20"', conf)
@@ -41,7 +45,7 @@ class VoiceBrowserTest(unittest.TestCase):
             path.parent.mkdir()
             path.write_text((voice.ROOT / 'config/voice.yaml').read_text() + '\nbaseUrl: http://other.invalid\n')
             with self.assertRaises(ValueError):
-                voice.fixture(Path(tmp), 4080, False)
+                voice.fixture(Path(tmp), 4080, 0)
 
     def test_paired_page_profiles(self):
         for profile in ('paced', 'burst'):
@@ -67,12 +71,12 @@ class VoiceBrowserTest(unittest.TestCase):
             voice.summarize(data)
 
     def test_both_published_examples_run_locally_on_one_build(self):
-        for chunks in (False, True):
-            conf = voice.fixture(voice.ROOT, 4040, chunks, published=True)
+        for packet_ms in (0, 20):
+            conf = voice.fixture(voice.ROOT, 4040, packet_ms, published=True)
             self.assertEqual(conf.count('baseUrl: http://127.0.0.1:4040/v1'), 3)
             self.assertNotIn('apiKeyEnv: OPENAI_API_KEY', conf)
-            self.assertEqual('queueCapacity: 512' in conf, chunks)
-            self.assertEqual(conf.count('providerQueueCapacity:'), 3 if chunks else 0)
+            self.assertEqual('queueCapacity: 512' in conf, bool(packet_ms))
+            self.assertEqual(conf.count('providerQueueCapacity:'), 3 if packet_ms else 0)
         data = report('examples')
         with contextlib.redirect_stdout(io.StringIO()):
             voice.summarize(data)
@@ -93,5 +97,32 @@ class VoiceBrowserTest(unittest.TestCase):
             bad = deepcopy(data)
             row = next(row for row in bad['rows'] if row['side'] == side)
             row['records'][voice.WARMUP]['audioMs'] = 4999
-            with self.assertRaisesRegex(ValueError, 'before the complete reply'):
+            with self.assertRaisesRegex(ValueError, 'before enough PCM'):
                 voice.summarize(bad)
+
+    def test_packet_length_is_the_only_change_to_the_interactive_example(self):
+        standard = voice.fixture(voice.ROOT, 4040, 20, published=True)
+        for packet_ms in (10, 100):
+            self.assertEqual(standard.replace('pcmChunkMillis: "20"', f'pcmChunkMillis: "{packet_ms}"'),
+                             voice.fixture(voice.ROOT, 4040, packet_ms, published=True))
+        with self.assertRaises(ValueError):
+            voice.fixture(voice.ROOT, 4040, 30, published=True)
+
+    def test_packet_counts_and_earliest_available_audio_for_each_http_period(self):
+        for profile, minimum in [('peer-10', (20, 10, 100)), ('peer-40', (40, 40, 120))]:
+            data = report(profile)
+            with contextlib.redirect_stdout(io.StringIO()):
+                voice.summarize(data)
+            self.assertEqual(18, len(data['rows']))
+            self.assertEqual([20, 10, 100], data['settings']['chunkMillis'])
+            for index, frames in enumerate((250, 500, 50)):
+                row = data['rows'][index]['records'][-1]
+                self.assertEqual(frames, row['frames'])
+                for change in [dict(frames=frames - 1), dict(audioMs=minimum[index] - 1)]:
+                    bad = deepcopy(data)
+                    bad['rows'][index]['records'][-1].update(change)
+                    with self.assertRaises(ValueError), contextlib.redirect_stdout(io.StringIO()):
+                        voice.summarize(bad)
+            data['settings']['peerMillis'] = 5
+            with self.assertRaises(ValueError):
+                voice.summarize(data)

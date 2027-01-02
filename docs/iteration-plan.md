@@ -807,6 +807,10 @@ The [playback decoder](performance-audit.md#decoding-pcm-for-studio-playback) re
 
 [Chrome playback timing](performance-audit.md#from-recording-stop-to-playback) compares both examples end to end with synthetic HTTP peers and a muted browser. On one Studio build from `7aedcfd`, the first native scheduling call moved from 5028.41 to 41.22 ms. Estimated first playback including the scheduled lead moved from 5028.41 to 49.22 ms. The last buffer ended after 10029.40 and 5047.01 ms. In the interactive example 1 of 12 measured turns had a positive gap in the scheduled timeline. With the five-second wait before any PCM, estimated starts were 5037.25 and 5033.27 ms. Five Python checks for the voice fixture passed with 107 Studio tests. Saved comparisons were validated again.
 
+## HTTP delivery and speech packet duration
+
+[PCM timing](performance-audit.md#http-delivery-and-speech-packet-duration) covers 36 fresh browser and server pairs. Going from 20 ms to 10 ms advanced planned playback by 10.51 ms with 10 ms HTTP writes and had no consistent benefit with 40 ms writes. The shorter setting doubles the WebSocket message count. Keep 20 ms in the interactive example and check the target service before tuning. All 7 browser fixture checks and 107 Node tests passed. All four clean close checks played 120000 samples. Earlier browser results were validated again.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -131,6 +131,8 @@ Send microphone PCM and then `turn_end` for each utterance. Recognition still up
 
 The above session, write and HTTP budgets still apply. The three providers each use a separate ordered worker per active session. Recognition and chat each allow 64 waiting frames. Speech allows 320 so the next text burst and turn boundaries can wait behind an unfinished reply. The session also limits pending work and live asynchronous operations separately to 512 each. Each wait is capped at 30000 ms. Chat also requires text progress within 10000 ms. Speech allows 12000 ms for the next complete packet or end of stream. This increases peak worker and queue use. Pace microphone frames and allow for boundaries and unrelated frames when sizing queues. If a queue fills or a timeout fails this pipeline, reconnect and avoid replaying a partially delivered turn. Use `interrupt` on a live session to discard pending work immediately. Only the next reset after completion starts another reset timer.
 
+Use the [PCM timing](performance-audit.md#http-delivery-and-speech-packet-duration) to choose `pcmChunkMillis`. A 10 ms packet needs 480 bytes at 24 kHz mono. A 20 ms packet needs 960 bytes. If the HTTP peer waits 40 ms before sending either amount, both settings must wait for that first write. Smaller packets increase the number of WebSocket messages.
+
 ## Authentication and browser origins
 
 ```yaml

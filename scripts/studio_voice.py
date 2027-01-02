@@ -13,7 +13,10 @@ WARMUP, SAMPLES = 2, 2
 STREAMING = 'config/voice-streaming.yaml'
 
 
-def fixture(root, port, chunks, published=False):
+def fixture(root, port, packet_ms, published=False):
+    if packet_ms not in (0, 10, 20, 100) or (not published and packet_ms not in (0, 20)):
+        raise ValueError('unsupported PCM packet duration')
+    chunks = packet_ms != 0
     config = STREAMING if published and chunks else 'config/voice.yaml'
     text = (root / config).read_text()
     if (text.count('apiKeyEnv: OPENAI_API_KEY') != 3 or 'baseUrl:' in text or 'tokenEnv:' in text
@@ -36,12 +39,18 @@ def fixture(root, port, chunks, published=False):
                 or text.count('\n      pcmChunkMillis: "20"') != int(chunks)
                 or 'firstSpeechDelimiter:' in text):
             raise ValueError('unexpected voice provider settings')
+        if chunks:
+            text = text.replace('pcmChunkMillis: "20"', f'pcmChunkMillis: "{packet_ms}"')
     elif chunks:
         text = text.replace('voice: alloy', 'voice: alloy\n      pcmChunkMillis: "20"')
     return text
 
 
-def exercise(browser, root, chunks, pacing, *, published=False, finish=None):
+def exercise(browser, root, packet_ms, pacing, *, published=False, peer_ms=20, finish=None):
+    chunks = packet_ms != 0
+    if peer_ms not in (10, 20, 40):
+        raise ValueError('unsupported HTTP write period')
+    write_bytes = peer_ms * 48  # 24 kHz, mono PCM16
     if pacing not in ('paced', 'burst', 'held'):
         raise ValueError('unknown PCM delivery')
     uploads, requests = [], []
@@ -97,19 +106,20 @@ def exercise(browser, root, chunks, pacing, *, published=False, finish=None):
                 self.wfile.write(data)
                 return
             start = time.monotonic()
-            for offset in range(0, len(data), 960):
-                time.sleep(max(0, start + (offset + 960) / 48000 - time.monotonic()))
-                self.wfile.write(data[offset:offset+960])
+            for offset in range(0, len(data), write_bytes):
+                end = min(len(data), offset + write_bytes)
+                time.sleep(max(0, start + end / 48000 - time.monotonic()))
+                self.wfile.write(data[offset:end])
 
         def log_message(self, *args):
             pass
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as peer:
-        config = fixture(root, peer.server_port, chunks, published)
+        config = fixture(root, peer.server_port, packet_ms, published)
         thread = Thread(target=peer.serve_forever, daemon=True)
         thread.start()
         try:
-            mode = 'chunks' if chunks else 'whole'
+            mode = f'chunks&packet={packet_ms}' if chunks else 'whole'
             if finish:
                 mode += '&finish=' + finish
             rows = run(browser, 'voice', [mode], root=root, yaml=config, timeout=55)
