@@ -1,6 +1,6 @@
 package io.ominicat.core;
 
-import java.util.ArrayDeque;
+import java.util.Arrays;
 
 /**
  * One generation of bounded session inputs. The session holds its lock for all
@@ -8,32 +8,80 @@ import java.util.ArrayDeque;
  * discards the entire queue, so individual entries never need generation stamps.
  */
 final class SessionQueue {
-    private final ArrayDeque<Frame> frames = new ArrayDeque<>();
-    // Submitters take a ticket before lock contention. The worker checks the same fence during dispatch.
+    private final int capacity;
+    private Frame[] frames;
+    // A single stage serves runs of input or continuations. Allocate per-slot
+    // indices only if different stages are actually in the FIFO together.
+    private int uniformStage;
+    private int[] stages;
+    private int head;
+    private int tail;
+    private int size;
     private volatile long generation;
 
+    SessionQueue(int capacity) {
+        this.capacity = capacity;
+        frames = new Frame[Math.min(16, capacity)];
+    }
+
     long generation() { return generation; }
-    int size() { return frames.size(); }
-    boolean isEmpty() { return frames.isEmpty(); }
+    int capacity() { return capacity; }
+    int size() { return size; }
+    boolean isFull() { return size == capacity; }
+    boolean isEmpty() { return size == 0; }
 
     int advance() {
         generation++;
-        int discarded = size();
-        frames.clear();
+        int discarded = size;
+        int right = Math.min(size, frames.length - head);
+        Arrays.fill(frames, head, head + right, null);
+        if (right < size) Arrays.fill(frames, 0, size - right, null);
+        // Every subsequent add overwrites its stage. Only references need clearing.
+        head = tail = size = 0;
         return discarded;
     }
 
-    // An ordinary submission starts at stage zero. Only internal resumptions need a cursor.
-    private record Resume(Frame frame, int stage) implements Frame { }
-
     void add(Frame frame, int stage) {
-        frames.addLast(stage == 0 ? frame : new Resume(frame, stage));
+        if (size == frames.length) grow();
+        int index = tail;
+        if (stages != null) stages[index] = stage;
+        else if (size == 0) uniformStage = stage;
+        else if (stage != uniformStage) mix(index, stage);
+        frames[index] = frame;
+        if (++tail == frames.length) tail = 0;
+        size++;
+    }
+
+    private void mix(int index, int stage) {
+        stages = new int[frames.length];
+        if (uniformStage != 0) Arrays.fill(stages, uniformStage);
+        stages[index] = stage;
+    }
+
+    private void grow() {
+        if (size >= capacity) throw new IllegalStateException("queue full");
+        // Growth only happens on a full ring. SessionOptions caps capacity at one million.
+        int length = Math.min(capacity, size * 2);
+        Frame[] larger = new Frame[length];
+        System.arraycopy(frames, head, larger, 0, size - head);
+        System.arraycopy(frames, 0, larger, size - head, head);
+        if (stages != null) {
+            int[] cursors = new int[length];
+            System.arraycopy(stages, head, cursors, 0, size - head);
+            System.arraycopy(stages, 0, cursors, size - head, head);
+            stages = cursors;
+        }
+        head = 0;
+        tail = size;
+        frames = larger;
     }
 
     void remove(Dispatch next) {
-        Frame input = frames.removeFirst();
-        if (input instanceof Resume resume) next.select(resume.frame(), resume.stage(), generation);
-        else next.select(input, 0, generation);
+        if (size == 0) throw new IllegalStateException("queue empty");
+        next.select(frames[head], stages == null ? uniformStage : stages[head], generation);
+        frames[head] = null;
+        if (++head == frames.length) head = 0;
+        size--;
     }
 
     /** Worker-local selection, never exposed to a processor or an async handle. */

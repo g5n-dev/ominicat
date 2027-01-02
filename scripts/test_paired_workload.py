@@ -551,6 +551,53 @@ class PairedWorkloadTest(unittest.TestCase):
         self.assertEqual({workload.BODY + 'ChatFactory.java', workload.BODY + 'ChatDelta.java'},
                          {key for key in sources[0] if sources[0][key] != sources[1][key]})
 
+    def test_session_fifo_bursts_and_admission_use_the_same_revisions(self):
+        import session_admission as admission
+        folder = workload.ROOT / 'reports/performance-audit/queue-cursor-2027-01-02'
+
+        def read(name):
+            return workload.parse_json(name, workload.privacy_check(name, (folder / name).read_bytes()))
+
+        data = read('paired.json')
+        initial = read('initial-paired.json')
+        self.assertEqual('queue-cursor', initial['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(initial)
+        self.assertEqual(initial['hashes']['variants']['A'], data['hashes']['variants']['A'])
+        self.assertEqual(initial['hashes']['fixture'], data['hashes']['fixture'])
+        queue = workload.CORE + 'SessionQueue.java'
+        self.assertNotEqual(initial['hashes']['variants']['B']['sources'][queue],
+                            data['hashes']['variants']['B']['sources'][queue])
+        self.assertEqual('queue-cursor', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        self.assertEqual(12, len(data['rows']))
+        self.assertTrue(all(len(row['cases']) == 9 for row in data['rows']))
+        sources = [data['hashes']['variants'][k]['sources'] for k in 'AB']
+        self.assertEqual({admission.SESSION, workload.CORE + 'SessionQueue.java'},
+                         {name for name in sources[0] if sources[0][name] != sources[1][name]})
+        first = None
+        for feature in (17, 21, 25):
+            timed = read(f'java{feature}.json')
+            with redirect_stdout(StringIO()):
+                admission.summarize(timed, feature)
+            earlier = read(f'initial-java{feature}.json')
+            with redirect_stdout(StringIO()):
+                admission.summarize(earlier, feature)
+            self.assertEqual(earlier['baseCommit'], timed['baseCommit'])
+            self.assertEqual(earlier['probeSha256'], initial['hashes']['probe'])
+            self.assertEqual(earlier['variants']['A'], timed['variants']['A'])
+            self.assertEqual(timed['probeSha256'], data['hashes']['probe'])
+            for side, src in zip('AB', sources):
+                self.assertEqual(src[admission.SESSION], timed['variants'][side]['PipelineSession.java'])
+            if first is None:
+                first = timed
+            for name in ('variants', 'fixtureSourceSha256', 'probeSha256', 'baseCommit'):
+                self.assertEqual(first[name], timed[name])
+        del data['rows'][0]['cases']['callback-512']
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_content_clock_uses_the_same_candidate_with_and_without_renewal(self):
         key = 'content-timeout'
         path = workload.ROOT / 'reports/performance-audit/content-timeout-2027-01-01/paired.json'

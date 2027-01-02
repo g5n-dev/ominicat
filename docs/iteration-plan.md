@@ -823,6 +823,10 @@ Java 17 passed 941 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 Java 17 passed 943 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 177 and 105 focused tests.
 
+## Storing session continuations
+
+[Continuation storage](performance-audit.md#storing-session-continuations) removes a wrapper per continuation. At 512 outputs per async call the worker burst used 12388.4 → 104.4 B/op (118.7×), with a time ratio of 1.06× [1.05–1.06]. The initial mixed-burst regression of 15.3% fell to 0.1% in a full rerun using separate read and write positions. A single worker emission remained 1.2% slower. With 384 timed writers throughput ratios were 1.01×, 1.00× and 1.02× on the three JDKs. Java 17 coverage and SBOM passed 945 tests with 512 stress seeds. Java 21 and 25 passed 181 and 181 focused checks. The comparison includes 108 JMH forks and 216 admission JVMs.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

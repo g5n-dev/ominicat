@@ -25,7 +25,6 @@ import java.util.function.Supplier;
 public final class PipelineSession implements AutoCloseable {
     private enum State { OPEN, DRAINING, CANCELLED, FAILED, TERMINATED }
 
-    private final int capacity;
     // Set only for deferred construction. Protected by lock after worker startup.
     private Supplier<Pipeline> initializer;
     private final ReentrantLock lock = new ReentrantLock();
@@ -74,8 +73,7 @@ public final class PipelineSession implements AutoCloseable {
     }
 
     private PipelineSession(SessionOptions options, FrameSink output, Pipeline claimed, Supplier<Pipeline> factory) {
-        capacity = options.queueCapacity();
-        queue = new SessionQueue();
+        queue = new SessionQueue(options.queueCapacity());
         initializer = factory;
         worker = WorkerThreads.unstarted("ominicat-session-", () -> run(claimed, output));
         worker.start();
@@ -106,7 +104,7 @@ public final class PipelineSession implements AutoCloseable {
         long expectedGeneration = queue.generation();
         lock.lock();
         try {
-            if (state != State.OPEN || queue.generation() != expectedGeneration || queue.size() == capacity) return reject();
+            if (state != State.OPEN || queue.generation() != expectedGeneration || queue.isFull()) return reject();
             enqueue(frame, 0);
             return true;
         } finally { lock.unlock(); }
@@ -132,7 +130,7 @@ public final class PipelineSession implements AutoCloseable {
         long started = immediate ? 0 : System.nanoTime();
         if (!immediate && (budget == 0 || !lock.tryLock(budget, TimeUnit.NANOSECONDS))) return reject();
         try {
-            if (immediate && queue.size() < capacity) {
+            if (immediate && !queue.isFull()) {
                 if (state != State.OPEN || queue.generation() != expectedGeneration) return reject();
             } else if (!awaitCapacity(expectedGeneration, immediate ? System.nanoTime() : started, budget)) {
                 return reject();
@@ -147,16 +145,16 @@ public final class PipelineSession implements AutoCloseable {
             // A signal can win the condition race, leaving the caller interrupted
             // while reacquiring the lock. Pass an unused slot on to another waiter.
             if (Thread.interrupted()) {
-                if (queue.size() < capacity) capacityAvailable.signal();
+                if (!queue.isFull()) capacityAvailable.signal();
                 throw new InterruptedException();
             }
             if (state != State.OPEN || queue.generation() != expectedGeneration) return false;
             long remaining = budget - (System.nanoTime() - started);
             if (remaining <= 0) {
-                if (queue.size() < capacity) capacityAvailable.signal();
+                if (!queue.isFull()) capacityAvailable.signal();
                 return false;
             }
-            if (queue.size() < capacity) return true;
+            if (!queue.isFull()) return true;
             // The queue is full, so its first enqueue already signalled any
             // direct wait. From now on, let the worker rejoin the lock queue
             // instead of waking it while a producer still holds the lock.
@@ -407,7 +405,7 @@ public final class PipelineSession implements AutoCloseable {
 
         AsyncHandles(PipelineSession session) {
             owner = new WeakReference<>(session);
-            capacity = session.capacity;
+            capacity = session.queue.capacity();
         }
 
         Handle register(long generation, int nextStage) {
@@ -493,7 +491,7 @@ public final class PipelineSession implements AutoCloseable {
             try {
                 if (outcome != Outcome.ACTIVE || frameGeneration != session.queue.generation()
                         || (session.state != State.OPEN && session.state != State.DRAINING)
-                        || session.queue.size() == session.capacity) return session.reject();
+                        || session.queue.isFull()) return session.reject();
                 session.enqueue(frame, nextStage);
                 return true;
             } finally { session.lock.unlock(); }

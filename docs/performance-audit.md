@@ -5371,7 +5371,7 @@ For a second measurement, use the same two server JARs and heap with `validation
 | 25 | 512 | 59.73 → 78.01 | 5.70 → 1.44 | 11.25 → 7.26 | 20.59 → 16.67 | 74.38 → 89.40 | 1.55× [1.54, 1.56] |
 | 25 | 1024 | 133.17 → 134.78 | 11.18 → 3.01 | 19.93 → 12.20 | 26.99 → 16.79 | 156.40 → 150.22 | 1.63× [1.62, 1.65] |
 
-At 512 and 1024 actions every block took less time to reach the hook. Registration dominated the cycle. For 512 actions on Java 25 its median grew from 59.73 to 78.01 µs, and total cycle time also rose. The measured reset benefit does not establish a general throughput improvement. To reproduce, build both versions as above, then run the loop on each JDK.
+At 512 and 1024 actions every block took less time to reach the hook. Registration dominated the cycle. For 512 actions on Java 25 its median grew from 59.73 to 78.01 µs, and total cycle time also rose. The measured reset benefit does not establish a general throughput improvement. Use the JMH build commands below before running this loop on each JDK.
 
 ```sh
 A=reports/local/release-batch-base/ominicat-server/target/ominicat-server.jar
@@ -5389,6 +5389,93 @@ git worktree add --detach reports/local/release-batch-base 582ab6222b79da4b253ee
 ./mvnw -B -ntp -DskipTests clean package
 python3 scripts/paired_workload.py reports/local/release-batch.json --base reports/local/release-batch-base --collect release-batch
 python3 scripts/paired_workload.py reports/performance-audit/release-batch-2027-01-02/paired.json
+```
+
+## Storing session continuations
+
+The old queue wrapped every continuation in a separate object. `SessionQueue` now owns the frame bound and a ring that grows only on demand up to that bound. A uniform queue stores a single stage index. Per-slot indices are allocated only when two stages coexist. Indices are full integers. While allocated they use up to four extra bytes per slot plus one array header, retained until session release. Removed references are cleared immediately. A generation change discards both occupied spans. Tests exercise wraparound during growth, mixing repeated frames with different indices, refusal at capacity and reference release.
+
+One `SessionQueueProbe` operation sends and checks the indicated number of prebuilt frames through a persistent session. `input` submits ordinary frames. `worker` emits a whole burst before returning from the async stage. `callback` passes the live emitter to the benchmark thread. `mixed` alternates external inputs with callback emissions there. The fixture checks each frame by identity, order and receiving stage, plus exact acceptance and completion on shutdown. The first growth cost is outside the steady state. A sixth iteration including teardown is archived separately.
+
+Baseline `302f834` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/queue-cursor-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `input-1` | 6209.83 [6052.15–6550.70] | 6077.69 [6038.65–6145.83] | 1.02× [1.01–1.04] | 32.08 → 32.08 |
+| `input-512` | 38655.17 [36906.24–39993.45] | 38445.24 [36632.68–41352.80] | 1.01× [0.98–1.02] | 613.60 → 619.44 |
+| `worker-1` | 6281.49 [6163.24–6522.42] | 6357.34 [6224.62–6596.92] | 0.99× [0.98–0.99] | 124.08 → 88.08 |
+| `worker-16` | 6577.42 [6453.74–6827.11] | 6439.89 [6347.75–6521.78] | 1.02× [1.00–1.05] | 480.08 → 100.08 |
+| `worker-512` | 33130.53 [32987.85–33327.66] | 31330.64 [31166.35–31431.73] | 1.06× [1.05–1.06] | 12388.40 → 104.38 |
+| `worker-1024` | 57699.79 [57181.90–58361.51] | 56239.85 [56001.70–56713.50] | 1.03× [1.02–1.03] | 24680.69 → 104.66 |
+| `callback-1` | 12714.87 [12452.43–13040.61] | 12810.15 [12703.02–12890.66] | 0.99× [0.98–1.00] | 140.16 → 112.16 |
+| `callback-512` | 46281.41 [45494.85–46853.95] | 46007.19 [45145.71–46829.13] | 1.01× [0.99–1.02] | 13255.19 → 1212.20 |
+| `mixed-512` | 44514.28 [43443.59–45194.21] | 44560.92 [43313.03–45486.20] | 1.00× [0.99–1.02] | 13113.62 → 7116.70 |
+
+At 512 frames the worker burst spent 12388.4 → 104.4 B/op (118.7×) with a time ratio of 1.06× [1.05–1.06]. The external callback spent 13255.2 → 1212.2 B/op (10.9×) and the mixed workload 13113.6 → 7116.7 B/op (1.8×). These allocation ratios describe complete bursts, including producer synchronization. The change removes a per-frame allocation. The live callback and session limits still apply.
+
+The [first attempt](../reports/performance-audit/queue-cursor-2027-01-02/initial-paired.json) derived the insertion slot from the head and size. In the mixed case it took 49.99 µs against 43.34 µs, with all three blocks slower. Apply the [trial patch](../reports/performance-audit/queue-cursor-2027-01-02/initial.patch) to the candidate checkout before building to reproduce it. This earlier version also moved P99 for 384 writers on Java 21 from 5.86 to 6.45 ms. Its separate admission measurements are archived for [Java 17](../reports/performance-audit/queue-cursor-2027-01-02/initial-java17.json), [Java 21](../reports/performance-audit/queue-cursor-2027-01-02/initial-java21.json) and [Java 25](../reports/performance-audit/queue-cursor-2027-01-02/initial-java25.json).
+
+The selected ring tracks the insertion slot independently and initializes the stage array only at the transition to mixed stages. The mixed burst then measured 44.51 → 44.56 µs, with block ratios from 0.99× to 1.02×. With 1024 worker emissions, allocation dropped from 24681 to 105 B per burst, about 236×. This did not produce the same change in elapsed time. Single worker emission and single external callback were 1.2% and 0.7% slower. Normal submissions still pay for coordination even when they never store a stage array.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `worker-512` | A | `SessionQueue.remove` (32) | `SessionQueue$Resume` | 7 | 8.48 |
+| `worker-512` | B | `PipelineSession$Handle.tryEmit` (27) | `ConcurrentHashMap$Node[]` | 1 | 1.50 |
+
+### Timed admission after changing the FIFO
+
+Separate admission controls on [Java 17](../reports/performance-audit/queue-cursor-2027-01-02/java17.json), [Java 21](../reports/performance-audit/queue-cursor-2027-01-02/java21.json), [Java 25](../reports/performance-audit/queue-cursor-2027-01-02/java25.json) use the same two source revisions. For each JVM, six scenarios use three blocks of ABBA, 72 fresh processes, with a fixed 512 MiB heap. The middle block reverses the scenario order. Each writer does 20000/60000 warmup/measured submissions for one slot and one writer, 100000/500000 for 64 slots and one writer, 16000/32000 for 64 slots and 16 writers, and 1024/2048, 64/128 or 32/64 for one slot at 16, 128 or 384 writers. The real workers verify producer order and successful drain. Ratios are means and ranges of three elapsed-time ratios. Percentiles are averaged across forks. On each runtime use its own `java` on PATH and change `--java` accordingly when collecting the last command after both builds below.
+
+#### Java 17
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.01× [0.99–1.03] | 4.92 → 4.89 | 6.61 → 6.88 | 217.59 → 218.07 | 6.70 → 6.71 | 17.01 → 18.40 |
+| 1 / 64 | 0.98× [0.97–0.99] | 0.29 → 0.29 | 0.67 → 0.69 | 151.49 → 153.70 | 12.70 → 13.30 | 29.83 → 31.68 |
+| 16 / 64 | 1.00× [0.98–1.04] | 1.26 → 1.26 | 1.69 → 1.67 | 157.02 → 160.21 | 66.36 → 65.36 | 201.42 → 198.13 |
+| 16 / 1 | 0.97× [0.96–1.00] | 4.85 → 4.98 | 7.04 → 7.31 | 221.11 → 220.65 | 71.47 → 73.09 | 179.28 → 187.22 |
+| 128 / 1 | 1.01× [0.99–1.02] | 6.22 → 6.18 | 10.95 → 10.87 | 219.40 → 219.40 | 731.72 → 744.35 | 1753.27 → 1504.72 |
+| 384 / 1 | 1.01× [0.99–1.04] | 12.80 → 12.62 | 18.77 → 18.49 | 199.46 → 198.05 | 4791.57 → 4766.21 | 7898.56 → 5963.74 |
+
+#### Java 21
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 0.98× [0.95–1.03] | 5.52 → 5.63 | 19.57 → 20.17 | 365.76 → 367.85 | 8.44 → 8.52 | 25.76 → 26.16 |
+| 1 / 64 | 1.01× [0.99–1.04] | 0.31 → 0.30 | 1.03 → 1.03 | 155.15 → 148.67 | 13.35 → 13.68 | 42.18 → 39.01 |
+| 16 / 64 | 1.23× [0.99–1.69] | 2.17 → 1.88 | 8.88 → 7.67 | 222.96 → 214.22 | 140.67 → 118.05 | 785.47 → 713.26 |
+| 16 / 1 | 1.02× [1.00–1.05] | 5.75 → 5.63 | 22.34 → 21.67 | 501.69 → 484.83 | 91.41 → 90.59 | 304.26 → 290.44 |
+| 128 / 1 | 0.99× [0.94–1.03] | 6.03 → 6.12 | 29.38 → 29.52 | 403.67 → 415.50 | 695.81 → 695.82 | 2246.63 → 2281.12 |
+| 384 / 1 | 1.00× [0.98–1.01] | 5.49 → 5.52 | 22.29 → 22.53 | 456.28 → 457.95 | 1965.03 → 1916.01 | 5986.99 → 5954.35 |
+
+#### Java 25
+
+| Writers / capacity | Mean speedup [range] | Elapsed µs/frame | CPU µs/frame | B/frame | P50 µs | P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 1.00× [0.99–1.02] | 6.05 → 6.04 | 22.08 → 22.33 | 345.88 → 345.09 | 8.12 → 8.02 | 28.80 → 28.82 |
+| 1 / 64 | 1.03× [1.01–1.05] | 0.32 → 0.31 | 0.93 → 0.90 | 141.48 → 141.00 | 13.58 → 13.74 | 44.85 → 39.97 |
+| 16 / 64 | 1.01× [1.00–1.02] | 2.08 → 2.07 | 8.68 → 8.59 | 219.24 → 216.03 | 130.55 → 129.29 | 899.39 → 899.52 |
+| 16 / 1 | 1.02× [1.00–1.03] | 7.65 → 7.52 | 32.68 → 32.11 | 489.32 → 483.84 | 122.36 → 120.24 | 403.85 → 395.87 |
+| 128 / 1 | 1.03× [1.02–1.04] | 8.07 → 7.84 | 34.86 → 33.90 | 401.89 → 395.64 | 1009.08 → 984.40 | 2986.21 → 2882.93 |
+| 384 / 1 | 1.02× [1.01–1.04] | 7.83 → 7.66 | 33.43 → 32.26 | 408.79 → 405.91 | 2951.85 → 2885.62 | 8783.24 → 8572.56 |
+
+At 384 writers and capacity one the mean time ratios were 1.01×, 1.00× and 1.02× on Java 17, 21 and 25. Java 21 P99 measured 5.99 → 5.95 ms. The large change in Java 17 P99 comes from a variable control. At 16 writers and capacity 64 on Java 21 the 1.23× average spans 0.99× to 1.69×. Neither result supports a general admission speedup. The slowest mean ratio was 0.97× with 16 writers and one slot on Java 17. The single writer at that capacity saw P99 rise from 17.01 to 18.40 µs.
+
+```sh
+for java in 17 21 25; do
+  python3 scripts/session_admission.py reports/performance-audit/queue-cursor-2027-01-02/java"$java".json --java "$java"
+done
+python3 scripts/session_admission.py reports/local/queue-cursor-admit.json --collect reports/local/queue-cursor-base --java 17
+```
+
+```sh
+git worktree add --detach reports/local/queue-cursor-base 302f834cbfacd88b519a6beccf2db91eeab5400a
+(cd reports/local/queue-cursor-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/queue-cursor.json --base reports/local/queue-cursor-base --collect queue-cursor
+python3 scripts/paired_workload.py reports/performance-audit/queue-cursor-2027-01-02/paired.json
 ```
 
 ## Remaining optimization candidates
