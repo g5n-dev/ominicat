@@ -5,7 +5,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const LIMIT = { logs: 80, recent: 5, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
-    playbackSeconds: 15, playbackSources: 32, playbackParts: 100, playbackGraceMs: 1000,
+    playbackSeconds: 15, playbackSources: 32, playbackParts: 100, playbackLeadMs: 8, playbackGraceMs: 1000,
     captureSeconds: 15, captureBlock: 4096, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
     drainMs: 120000, drainGraceMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
@@ -266,7 +266,7 @@
   // queue. A suspended context has no useful audio clock for expiry.
   function createPlayback() {
     const sources = new Set(), queue = [];
-    let context = null, playhead = 0, pending = null, queuedSeconds = 0;
+    let context = null, playhead = 0, mediaStart = 0, first = true, pending = null, queuedSeconds = 0;
     let tailTimer = null;
     function stopTail() {
       if (tailTimer !== null) stop();
@@ -285,7 +285,7 @@
         try { source.stop(); } catch (_) { /* already ended */ }
         try { source.disconnect(); } catch (_) { /* already disconnected */ }
       }
-      sources.clear(); playhead = 0;
+      sources.clear(); playhead = mediaStart = 0; first = true;
       const previous = context; context = null;
       if (previous) {
         previous.onstatechange = null;
@@ -311,7 +311,16 @@
       };
       sources.add(source);
       source.connect(context.destination);
-      playhead = Math.max(context.currentTime, playhead); source.start(playhead); playhead += duration;
+      // A small initial lead absorbs ordinary variation between positioned
+      // packets. Never insert silence between buffers already queued or add
+      // another lead on a late packet within the same turn.
+      const now = context.currentTime;
+      if (playhead <= now) {
+        mediaStart = now + (chunk.firstTimed ? LIMIT.playbackLeadMs / 1000 : 0);
+        playhead = mediaStart;
+      }
+      source.start(playhead);
+      playhead += duration;
     }
     function playReady(keepLast = false) {
       if (!queue.length || pending || context?.state !== 'running') return;
@@ -324,6 +333,7 @@
       }
     }
     function boundary() {
+      first = true;
       // Finish a short tail even if no subsequent audio frame arrives.
       if (queue.length) queue[queue.length - 1].streamId = null;
       playReady();
@@ -385,10 +395,11 @@
       const {channels, sampleRate: rate, startSample: start, streamId} = frame;
       const samples = decoded.length / (2 * channels);
       const duration = samples / rate;
-      const ahead = Math.max(0, playhead - context.currentTime);
+      // Account for media duration only. The initial lead contains no PCM.
+      const ahead = Math.max(0, playhead - Math.max(mediaStart, context.currentTime));
       const timed = typeof streamId === 'string' && streamId.length <= 128 && streamId.trim().length > 0
         && Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(start + samples);
-      const chunk = {decoded, channels, rate, duration, parts: 1, streamId: timed ? streamId : null,
+      const chunk = {decoded, channels, rate, duration, firstTimed: first && timed, parts: 1, streamId: timed ? streamId : null,
         start: timed ? start : 0, end: timed ? start + samples : 0};
       // Allow sub-sample rounding when summing up to 3200 small durations.
       if (ahead + queuedSeconds + duration > LIMIT.playbackSeconds + 1e-9) overflow();
@@ -396,8 +407,9 @@
         if (sources.size + queue.length >= LIMIT.playbackSources) overflow();
         queue.push(chunk);
       }
+      first = false;
       queuedSeconds += duration;
-      // The first frames start immediately. With at least half the source
+      // Schedule the first frames immediately. With at least half the source
       // budget scheduled, keep only the newest run for the next ended event.
       playReady(timed && sources.size >= LIMIT.playbackSources / 2 && ahead >= 0.1);
     }

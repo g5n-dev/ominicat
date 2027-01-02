@@ -795,6 +795,10 @@ Java 17 coverage and SBOM passed 936 tests and 512 stress seeds. Java 21 passed 
 
 [Studio log scrolling](performance-audit.md#following-a-burst-in-the-studio-log) during a 250-message PCM burst went from 256.00 to 4.00 height reads on average. From clicking stop to checking the log tail, the three paired block ratios averaged 2.17 [2.15–2.19]×. Include paced delivery as a control and keep rows and counters synchronous. All 101 Node checks and the Chromium playback, interrupt, capture and paired-send checks passed. Java 17 coverage and SBOM verification ran 936 tests. Java 21 ran 114 targeted checks.
 
+## Initial playback lead for timed turns
+
+[Timed playback](performance-audit.md#initial-playback-lead-for-timed-turns) traded a fixed 8 ms of initial lead for fewer scheduling gaps in paced local trials. Turns with a gap changed from 10/12 to 2/12. See the planned starts and completion times alongside this result. The browser checks cover the 15 s boundary, interruption, suspended contexts, unpositioned input and already queued turns. All 104 Node checks and the Chromium playback, interrupt, capture and paired-send checks passed. Java 17 coverage and SBOM verification ran 936 tests. Java 21 ran 114 targeted checks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -466,7 +466,7 @@ test('timed speech starts on the first frame and preserves every stereo sample i
     const frames = 3 * 24000 / samples;
     for (let i = 0; i < frames; i++) {
       await socket.message(timedPcm(i * samples, samples, {channels: 2, value: i - 160}));
-      if (!i) assert.equal(h.contexts[0].nodes[0].when, 0);
+      if (!i) assert.equal(h.contexts[0].nodes[0].when, 0.008);
     }
     await socket.message({type: 'turn_end'});
     assert.equal(h.contexts.length, 1);
@@ -475,7 +475,7 @@ test('timed speech starts on the first frame and preserves every stereo sample i
     assert.ok(context.nodes.length <= 32);
     let count = 0;
     for (const node of context.nodes) {
-      assert.ok(Math.abs(node.when - count / 24000) < 1e-9);
+      assert.ok(Math.abs(node.when - 0.008 - count / 24000) < 1e-9);
       const left = node.buffer.getChannelData(0), right = node.buffer.getChannelData(1);
       assert.ok(left.length <= 24000);
       for (let i = 0; i < left.length; i++, count++) {
@@ -531,7 +531,7 @@ test('a held tail is scheduled on source completion and retired handlers cannot 
   next.nodes[0].onended();
   assert.equal(next.nodes.length, 17);
   assert.equal(next.nodes[16].buffer.duration, 0.08);
-  assert.ok(Math.abs(next.nodes[16].when - 0.32) < 1e-9);
+  assert.ok(Math.abs(next.nodes[16].when - 0.328) < 1e-9);
 });
 
 test('a suspended burst retains the playback timeout and bounded groups of raw samples', async t => {
@@ -2458,4 +2458,59 @@ test('hidden and overview events scroll only when the timeline is visible, inclu
   await h.window.emit('pagehide');
   assert.equal(h.time.frames.size, 0);
   assert.equal(reads, 2);
+});
+
+test('a timed reply gets a single 8 ms lead and a late packet does not add a second one', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await socket.message(timedPcm(0, 480));
+  const context = h.contexts[0];
+  assert.equal(context.nodes[0].when, 0.008);
+  await h.time.tick(26);
+  await socket.message(timedPcm(480, 480));
+  assert.equal(context.nodes[1].when, 0.028);
+  await h.time.tick(40);
+  await socket.message(timedPcm(960, 480));
+  assert.equal(context.nodes[2].when, 0.066);
+  await socket.message({type: 'turn_end'});
+  await socket.message(timedPcm(1440, 480));
+  assert.ok(Math.abs(context.nodes[3].when - 0.086) < 1e-9, 'do not pad queued turns');
+  await socket.message({type: 'turn_end'});
+  await h.time.tick(1000);
+  await socket.message(timedPcm(1920, 480));
+  assert.ok(Math.abs(context.nodes[4].when - 1.074) < 1e-9);
+});
+
+test('positioned media can still fill 15 seconds during the lead but cannot exceed it', async t => {
+  for (const elapsed of [0, 7, 8]) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    await socket.message(timedPcm(0, 480));
+    const context = h.contexts[0];
+    assert.equal(context.nodes[0].when, 0.008);
+    await h.time.tick(elapsed);
+    for (let i = 0; i < 14; i++) await socket.message(timedPcm(480 + i * 24000, 24000));
+    await socket.message(timedPcm(336480, 23520));
+    assert.equal(context.state, 'running');
+    await socket.message(timedPcm(360000, 1));
+    assert.equal(context.state, 'closed');
+  }
+});
+
+test('untimed PCM is immediate and interrupt clears a lead before the next generation', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await playChunk(socket);
+  assert.equal(h.contexts[0].nodes[0].when, 0);
+  await h.element('interrupt').click();
+  await socket.message(socket.sent.at(-1));
+  await socket.message(timedPcm(0, 480));
+  const original = h.contexts[1].nodes[0];
+  assert.equal(original.when, 0.008);
+  await h.time.tick(4);
+  await h.element('interrupt').click();
+  assert.ok(original.stopped);
+  await socket.message(socket.sent.at(-1));
+  await socket.message(timedPcm(480, 480));
+  assert.equal(h.contexts[2].nodes[0].when, 0.012);
 });
