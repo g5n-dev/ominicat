@@ -8,6 +8,108 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class CancellationActionsTest {
+    @Test void completingFromEitherEndDoesNotNeedSparseLinks() throws Exception {
+        var links = CancellationActions.class.getDeclaredField("pages");
+        assertTrue(links.trySetAccessible());
+        for (int capacity : new int[]{3, 16, 17, 256, 8193, 1_000_000}) {
+            var table = new CancellationActions(capacity);
+            int width = Math.min(capacity, 8193);
+            var entries = new java.util.ArrayDeque<Integer>();
+            for (int i = 0; i < width; i++) entries.add(table.add(() -> { }));
+            for (int i = 0; i < 4 * width; i++) {
+                int slot = i % 4 == 0 ? entries.removeLast() : entries.removeFirst();
+                table.remove(slot);
+                entries.addLast(table.add(() -> { }));
+            }
+            assertNull(links.get(table));
+            for (int i = 0; i < width; i++) assertNotNull(table.pollFirst());
+            assertNull(table.pollFirst());
+        }
+    }
+
+    @Test void aWrappedBatchCanGrowAndRetireMiddleSlotsWithoutRenumbering() {
+        for (int limit : new int[]{17, 32, 33, 65, 1025, 8193, 65537}) {
+            for (boolean hole : new boolean[]{false, true}) {
+                var table = new CancellationActions(limit);
+                var order = new LinkedHashMap<Integer, AutoCloseable>();
+                for (int i = 0; i < 16; i++) append(table, order, i);
+                for (int i = 0; i < 9; i++) {
+                    int first = order.keySet().iterator().next();
+                    table.remove(first);
+                    order.remove(first);
+                    append(table, order, i + 16);
+                }
+                // The original slot numbers now run from 9 to 15 and then 0 to 8.
+                if (hole) {
+                    table.remove(0);
+                    assertNotNull(order.remove(0));
+                    append(table, order, 25);
+                }
+                for (int i = 16; i < limit; i++) append(table, order, i + 10);
+                for (int slot : new int[]{9, 15, 0, 8, 16}) {
+                    assertNotNull(order.remove(slot));
+                    table.remove(slot);
+                }
+                for (int i = 0; i < 5; i++) append(table, order, i + limit + 10);
+                for (var action : order.values()) assertSame(action, table.pollFirst());
+                assertTrue(table.isEmpty());
+            }
+        }
+    }
+
+    private static void append(CancellationActions table, LinkedHashMap<Integer, AutoCloseable> order, int id) {
+        AutoCloseable action = () -> fail("unexpected release " + id);
+        assertNull(order.put(table.add(action), action));
+    }
+
+    @Test void oneInteriorCompletionCanBeSkippedWithoutAllocatingLinks() throws Exception {
+        var pages = CancellationActions.class.getDeclaredField("pages");
+        assertTrue(pages.trySetAccessible());
+        for (int offset : new int[]{0, 1, 7, 15}) {
+            for (int index = 1; index < 15; index++) {
+                var actions = new CancellationActions(1_000_000);
+                var expected = new LinkedHashMap<Integer, AutoCloseable>();
+                for (int id = 0; id < 16; id++) append(actions, expected, id);
+                for (int step = 0; step < offset; step++) {
+                    int first = expected.keySet().iterator().next();
+                    actions.remove(first);
+                    expected.remove(first);
+                    append(actions, expected, 16 + step);
+                }
+                int hole = (index + offset) % 16;
+                actions.remove(hole);
+                assertNotNull(expected.remove(hole));
+                assertNull(pages.get(actions));
+                for (var action : expected.values()) assertSame(action, actions.pollFirst());
+                assertNull(actions.pollFirst());
+                assertTrue(actions.isEmpty());
+            }
+        }
+    }
+
+    @Test void publishingTheLatestActionAfterOneCompletionStillNeedsNoLinks() throws Exception {
+        var pages = CancellationActions.class.getDeclaredField("pages");
+        assertTrue(pages.trySetAccessible());
+        for (int width : new int[]{16, 256, 8194, 65536}) {
+            var actions = new CancellationActions(width);
+            var expected = new LinkedHashMap<Integer, AutoCloseable>();
+            for (int id = 0; id < width - 1; id++) append(actions, expected, id);
+            for (int step = 0; step < 3; step++) {
+                int first = expected.keySet().iterator().next();
+                actions.remove(first);
+                expected.remove(first);
+                append(actions, expected, width + step);
+            }
+            int hole = width / 2;
+            actions.remove(hole);
+            assertNotNull(expected.remove(hole));
+            append(actions, expected, width + 3);
+            assertNull(pages.get(actions));
+            for (var action : expected.values()) assertSame(action, actions.pollFirst());
+            assertNull(actions.pollFirst());
+        }
+    }
+
     @Test void registrationOrderSurvivesGrowthReuseAndArbitraryCompletion() {
         var random = new Random(761008192L);
         for (int capacity : new int[]{1, 2, 3, 15, 16, 17, 128, 257}) {

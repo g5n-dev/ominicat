@@ -378,6 +378,15 @@ WORKLOADS['callback-reset'] = dict(
     cases=dict.fromkeys(('1-1', '256-1', '1024-1', '8192-1', '8193-1', '65536-1', '65536-256', '65536-0'), 2),
     iterations={'8192-1': (256, 1024), '8193-1': (256, 1024),
                 '65536-1': (48, 192), '65536-256': (48, 192), '65536-0': (48, 192)})
+_CALLBACKS = WORKLOADS['callback-reset']
+WORKLOADS['action-recovery'] = dict(
+    _CALLBACKS, shared=_CALLBACKS['shared'] + _CALLBACKS['changed']
+                       + [CORE + 'SynchronousSink.java', CORE + 'SessionOptions.java'],
+    changed=_CALLBACKS['added'], added=[],
+    cases=dict.fromkeys(('1-1', '256-1', '256-1-rolling', '8192-1-rolling', '8193-1-rolling',
+                         '65536-1', '65536-1-rolling'), 2),
+    iterations={'8192-1-rolling': (256, 1024), '8193-1-rolling': (256, 1024),
+                '65536-1': (48, 192), '65536-1-rolling': (48, 192)})
 WORKLOADS['callback-base'] = dict(
     WORKLOADS['callback-reset'], shared=[CORE + 'AsyncEmitter.java', CORE + 'AsyncProcessor.java'],
     changed=[TRANSPORT + 'FrameCodec.java', *[CORE + name + '.java' for name in (

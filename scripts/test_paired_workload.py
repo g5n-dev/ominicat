@@ -485,6 +485,8 @@ class PairedWorkloadTest(unittest.TestCase):
             'event-window': ('event-window-2027-01-02', 10),
             'event-window-http': ('event-window-http-2027-01-02', 5),
             'speech-control': ('speech-control-2026-12-30', 1),
+            'action-slots': ('action-slots-2027-01-02', 11),
+            'action-retire': ('action-retire-2027-01-02', 11),
             'retirement': ('async-retirement-2026-12-30', 4),
             'deadline': ('body-deadline-2026-12-30', 6),
             'cancel-cycle': ('cancellation-reset-2026-12-30', 4),

@@ -54,21 +54,57 @@ class CancellationEvidenceTests(unittest.TestCase):
     def test_small_bursts_keep_the_same_inputs_and_longer_warmup(self):
         cases = [[n, 1, -1, 16384, 32768] for n in (1, 16, 64, 256)]
         for feature in trial.RUNTIMES:
-            paired = load('group-release', f'java{feature}.json')
-            data = load('group-release', f'short{feature}.json')
-            self.assertEqual({**paired, 'scenarios': cases, 'rows': data['rows']}, data)
-            for row, (block, fork, side, case) in zip(data['rows'], trial.schedule(cases), strict=True):
-                self.assertEqual((block, fork, side), (row['block'], row['fork'], row['variant']))
-                self.assertEqual(case, [row[key] for key in trial.COLUMNS])
-                self.assertEqual((case[0], 49152, 0, 0),
-                                 (row['actions'], row['replies'], row['completionNs'], row['completionP99Ns']))
-                for key in ('caller', 'reset', 'replacement', 'cycle'):
-                    self.assertGreater(row[key + 'Ns'], 0)
-                    self.assertGreaterEqual(row[key + 'P99Ns'], row[key + 'Ns'])
-                for suffix in ('Ns', 'P99Ns'):
-                    self.assertLessEqual(max(row['caller' + suffix], row['reset' + suffix]), row['replacement' + suffix])
-                    self.assertLessEqual(row['replacement' + suffix], row['cycle' + suffix])
-                self.assertGreater(min(row['cpuNs'], row['allocatedBytes']), 0)
+            for folder, full, short, options in (
+                    ('group-release', 'java', 'short', {}),
+                    ('action-order', 'java', 'short', dict(actions=True)),
+                    ('action-order', 'original', 'initial-small', dict(initial=True))):
+                with self.subTest(java=feature, folder=folder, baseline=full):
+                    paired = load(folder, f'{full}{feature}.json')
+                    data = load(folder, f'{short}{feature}.json')
+                    self.assertEqual({**paired, 'scenarios': cases, 'rows': data['rows']}, data)
+                    trial.validate(data, feature, small=True, **options)
+                    with self.assertRaises(ValueError):
+                        trial.validate(data, feature, **options)
+                    with self.assertRaises(ValueError):
+                        trial.validate(paired, feature, small=True, **options)
+                    for field in ('actions', 'replies', 'cycleP99Ns'):
+                        altered = deepcopy(data)
+                        altered['rows'][-1][field] = 0
+                        with self.assertRaises(ValueError):
+                            trial.validate(altered, feature, small=True, **options)
+
+    def test_rolling_slots_and_reset_comparisons_share_the_same_table(self):
+        socket = load('action-recovery')
+        with redirect_stdout(StringIO()):
+            transport.summarize(socket)
+        self.assertEqual(84, len(socket['rows']))
+        self.assertEqual({transport.SERVER, trial.SOURCE + 'CancellationActions.java'},
+                         {p for p, value in socket['hashes']['A'].items() if socket['hashes']['B'][p] != value})
+        direct = load('action-slots')
+        retire = load('action-retire')
+        with redirect_stdout(StringIO()):
+            for data in (direct, retire):
+                workload.summarize(data)
+        for feature in trial.RUNTIMES:
+            pair = load('action-order', f'java{feature}.json')
+            original = load('action-order', f'original{feature}.json')
+            trial.validate(pair, feature, actions=True)
+            trial.validate(original, feature, initial=True)
+            self.assertEqual(pair['variants']['B'], original['variants']['B'])
+            with self.assertRaises(ValueError):
+                trial.validate(pair, feature)
+            for sample in (pair, original):
+                self.assertEqual(sample['probeSha256'], direct['hashes']['probe'])
+            for side in 'AB':
+                sources = pair['variants'][side]['sources']
+                server = socket['hashes'][side]
+                for key in (trial.SESSION, trial.SOURCE + 'CancellationActions.java'):
+                    self.assertEqual(sources[key], server[key])
+                for jmh in (direct, retire):
+                    self.assertEqual(pair['probeSha256'], jmh['hashes']['probe'])
+                    distribution = jmh['hashes']['variants'][side]
+                    self.assertEqual(server[transport.SERVER], distribution['jar'])
+                    self.assertTrue(distribution['sources'].items() <= server.items())
 
     def test_incomplete_release_or_impossible_timing_fails(self):
         data = load('group-release', 'java17.json')
