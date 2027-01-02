@@ -198,7 +198,7 @@ async function harness(options = {}) {
     constructor(url, protocols) { super(); this.url = url; this.protocols = protocols; this.readyState = 0; this.sent = []; this.bufferedAmount = 0; sockets.push(this); }
     open() { this.readyState = 1; return this.emit('open'); }
     send(value) { assert.equal(this.readyState, 1); this.sent.push(JSON.parse(value)); }
-    close(code = 1000) { if (this.readyState === 3) return; this.readyState = 3; return this.emit('close', {code, reason: ''}); }
+    close(code = 1000, wasClean = true) { if (this.readyState === 3) return; this.readyState = 3; return this.emit('close', {code, wasClean, reason: ''}); }
     message(value) { return this.emit('message', {data: typeof value === 'string' ? value : JSON.stringify(value)}); }
   }
   class AudioContext extends Events {
@@ -2252,4 +2252,104 @@ test('expiry during packet preparation or between writes prevents the next send'
     const replacement = await connect(h);
     assert.deepEqual(replacement.sent.map(payload).map(f => f.type), ['start']);
   }
+});
+
+test('finishing keeps scheduled audio until the final source ends on a clean drain', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await socket.message(timedPcm(0, 480));
+  const context = h.contexts[0], first = context.nodes[0];
+  await h.element('finish').click();
+  assert.equal(context.state, 'running', 'END cut off already scheduled PCM');
+  await socket.message(timedPcm(480, 480));
+  await socket.message({type: 'end'});
+  await socket.close();
+  assert.equal(context.state, 'running', 'clean close cut off the reply');
+  assert.equal(h.element('observe-activity').disabled, false);
+  assert.equal(context.nodes.length, 2);
+  assert.ok(Math.abs(context.nodes[1].when - first.when - 0.02) < 1e-9);
+  first.onended();
+  assert.equal(context.state, 'running');
+  context.nodes[1].onended();
+  assert.equal(context.state, 'closed');
+  assert.ok(context.nodes.every(node => node.disconnected && !node.stopped));
+  assert.equal([...h.time.timers.values()].filter(timer => timer.at >= 1040 && timer.at <= 1051).length, 0);
+});
+
+test('final audio received during drain is bounded even when ended events never arrive', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('finish').click();
+  for (let i = 0; i < 20; i++) await socket.message(timedPcm(i * 480, 480));
+  const context = h.contexts[0];
+  assert.equal(context.nodes.length, 16);
+  await socket.close();
+  assert.equal(context.nodes.length, 17);
+  assert.equal(context.state, 'running');
+  const duration = context.nodes[16].when + context.nodes[16].buffer.duration;
+  await h.time.tick(Math.ceil(duration * 1000) + 999);
+  assert.equal(context.state, 'running');
+  await h.time.tick(2);
+  assert.equal(context.state, 'closed');
+  assert.ok(context.nodes.every(node => node.stopped && node.disconnected));
+});
+
+test('closing playback cannot carry across reconnect, mute, suspension, exit or visibility loss', async t => {
+  for (const cancel of ['connect', 'sound', 'suspend', 'overview', 'hide', 'pagehide']) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    await h.element('finish').click();
+    await socket.message(timedPcm(0, 480));
+    const owner = h.contexts[0], ended = owner.nodes[0].onended;
+    await socket.close();
+    assert.equal(owner.state, 'running');
+    const alarm = [...h.time.timers.values()].find(timer => timer.at === Math.ceil(owner.nodes[0].when * 1000) + 1020);
+    assert.ok(alarm);
+    switch (cancel) {
+      case 'connect': {
+        const next = await connect(h);
+        assert.equal(owner.state, 'closed');
+        await socket.message(timedPcm(480, 480));
+        await next.message(timedPcm(0, 480));
+        const fresh = h.contexts[1];
+        assert.equal(fresh.nodes.length, 1);
+        alarm.callback(); ended();
+        assert.equal(fresh.state, 'running');
+        break;
+      }
+      case 'sound': await h.element('sound').click(); break;
+      case 'suspend': owner.state = 'suspended'; owner.onstatechange(); break;
+      case 'overview': await h.element('workspace-tab').click(); break;
+      case 'hide': h.document.hidden = true; await h.document.emit('visibilitychange'); break;
+      case 'pagehide': await h.window.emit('pagehide'); break;
+    }
+    assert.equal(owner.state, 'closed', cancel);
+    assert.ok(![...h.time.timers.values()].includes(alarm));
+  }
+});
+
+test('only an explicitly requested clean drain can finish playing previously scheduled sound', async t => {
+  for (const reason of ['unsolicited', 'failure', 'unclean', 'manual', 'rejected']) {
+    const h = await harness(); t.after(() => h.dispose());
+    const socket = await connect(h);
+    if (reason !== 'unsolicited') await h.element('finish').click();
+    if (reason === 'rejected') await socket.message({type: 'error', code: 'overloaded', message: 'retry end after draining'});
+    await socket.message(timedPcm(0, 480));
+    if (reason === 'manual') await h.element('connect').click();
+    else await socket.close(reason === 'failure' ? 1011 : 1000, reason !== 'unclean');
+    assert.equal(h.contexts[0].state, 'closed', reason);
+    assert.ok(h.contexts[0].nodes[0].stopped);
+  }
+});
+
+test('a suspended context cannot start playing after the socket has closed', async t => {
+  const resume = deferred(), h = await harness({resume}); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await h.element('finish').click();
+  await socket.message(timedPcm(0, 480));
+  const context = h.contexts[0];
+  await socket.close();
+  assert.equal(context.state, 'closed');
+  resume.resolve(); await settle();
+  assert.equal(context.nodes.length, 0);
 });

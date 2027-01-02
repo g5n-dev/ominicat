@@ -5,7 +5,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
-    playbackSeconds: 15, playbackSources: 32, playbackParts: 100,
+    playbackSeconds: 15, playbackSources: 32, playbackParts: 100, playbackGraceMs: 1000,
     captureSeconds: 15, captureBlock: 4096, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
     drainMs: 120000, drainGraceMs: 15000,
     bargeInRms: 0.12, bargeInChunks: 2, bargeInCooldownMs: 1500 };
@@ -267,7 +267,13 @@
   function createPlayback() {
     const sources = new Set(), queue = [];
     let context = null, playhead = 0, pending = null, queuedSeconds = 0;
+    let tailTimer = null;
+    function stopTail() {
+      if (tailTimer !== null) stop();
+    }
     function stop() {
+      if (tailTimer !== null) clearTimeout(tailTimer);
+      tailTimer = null;
       queue.length = 0;
       queuedSeconds = 0;
       if (pending) {
@@ -300,6 +306,7 @@
       source.onended = () => {
         if (!sources.delete(source)) return;
         try { source.disconnect(); } catch (_) {}
+        if (!sources.size) stopTail();
         playReady();
       };
       sources.add(source);
@@ -320,6 +327,18 @@
       // Finish a short tail even if no subsequent audio frame arrives.
       if (queue.length) queue[queue.length - 1].streamId = null;
       playReady();
+    }
+    // The last WebSocket frame often arrives before any of its sound plays.
+    // Only an already running context may finish after a clean requested END.
+    function finish() {
+      if (!context || pending || context.state !== 'running') return stop();
+      boundary();
+      if (!sources.size) return stop();
+      const owner = context;
+      const left = Math.max(0, playhead - context.currentTime);
+      tailTimer = setTimeout(() => {
+        if (context === owner) stopTail();
+      }, Math.ceil(left * 1000) + LIMIT.playbackGraceMs);
     }
     async function resume(attempt) {
       try {
@@ -354,7 +373,7 @@
         // chunk. Start recovery even when no further message will arrive.
         owner.onstatechange = () => {
           if (owner !== context) return;
-          if (owner.state === 'closed') stop();
+          if (owner.state === 'closed' || (tailTimer !== null && owner.state !== 'running')) stop();
           else if (sources.size || queue.length) ensureRunning();
         };
       }
@@ -386,7 +405,7 @@
       stop();
       throw new Error('播放队列超过 15 秒或 32 段限制，已停止本地播放');
     }
-    return {open, push, stop, boundary, get active() { return sources.size !== 0 && context?.state === 'running'; }};
+    return {open, push, stop, boundary, finish, stopTail, get active() { return sources.size !== 0 && context?.state === 'running'; }};
   }
   function playAudio(frame) {
     if (interrupts.waiting || !state.sound || document.hidden || state.view !== 'debug') return;
@@ -527,12 +546,16 @@
     state.imageOperation?.finish();
     state.imageOperation = null;
   }
-  function cancelMedia() {
+  function cancelInputs() {
     state.mediaEpoch++;
     stopRecording(false);
     cancelImage();
-    playback.stop(); controls();
     state.bargeInLoud = 0; state.bargeInAt = null;
+    controls();
+  }
+  function cancelMedia() {
+    cancelInputs();
+    playback.stop();
   }
   /**
    * Client-side energy barge-in: while a reply is playing locally, sustained loud
@@ -710,16 +733,21 @@
     return true;
   }
 
-  function disconnect(reason = '会话已断开') {
+  function disconnect(reason = '会话已断开', finishPlayback = false) {
     const socket = state.socket;
     socketClock.clear();
     interrupts.clear();
     state.socket = null; state.sessionEpoch++; state.connectedAt = 0;
-    state.pending.clear(); cancelMedia(); controls(); clientMetrics(); text('status', reason);
+    state.pending.clear();
+    cancelInputs();
+    if (finishPlayback) playback.finish();
+    else playback.stop();
+    clientMetrics(); text('status', reason);
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Client closed');
   }
   function connect() {
     if (state.socket) { disconnect(); log('LOCAL', 'disconnect', '已主动关闭当前会话并释放本地音频。', 'system'); return; }
+    playback.stopTail();
     state.sessionEpoch++; state.sessionId = unique();
     state.sent = 0; state.received = 0; state.bytes = 0; state.lastRtt = null; state.pending.clear();
     text('session-id', state.sessionId.slice(0, 8)); $('session-id').title = state.sessionId;
@@ -742,7 +770,8 @@
     };
     socket.onclose = event => {
       if (state.socket !== socket || socketClock.expireIfDue()) return;
-      disconnect('连接关闭 · ' + event.code);
+      const drained = drain.waiting && !interrupts.waiting && event.code === 1000 && event.wasClean;
+      disconnect('连接关闭 · ' + event.code, drained);
       log('LOCAL', 'closed', 'WebSocket ' + event.code + (event.reason ? ' · ' + short(event.reason, 140) : ''), 'system');
     };
     socket.onerror = () => {
@@ -1811,7 +1840,7 @@
     log('LOCAL', 'interrupt', '已请求服务端中断，并停止本地录音和播放。', 'system');
   };
   $('finish').onclick = () => {
-    if (sendControl('end')) { cancelMedia(); controls(); text('status', '已发送 END，等待服务端排空后关闭'); }
+    if (sendControl('end')) { cancelInputs(); text('status', '已发送 END，等待服务端排空后关闭'); }
   };
   $('sound').onclick = () => {
     state.sound = !state.sound;
