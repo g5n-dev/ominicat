@@ -787,6 +787,10 @@ Java 17 CI exposed a test ordering race in `QueueDeadlineTest`. Its blocker coul
 
 Java 17 coverage and SBOM passed 936 tests and 512 stress seeds. Java 21 passed 139 focused tests.
 
+## Studio voice through the browser
+
+[Studio browser voice](performance-audit.md#studio-voice-through-the-browser) separates delivery mode from browser scheduling. For paced five-second synthetic speech the delay between first audio arrival and scheduling averaged 8.12 → 0.16 ms with the same 20 ms chunks. Both new layout and row-retention tests failed before the change. All 99 Node checks passed, along with the interrupt, turn, playback and capture browser checks. Java 17 coverage and SBOM verification ran 936 tests and Java 21 ran 114 selected tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
