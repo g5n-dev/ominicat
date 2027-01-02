@@ -118,11 +118,12 @@ public final class VoiceRoundTrip {
         boolean chat = stage.type().equals("openai-chat");
         boolean stream = millis != 0;
         String queue = speech ? "320" : "64";
+        String content = stream && chat ? "10000" : stream && speech ? "12000" : null;
         var options = stage.options();
         if (!"30".equals(options.get("timeoutSeconds")) || !"10000".equals(options.get("bodyIdleTimeoutMillis"))
                 || !java.util.Objects.equals(stream ? queue : null, options.get("providerQueueCapacity"))
                 || !java.util.Objects.equals(stream ? "30000" : null, options.get("providerQueueTimeoutMillis"))
-                || !java.util.Objects.equals(stream && chat ? "10000" : null, options.get("contentIdleTimeoutMillis"))
+                || !java.util.Objects.equals(content, options.get("contentIdleTimeoutMillis"))
                 || !java.util.Objects.equals(stream && speech ? "20" : null, options.get("pcmChunkMillis"))
                 || options.containsKey("firstSpeechDelimiter")) {
             throw new AssertionError("unexpected voice example settings");

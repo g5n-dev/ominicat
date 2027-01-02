@@ -4942,6 +4942,51 @@ python3 scripts/paired_workload.py reports/local/queue-alarms.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/queue-alarms-2027-01-02/paired.json
 ```
 
+## Waiting for a complete speech packet
+
+A speech response can keep the read clock alive with one byte at a time. With `pcmChunkMillis` enabled, `openai-speech` can now set `contentIdleTimeoutMillis` to bound the wait for a complete PCM packet or EOF. The first wait starts at headers. Each successful full packet delivery starts the next wait. The same body reader and fixed deadline serve speech and chat. No new scheduled task is needed.
+
+For `config/voice-streaming.yaml`, the local provider flushed three 960-byte packets about 7200 ms apart, then single bytes every 2400 ms. The third full packet arrived after the initial 12000 ms limit. The 10000 ms read-idle limit was never reached. With the example timers, `StreamingVoiceTest` observed the `1011` close at 26436 ms on Java 17 and 26430 ms on Java 25 after the first microphone send, ahead of the 30000 ms fixed body budget. The test checks a single `content_idle` failure, then reuses the only session slot and receives a clean reply, sample position zero, terminal frames and `1000` before releasing the old peer. Without packet expiry, the short version of the test timed out waiting for the close. Other checks cover a stall before any packet, failure during delivery, a short final packet, the fixed limit during continuous audio and an earlier read timeout.
+
+[Successful exchanges and SHA-256 fingerprints](../reports/performance-audit/pcm-progress-2027-01-02/paired.json) compare baseline `d4b23b5` (A), candidate without the new clock (B) and candidate with a 12000 ms packet limit (C). `ProviderDeadlineProbe` measures serialization, a real loopback HTTP call, PCM delivery and validation of every byte, position, read-only view and boundary. Numbers are payload bytes. The `pcm` cases use 20 ms packets. Two rows also enable a 5000 ms read-idle limit. The last row retains whole-response delivery in all variants. No model time or artificial pause enters the matrix.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, one caller, GC profiling and 512 MiB fixed heap. Each row uses 18 fresh JVMs (ABCCBA, BCAACB, CABBAC), each with 3 × 500 ms warmup and 5 × 500 ms measurement. A sixth iteration including teardown is archived separately. Times show mean and range of six process means per variant. Ratios show the mean and range of three block ratios. Allocation covers both peers.
+
+| Case | A µs | B µs | C µs | A/B | B/C | KiB/op (A → B → C) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pcm-640` | 129.72 [123.58–136.92] | 132.12 [124.37–138.55] | 128.39 [123.83–138.93] | 0.98 [0.96–1.00] | 1.03 [0.94–1.09] | 50.33 → 50.52 → 50.42 |
+| `pcm-960` | 130.51 [123.88–137.71] | 129.32 [123.05–135.06] | 126.04 [120.88–135.72] | 1.01 [0.98–1.07] | 1.03 [0.97–1.10] | 50.91 → 50.97 → 50.83 |
+| `pcm-48000` | 139.41 [136.75–144.68] | 139.69 [135.76–142.55] | 147.67 [136.56–166.25] | 1.00 [0.99–1.00] | 0.95 [0.91–0.99] | 148.97 → 149.32 → 148.91 |
+| `pcm-48000-idle` | 139.71 [136.54–143.67] | 139.95 [137.43–141.98] | 140.35 [138.17–143.89] | 1.00 [0.98–1.01] | 1.00 [0.99–1.00] | 148.93 → 149.19 → 148.86 |
+| `pcm-240002-idle` | 328.91 [319.32–345.72] | 325.09 [319.34–331.14] | 331.72 [325.34–346.48] | 1.01 [1.00–1.04] | 0.98 [0.96–1.00] | 554.03 → 553.48 → 553.74 |
+| `speech-48000` | 140.73 [130.47–147.96] | 140.37 [134.07–146.24] | 142.62 [139.86–148.27] | 1.00 [0.98–1.03] | 0.98 [0.96–1.02] | 189.87 → 189.63 → 189.84 |
+
+The first series was 5.7% slower with the progress clock in `pcm-48000`. A [complete repeat](../reports/performance-audit/pcm-progress-repeat-2027-01-02/paired.json) uses the same sources, JARs, JVM, settings and schedule for all six cases.
+
+| Case | A µs | B µs | C µs | A/B | B/C | KiB/op (A → B → C) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pcm-640` | 128.60 [125.58–134.43] | 126.30 [118.32–131.44] | 129.27 [124.91–135.65] | 1.02 [0.98–1.07] | 0.98 [0.91–1.01] | 50.44 → 50.22 → 50.19 |
+| `pcm-960` | 128.75 [124.59–131.81] | 126.85 [123.01–131.08] | 128.58 [123.82–140.12] | 1.02 [1.01–1.03] | 0.99 [0.97–1.01] | 50.83 → 50.67 → 51.08 |
+| `pcm-48000` | 138.95 [137.18–140.34] | 142.58 [138.07–159.46] | 139.43 [136.93–141.69] | 0.98 [0.93–1.00] | 1.02 [0.99–1.07] | 148.71 → 149.14 → 148.77 |
+| `pcm-48000-idle` | 137.63 [135.73–138.65] | 139.26 [136.32–143.72] | 139.03 [135.97–140.43] | 0.99 [0.98–1.00] | 1.00 [0.99–1.02] | 148.95 → 148.86 → 148.85 |
+| `pcm-240002-idle` | 330.06 [325.16–335.78] | 326.96 [321.21–332.72] | 334.43 [325.44–348.98] | 1.01 [1.00–1.02] | 0.98 [0.96–1.00] | 553.97 → 554.03 → 553.72 |
+| `speech-48000` | 139.67 [136.28–146.12] | 138.42 [136.25–140.42] | 140.92 [138.01–149.27] | 1.01 [0.99–1.03] | 0.98 [0.96–1.00] | 189.53 → 189.54 → 189.57 |
+
+The single-clock slowdown did not repeat. For `pcm-48000` the B/C ratios were 0.95 and 1.02. With both idle clocks the 48000-byte case measured 1.00 in both runs. The 240002-byte case took about 2% longer with packet checks in each run. The unchunked control, which never activates that clock, showed a similar difference. Allow for measurement noise and per-packet checks when setting a limit. The separate JFR runs were led by `Utils.checkHeader` (9 samples), `LeftOverInputStream.<init>` (4) and `Request.headers` (5). Byte arrays had the largest allocation weight in all three.
+
+Separate full-process JFR runs of `pcm-48000-idle` included startup, two one-second warmups and three one-second measurements in the recording JVM. They recorded 17 → 17 → 16 collections and 36.8 → 37.0 → 34.1 ms of total pauses in A, B and C order.
+
+```sh
+git worktree add --detach reports/local/pcm-progress-base d4b23b585e8e3af8c88905ade889dcc724bb1136
+(cd reports/local/pcm-progress-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/pcm-progress.json --collect pcm-progress --base reports/local/pcm-progress-base
+python3 scripts/paired_workload.py reports/local/pcm-progress-repeat.json --collect pcm-progress --base reports/local/pcm-progress-base
+python3 scripts/paired_workload.py reports/performance-audit/pcm-progress-2027-01-02/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/pcm-progress-repeat-2027-01-02/paired.json
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=SpeechContentTimeoutTest,StreamingVoiceTest -Dominicat.testVoiceExampleTimeout=true -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

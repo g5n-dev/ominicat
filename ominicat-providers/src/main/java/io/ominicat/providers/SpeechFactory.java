@@ -10,12 +10,18 @@ import java.util.Map;
 public final class SpeechFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "openai-speech"; }
     @Override public Processor create(Map<String, String> options) {
-        Options.allowedHttp(options, "voice", "maxTextChars", "pcmChunkMillis", "firstSpeechDelimiter");
+        Options.allowedHttp(options, "voice", "maxTextChars", "pcmChunkMillis", "firstSpeechDelimiter",
+                "contentIdleTimeoutMillis");
         CompatibleClient client = new CompatibleClient(options);
         int maxChars = Options.integer(options, "maxTextChars", 4096, 1, 4096);
         String voice = options.getOrDefault("voice", "alloy");
         if (voice.isBlank()) throw new IllegalArgumentException("voice must not be blank");
-        var pcm = new SpeechPcm(Options.integer(options, "pcmChunkMillis", 0, 0, 1000));
+        int chunkMillis = Options.integer(options, "pcmChunkMillis", 0, 0, 1000);
+        int contentIdle = Options.integer(options, "contentIdleTimeoutMillis", 0, 0, 300_000);
+        if (contentIdle > 0 && chunkMillis == 0) {
+            throw new IllegalArgumentException("speech contentIdleTimeoutMillis requires a positive pcmChunkMillis");
+        }
+        var pcm = new SpeechPcm(chunkMillis);
         var turn = new SpeechTurn(maxChars, options.getOrDefault("firstSpeechDelimiter", ""));
         Processor speech = new Processor() {
             @Override public void process(Frame frame, FrameSink next) throws Exception {
@@ -45,7 +51,7 @@ public final class SpeechFactory implements ConcurrentProcessorFactory {
             private void synthesize(String input, FrameSink next) throws Exception {
                 if (input.isBlank()) return;
                 var request = Map.of("model", client.model, "input", input, "voice", voice, "response_format", "pcm");
-                try (var response = client.post("/audio/speech", request)) {
+                try (var response = client.post("/audio/speech", request, contentIdle)) {
                     pcm.emit(response, next);
                 }
             }

@@ -40,6 +40,9 @@ final class SpeechPcm {
             nextSample = Math.addExact(nextSample, size / Short.BYTES);
             next.accept(frame);
             if (size < chunk.length) return;
+            // A partial read is byte activity. Only a delivered packet starts
+            // a new wait for another complete packet or end of stream.
+            response.budget().progress();
             started = true;
         }
     }

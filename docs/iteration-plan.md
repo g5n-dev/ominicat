@@ -775,6 +775,10 @@ Java 17 coverage and SBOM passed 921 tests with 512 stress seeds. Java 21 passed
 
 Java 17 coverage and SBOM passed 925 tests with 512 stress seeds. Java 21 passed 128 focused tests. All four streaming scenarios also passed on Java 17 with the example timeouts.
 
+## Waiting for a complete speech packet
+
+[Speech packet timeout](performance-audit.md#waiting-for-a-complete-speech-packet) extends `contentIdleTimeoutMillis` to chunked `openai-speech`. The default remains `0`. The streaming example uses 12000 ms. Full packets renew this wait. Partial bytes do not. Java 17 coverage and SBOM passed 932 tests with 512 stress seeds. Java 21 passed 172 focused tests and Java 25 passed 36. The full example timers ran on Java 17 and 25. The disabled/enabled ratios in 108 JMH forks were 1.00 [0.99–1.00] at 48000 bytes and 0.98 [0.96–1.00] at 240002 bytes with byte idle enabled.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

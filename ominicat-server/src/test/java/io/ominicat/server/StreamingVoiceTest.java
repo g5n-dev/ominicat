@@ -31,7 +31,8 @@ class StreamingVoiceTest {
     private static final boolean EXAMPLE_TIMEOUT = Boolean.getBoolean("ominicat.testVoiceExampleTimeout");
     private static final int QUEUE_MILLIS = EXAMPLE_TIMEOUT ? 30_000 : 1000;
     private static final int CHAT_MILLIS = EXAMPLE_TIMEOUT ? 10_000 : 1200;
-    private enum Mode { PLAY, RESET, QUEUE, CHAT }
+    private static final int PCM_MILLIS = EXAMPLE_TIMEOUT ? 12_000 : 1200;
+    private enum Mode { PLAY, RESET, QUEUE, CHAT, PCM }
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final byte[] HEAD = new byte[960];
@@ -112,6 +113,22 @@ class StreamingVoiceTest {
     }
 
     @Test
+    void incompleteSamplesCannotKeepTheSpeechResponseAlive() throws Exception {
+        exercise(Mode.PCM, server -> {
+            try (var client = connect(server)) {
+                long start = System.nanoTime();
+                send(client, 0);
+                expect(client, CODEC.encode(new Frame.Text("first")));
+                // The third full packet arrives after the first progress deadline.
+                for (int i = 0; i < 3; i++) expect(client, audio(HEAD, i * 480L));
+                verifyExpiry(client, start, 2 * PCM_MILLIS, 29_000);
+            }
+            recover(server);
+            assertEquals(List.of("first", "x".repeat(256)), List.copyOf(speech));
+        });
+    }
+
+    @Test
     void textRenewsTheProgressBudgetButLaterCommentsCannotDoSo() throws Exception {
         exercise(Mode.CHAT, server -> {
             try (var client = connect(server)) {
@@ -149,7 +166,7 @@ class StreamingVoiceTest {
         awaitEmpty(server);
         assertEquals(1, release.getCount());
         assertFalse(List.copyOf(prompts).get(1).contains("question 0"));
-        TimeoutMetrics.assertProviders(server, 1, mode == Mode.CHAT ? "content_idle" : "queue");
+        TimeoutMetrics.assertProviders(server, 1, mode == Mode.QUEUE ? "queue" : "content_idle");
     }
 
     private static void expectBurst(RawWebSocketClient client) throws Exception {
@@ -197,6 +214,10 @@ class StreamingVoiceTest {
                     }
                     if (type.equals("openai-speech")) {
                         assertEquals("20", options.get("pcmChunkMillis"));
+                        assertEquals("12000", options.get("contentIdleTimeoutMillis"));
+                        if (!EXAMPLE_TIMEOUT && mode == Mode.PCM) {
+                            options.put("contentIdleTimeoutMillis", Integer.toString(PCM_MILLIS));
+                        }
                         assertNull(options.get("firstSpeechDelimiter"));
                         if (!EXAMPLE_TIMEOUT && (mode == Mode.QUEUE || mode == Mode.RESET)) {
                             options.put("providerQueueTimeoutMillis", Integer.toString(QUEUE_MILLIS));
@@ -279,7 +300,21 @@ class StreamingVoiceTest {
             exchange.getResponseHeaders().set("Content-Type", "audio/pcm");
             exchange.sendResponseHeaders(200, 0);
             var output = exchange.getResponseBody();
-            if (input.equals("first")) {
+            if (input.equals("first") && mode == Mode.PCM) {
+                for (int i = 0; i < 3; i++) {
+                    if (i > 0 && released(PCM_MILLIS * 3L / 5)) return;
+                    output.write(HEAD);
+                    output.flush();
+                }
+                // Continue sending bytes well within the read timeout but
+                // never complete another 20 ms packet before the deadline.
+                for (int i = 0; i < 10; i++) {
+                    output.write(i);
+                    output.flush();
+                    if (released(PCM_MILLIS / 5)) return;
+                }
+                released(40_000);
+            } else if (input.equals("first")) {
                 for (int i = 0; i < (slow ? 5 : 1); i++) {
                     if (i > 0 && released(5500)) return;
                     output.write(HEAD);

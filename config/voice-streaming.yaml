@@ -47,6 +47,8 @@ stages:
       voice: alloy
       # Emit 960 bytes of 24 kHz mono PCM before waiting for more speech.
       pcmChunkMillis: "20"
+      # Require a complete packet or EOF even if the response keeps trickling.
+      contentIdleTimeoutMillis: "12000"
       maxTextChars: "4096"
       timeoutSeconds: "30"
       bodyIdleTimeoutMillis: "10000"

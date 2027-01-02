@@ -478,6 +478,13 @@ WORKLOADS['fork-steady'] = dict(WORKLOADS['fork-reset'], warmup_iterations=16,
 # Recheck every original upload case with 10 ms PCM and mixed fragmentation controls.
 WORKLOADS['utterance'] = dict(WORKLOADS['upload'], scenarios=[
     'append-tiny', 'append-320', 'append-640', 'append-mixed', 'append-large', 'post-short', 'post-long', 'post-limit'])
+WORKLOADS['pcm-progress'] = dict(
+    fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario', worker_teardown=True,
+    scenarios=['pcm-640', 'pcm-960', 'pcm-48000', 'pcm-48000-idle', 'pcm-240002-idle', 'speech-48000'],
+    variants={'A': 'disabled', 'B': 'disabled', 'C': 'content'}, source=BODY + 'SpeechFactory.java',
+    shared=[BODY + name + '.java' for name in ('SpeechPcm', 'SpeechTurn', 'CompatibleClient', 'BodyDeadline',
+                                              'ResponseBudget', 'ProviderTimeout', 'ProviderTimers',
+                                              'PublisherInputStream', 'Options')])
 WORKLOADS['content-timeout'] = dict(
     fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario', worker_teardown=True,
     scenarios=['chat-1', 'chat-128', 'chat-128-idle', 'chat-128-comments', 'chat-1024', 'speech-640'],

@@ -54,12 +54,12 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "202f912288900067809ec57b5aae5397bdada95386a5636c5b36098775276bca"
+      "source_sha256": "5bfabeab3beafc20617c3e46323f2104f55bcf51fd6cb830cd9fc308c4d87e39"
     },
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "8052ece4735ade7ffbd2f5dab6cd7282be6d49b48af94af23c6027d11f7a2d1a"
+      "source_sha256": "48903c12372da769ce335c9951683d8c8af7cce9b548c91c5a09816af650024e"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "dffb39e7e16b42a815375e88b51e4dc28d8244746662d9c7ebc44547f9563144"
+      "source_sha256": "ecd755408ca8143c7fbd41856d74bdea9f0b61098abc28e6a583da1b7beebd5c"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "db52390cf3a17708ee4862053a876bfae9cf58c4a93e8e94af16e51471701085"
+      "source_sha256": "2c7a39bb826eb35d50342d86bb99f52222489e4166b17d02a8ae15405a35384e"
     },
     {
       "source": "docs/performance.md",
@@ -109,7 +109,7 @@
     {
       "source": "docs/protocol.md",
       "translation": "docs/zh-CN/protocol.md",
-      "source_sha256": "1e63bcdebeddfd9c6a6b404d8780f45ea7a0bed56d2716e5eb3c8fd182c2636b"
+      "source_sha256": "32299f3a64e0cb2cc46170ec712bb1eb962a6de06afc10487f27a1001d5e9469"
     },
     {
       "source": "docs/scenario-coverage.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "ba209358e65079a77a7024921460cba0a8314b93799d67999db098cab4f9c9e6"
+      "source_sha256": "e897886084730766a7f2fcd86844be67126d40599c96e9971831233d7eb5fee9"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",

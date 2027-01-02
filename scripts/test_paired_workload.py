@@ -506,6 +506,32 @@ class PairedWorkloadTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     workload.summarize(data)
 
+    def test_packet_wait_covers_short_audio_full_packets_and_whole_response(self):
+        key = 'pcm-progress'
+        path = workload.ROOT / 'reports/performance-audit/pcm-progress-2027-01-02/paired.json'
+        data = workload.parse_json(key, workload.privacy_check(key, path.read_bytes()))
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        self.assertEqual(key, data['workload'])
+        self.assertEqual({'A': 'disabled', 'B': 'disabled', 'C': 'content'}, workload.WORKLOADS[key]['variants'])
+        self.assertEqual(18, len(data['rows']))
+        self.assertTrue(all(len(row['cases']) == 6 for row in data['rows']))
+        a, b = [data['hashes']['variants'][k]['sources'] for k in 'AB']
+        self.assertEqual(set(a), set(b))
+        self.assertEqual({workload.BODY + name + '.java' for name in
+                          ('SpeechFactory', 'SpeechPcm', 'CompatibleClient')},
+                         {k for k in a if a[k] != b[k]})
+        other = workload.ROOT / 'reports/performance-audit/pcm-progress-repeat-2027-01-02/paired.json'
+        repeat = workload.parse_json(key, workload.privacy_check(key, other.read_bytes()))
+        with redirect_stdout(StringIO()):
+            workload.summarize(repeat)
+        for name in ('workload', 'hashes', 'host', 'heap', 'args'):
+            self.assertEqual(data[name], repeat[name])
+        self.assertNotEqual(data['rows'], repeat['rows'])
+        del data['rows'][0]['cases']['pcm-240002-idle']
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_content_clock_uses_the_same_candidate_with_and_without_renewal(self):
         key = 'content-timeout'
         path = workload.ROOT / 'reports/performance-audit/content-timeout-2027-01-01/paired.json'

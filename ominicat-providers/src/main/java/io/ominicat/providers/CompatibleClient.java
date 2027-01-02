@@ -55,8 +55,14 @@ final class CompatibleClient {
     }
 
     Response post(String path, Object json) throws IOException, InterruptedException {
-        return post(path, JSON.writeValueAsBytes(json), "application/json");
+        return post(path, json, 0);
     }
+
+    Response post(String path, Object json, int progressMillis) throws IOException, InterruptedException {
+        var body = HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(json));
+        return post(path, body, "application/json", progressMillis);
+    }
+
     Response post(String path, byte[] body, String contentType) throws IOException, InterruptedException {
         return post(path, HttpRequest.BodyPublishers.ofByteArray(body), contentType);
     }

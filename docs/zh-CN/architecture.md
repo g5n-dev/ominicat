@@ -138,7 +138,7 @@ WebSocket 处理器可在接纳 `END` 后设置一次 `drainTimeoutSeconds` 时�
 
 启用 `providerQueueCapacity` 后，[有序适配器](ominicat-providers/README.md#有序的提供方队列)把对应 HTTP 处理器和可变状态交由一个专属工作线程管理。入队前登记取消操作，`AsyncEmitter` 通过会话 FIFO 从下一阶段继续执行。重置或关闭前等待各自的工作线程退出。转写和聊天各用独立队列后，会话工作线程仍可交付上一轮语音回调。工作线程数和活跃句柄数会变化，会话接纳和内核调度方式保持不变。可选的 `providerQueueTimeoutMillis` 复用 HTTP 计时线程，工作线程在每次开始前也会检查单调时钟。等待超时沿用已有的分代失败回调。
 
-`ChatFactory` 决定何时重置 `contentIdleTimeoutMillis`，只有成功交付非空正文增量才会启动下一次等待。`BodyDeadline` 在可续期的时限与固定响应时限间取较早者。传输等待和缓冲事件检查共用该时钟，HTTP 读取器无需了解 SSE 语法。
+各适配器决定何时重置 `contentIdleTimeoutMillis`。`ChatFactory` 在非空文本交付后续期，`SpeechPcm` 在完整音频包交付后续期。`BodyDeadline` 取该时限与固定响应时限间的较早者。传输等待和缓冲数据检查共用该时钟。HTTP 读取器无需了解 SSE 语法或 PCM 边界。
 
 响应头到达后开始独立的响应体总时限。每次读取和处理已缓冲的 SSE 事件时，都会检查实际经过时间，即使定时关闭连接的任务延后也能生效。可选的 `bodyIdleTimeoutMillis` 为每次非零长度读取提供一份单调时钟预算。空批次不能续期，收到字节也不会延长总时限。条件等待使用剩余时间，无须逐块安排定时任务。空闲超时抛出 `HttpTimeoutException`。被中断的读取会恢复中断标志并抛出 `InterruptedIOException`。两者均会关闭流，清除缓冲区与订阅引用，唤醒读取方并在锁外取消仍活跃的订阅。迟到数据会被忽略。每个适配器都会关闭 `Response` 并取消总时限任务，解析或下游代码抛出异常时也一样。共享 HTTP 连接池与守护定时器的生命周期与进程一致。
 
