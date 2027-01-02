@@ -2363,6 +2363,7 @@ test('PCM scheduling precedes the log layout read and a rejected frame remains v
     return this.children.length * 24;
   }});
   await playChunk(socket);
+  await paint(h);
   assert.ok(starts.length > 0);
   assert.equal(starts[0], 1, 'layout preceded scheduling');
   assert.match(feed.lastChild.textContent, /audio/);
@@ -2400,4 +2401,61 @@ test('both recent event lists retain unchanged rows in order and retire the sixt
     assert.equal(list.children.length, 1);
     assert.ok(list.firstChild.textContent.includes('message-6'));
   }
+});
+
+
+test('one visible layout read follows a full log burst and clearing supersedes a pending scroll', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  await paint(h);
+  const feed = h.element('feed');
+  let reads = 0;
+  Object.defineProperty(feed, 'scrollHeight', {get() { reads++; return this.children.length * 24; }});
+  for (let i = 0; i < 250; i++) await socket.message({type: 'text', text: 'row-' + i});
+  assert.equal(reads, 0);
+  assert.equal(feed.children.length, 80);
+  assert.match(feed.lastChild.textContent, /row-249/);
+  assert.equal(h.element('received-total').textContent, '250 frames');
+  assert.equal(h.time.frames.size, 1);
+  await paint(h, 3);
+  assert.equal(reads, 1);
+  assert.equal(feed.scrollTop, 80 * 24);
+  await socket.message({type: 'text', text: 'will clear'});
+  await h.element('clear').click();
+  await paint(h);
+  assert.equal(reads, 1);
+  assert.equal(feed.children.length, 0);
+});
+
+test('hidden and overview events scroll only when the timeline is visible, including reduced motion', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  h.motion.matches = true; await h.motion.emit('change');
+  const feed = h.element('feed');
+  let reads = 0;
+  Object.defineProperty(feed, 'scrollHeight', {get() { return ++reads; }});
+  await socket.message({type: 'text', text: 'before hide'});
+  const stale = [...h.time.frames.values()][0];
+  assert.equal(reads, 0);
+  await h.hide();
+  await socket.message({type: 'text', text: 'background'});
+  assert.equal(h.time.frames.size, 0);
+  h.document.hidden = false; h.document.visibilityState = 'visible'; await h.document.emit('visibilitychange');
+  stale(h.time.now);
+  assert.equal(reads, 0);
+  await paint(h);
+  assert.equal(reads, 1);
+  assert.equal(h.time.frames.size, 0);
+  await h.element('workspace-tab').click();
+  await socket.message({type: 'text', text: 'overview'});
+  await paint(h);
+  assert.equal(reads, 1);
+  await h.element('debug-tab').click();
+  await paint(h);
+  assert.equal(reads, 2);
+  assert.match(feed.lastChild.textContent, /overview/);
+  await socket.message({type: 'text', text: 'retired'});
+  await h.window.emit('pagehide');
+  assert.equal(h.time.frames.size, 0);
+  assert.equal(reads, 2);
 });

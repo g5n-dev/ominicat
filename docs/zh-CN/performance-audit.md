@@ -5078,6 +5078,37 @@ python3 scripts/paired_studio_voice.py reports/local/studio-voice.json --base re
 python3 scripts/paired_studio_voice.py reports/performance-audit/studio-voice-2027-01-02/browser.json
 ```
 
+## Studio 突发消息日志
+
+Studio 继续同步添加日志行并更新计数。可见的调试时间线和流程图共享一个待执行的渲染回调，连续追加消息时不再逐条强制读取布局。视图隐藏时推迟滚动，清空日志时取消本次滚动，失效回调无法改变新视图的位置。
+
+A 使用 `e1b882c`，B 修改页面。两边在 [Studio 语音夹具](#studio-浏览器语音实测)中都使用 20 毫秒分块。每段五秒合成回复含 250 条音频消息。HTTP 对端[一次突发发送](../../reports/performance-audit/studio-feed-2027-01-02/burst.json)或[每 20 毫秒发送一块](../../reports/performance-audit/studio-feed-2027-01-02/paced.json)。每次用新 Google Chrome 159.0.8154.113 进程驱动真实页面、音频工作线程、WebSocket、五阶段 Java 服务端与本机模型接口夹具。静音播放器调度全部 120,000 个采样，在最后一个轮次边界后的下一次渲染回调核对日志末行。该检查含页面布局，不含显示设备与扬声器延迟。
+
+两份文件记录脚本、源码及 JAR 指纹。使用 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，堆固定为 512 MiB。每种发包模式按 ABBA、BAAB、ABBA 顺序启动 12 对独立浏览器和服务端进程。先用两次立即返回的 100 毫秒回复预热，再测两轮。单元格给出六个进程均值的平均值与范围。除计划间隙总毫秒数和日志高度读取次数外，均为自点击停止起的毫秒数。未测浏览器内存分配、真人麦克风或在线模型服务。
+
+| 观测项 | 突发 A | 突发 B | 原速 A | 原速 B |
+| --- | ---: | ---: | ---: | ---: |
+| 首次调度 | 24.52 [18.50–29.45] | 17.03 [16.10–17.85] | 40.94 [34.45–43.90] | 41.55 [36.95–44.25] |
+| 计划起播 | 24.52 [18.50–29.45] | 17.03 [16.10–17.85] | 40.94 [34.45–43.90] | 41.55 [36.95–44.25] |
+| 最后边界到达 | 137.57 [126.35–143.55] | 61.03 [57.45–63.90] | 5040.75 [5032.25–5046.90] | 5018.88 [5014.70–5021.30] |
+| 核对日志末尾 | 138.37 [126.95–144.45] | 63.76 [62.15–66.15] | 5045.63 [5039.75–5051.30] | 5028.32 [5017.65–5035.15] |
+| 最后播放结束事件 | 5024.64 [5018.60–5030.65] | 5017.26 [5015.10–5019.90] | 5048.33 [5045.15–5050.65] | 5044.66 [5042.65–5047.15] |
+| 计划间隙之和 | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | 4.11 [0.00–8.67] | 3.22 [0.00–7.33] |
+| 高度读取次数 | 256.00 [256.00–256.00] | 4.00 [3.50–4.50] | 256.00 [256.00–256.00] | 244.83 [241.50–247.50] |
+
+突发发送时每轮读取布局从 256 次降至 4 次。渲染回调确认日志滚到末尾的时间从 138.37 降至 63.76 毫秒。按原速发送时，多数包在不同帧到达，仍有 244.83 次读取。该对照的首次调度为 40.94 → 41.55 毫秒，平均计划间隙仍有 3.22 毫秒。需独立测量音频时钟，才能判断间隙与日志更新是否有关。
+
+```sh
+git worktree add --detach reports/local/feed-base e1b882c3332546639f3cccd6780ee4c3afc830c4
+(cd reports/local/feed-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+for p in burst paced; do
+  python3 scripts/paired_studio_voice.py "reports/local/feed-$p.json" --profile "$p" --base reports/local/feed-base --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-feed-2027-01-02/$p.json"
+done
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

@@ -28,7 +28,7 @@
     observeSocket: false, taskEdges: new Map() };
   const TASK_LIMIT = { tasks: 48, events: 512, perTask: 64, stages: 64, invocations: 128, origins: 512, replay: 48 };
   const CONTROL_TYPES = new Set(['start','end','turn_end','interrupt','speech_started','speech_stopped']);
-  let animationId = 0, toastTimer = 0, lastActivity = 0;
+  let debugFrame = null, followFeed = false, toastTimer = 0, lastActivity = 0;
   const now = () => performance.now();
   const playback = createPlayback();
   const socketClock = socketDeadlines();
@@ -68,7 +68,8 @@
       element('span', 'event-type', short(type, 48)), element('span', 'event-body', short(body)));
     $('feed').append(row);
     while ($('feed').children.length > LIMIT.logs) $('feed').firstChild.remove();
-    $('feed').scrollTop = $('feed').scrollHeight;
+    followFeed = true;
+    scheduleDebugPaint();
     text('count', $('feed').children.length);
     prependRecent(at, direction, short(type, 48), short(body, 180));
   }
@@ -912,8 +913,35 @@
     state.panY = viewport.clientHeight / 2 - (viewport.clientHeight / 2 - state.panY) * next / old;
     state.zoom = next; graphTransform();
   }
+  // Keep all rows and counters synchronous, but don't force layout in the
+  // socket handler. The timeline and graph need at most one visible paint.
+  function debugVisible() {
+    return state.view === 'debug' && !document.hidden && !state.disposed;
+  }
+  function scrollFeed() {
+    if (!followFeed || !debugVisible()) return;
+    followFeed = false;
+    const feed = $('feed');
+    feed.scrollTop = feed.scrollHeight;
+  }
+  function scheduleDebugPaint() {
+    if (debugFrame || (!followFeed && !state.particles.length) || !debugVisible()) return;
+    const ticket = {};
+    debugFrame = ticket;
+    ticket.id = requestAnimationFrame(timestamp => {
+      if (debugFrame !== ticket) return;
+      debugFrame = null;
+      if (!debugVisible()) return;
+      scrollFeed();
+      if (state.particles.length) animate(timestamp);
+    });
+  }
   function clearParticles() {
-    cancelAnimationFrame(animationId); animationId = 0; state.particles.length = 0;
+    if (debugFrame) cancelAnimationFrame(debugFrame.id);
+    debugFrame = null;
+    // A visible view can retire the animation without losing its last scroll.
+    scrollFeed();
+    state.particles.length = 0;
     $('flow-particles').replaceChildren();
     for (const node of state.nodes) node.element?.classList.remove('observed');
   }
@@ -929,10 +957,9 @@
       const node = svg('circle', { r: 2.8, class: 'flow-particle' }); $('flow-particles').append(node);
       state.particles.push({ node, edge: edges[index], started: now() + index * 45 });
     }
-    if (!animationId && state.particles.length) animationId = requestAnimationFrame(animate);
+    scheduleDebugPaint();
   }
   function animate(timestamp) {
-    animationId = 0;
     if (!state.motion || reducedMotion.matches || document.hidden) { clearParticles(); return; }
     state.particles = state.particles.filter(particle => {
       const progress = (timestamp - particle.started) / 750;
@@ -945,7 +972,7 @@
     });
     if (!state.particles.length || timestamp - lastActivity > 900)
       for (const node of state.nodes) node.element.classList.remove('observed');
-    if (state.particles.length) animationId = requestAnimationFrame(animate);
+    scheduleDebugPaint();
   }
 
   function renderRuntime(runtime) {
@@ -1784,7 +1811,7 @@
     $('workspace-tab').classList.toggle('active', target === 'overview'); $('debug-tab').classList.toggle('active', target === 'debug');
     text('view-title', target === 'overview' ? '运行大盘' : '流程调试');
     if (target === 'overview') { clearParticles(); buildScene(); fitScene(false); layoutTaskConnections(); }
-    else { stopScene(); topology(state.runtime?.pipeline?.stages || []); fitGraph(); }
+    else { stopScene(); topology(state.runtime?.pipeline?.stages || []); fitGraph(); scheduleDebugPaint(); }
     if (previous !== null && previous !== target)
       $(target === 'overview' ? 'workspace-tab' : 'debug-tab').focus({ preventScroll: true });
   }
@@ -1860,7 +1887,7 @@
     $('barge-in').replaceChildren(document.createTextNode('自动打断：' + (state.bargeInDisabled ? '关闭' : '开启') + ' '), element('span', 'mono', 'ENERGY'));
     if (state.bargeInDisabled) log('LOCAL', 'barge-in', '自动打断已停用；手动中断仍可用。', 'system');
   };
-  $('clear').onclick = () => { $('feed').replaceChildren(); clearRecent(); text('count', '0'); toast('时间线与详情记录已清空，会话计数保持不变'); };
+  $('clear').onclick = () => { followFeed = false; $('feed').replaceChildren(); clearRecent(); text('count', '0'); toast('时间线与详情记录已清空，会话计数保持不变'); };
   $('refresh-runtime').onclick = refreshSoon;
   $('token').onchange = () => {
     activityPoll.stop();
@@ -2026,12 +2053,12 @@
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); cancelMedia(); }
-    else { refreshSoon(); refreshActivity(); state.pending.expire(); clientMetrics(); startScene(); }
+    else { refreshSoon(); refreshActivity(); state.pending.expire(); clientMetrics(); startScene(); scheduleDebugPaint(); }
     document.body.classList.toggle('motion-stopped', document.hidden || !state.motion || reducedMotion.matches);
   });
   window.addEventListener('pagehide', () => { state.disposed = true; runtimePoll.stop(); activityPoll.stop(); clearParticles(); stopScene(); disconnect(); clearTimeout(toastTimer); });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) { state.disposed = false; refreshSoon(); refreshActivity(); startScene(); }
+    if (event.persisted) { state.disposed = false; refreshSoon(); refreshActivity(); startScene(); scheduleDebugPaint(); }
   });
   clearRecent(); topology([]); buildScene(); applyView(location.hash === '#debug' ? 'debug' : 'overview'); setMotion(); controls(); refreshSoon();
 })();
