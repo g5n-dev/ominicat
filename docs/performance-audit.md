@@ -6590,6 +6590,106 @@ python3 scripts/paired_workload.py reports/local/evidence-wire.json --base repor
 python3 scripts/paired_workload.py reports/performance-audit/evidence-wire-2027-01-02/paired.json
 ```
 
+## The entry to a direct pipeline
+
+The [previous construction trial](#pipeline-construction) left an array of references to direct stages in place after a one-stage slowdown in a pilot. A synchronous call always enters at the head. Session resumption by index uses the processor snapshot. The builder starts empty and grows an array from eight slots. That leaves room for the five-stage voice example without growing on the last append. It copies partial snapshots and freezes full arrays in place. The next append always moves to a larger array. A nonempty pipeline binds its immutable successor chain once, at the first direct call, under the private snapshot monitor. Only the head is published. Each processor still has its own scoped invocation, which drops its thread, next stage and output in `finally`. Session-only pipelines skip binding. Four callers race first use at each length from zero through 65 after the builder has already grown and gained an asynchronous stage.
+
+`PipelineBuildProbe` starts with fixed stages and a fresh builder. `build` includes assembly, `mixed` ends with an asynchronous stage, `first` includes one direct call, and `steady` reuses the pipeline. The number is the stage count. Each dispatch checks stage order, identity and a single terminal delivery. Mixed pipelines reject direct input before entering a processor. The lifecycle tests cover nested and overlapping calls, filtering, multiple outputs, thread confinement and sink retirement after success and failure.
+
+Baseline `3dd6f8c` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/route-build-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `build-1` | 24.14 [23.82–24.60] | 9.42 [9.29–9.60] | 2.56× [2.53–2.61] | 200.00 → 120.00 |
+| `build-4` | 47.21 [46.72–47.56] | 34.60 [30.51–39.78] | 1.37× [1.31–1.44] | 288.00 → 128.00 |
+| `build-16` | 196.02 [193.38–200.01] | 132.39 [130.47–133.84] | 1.48× [1.46–1.49] | 856.00 → 176.00 |
+| `build-64` | 961.91 [906.68–997.30] | 733.05 [729.72–735.01] | 1.31× [1.24–1.35] | 3072.01 → 592.01 |
+| `mixed-4` | 57.39 [56.57–57.80] | 30.66 [26.37–36.67] | 1.88× [1.69–1.99] | 160.00 → 128.00 |
+| `mixed-64` | 735.05 [724.78–742.56] | 662.42 [656.07–666.21] | 1.11× [1.11–1.11] | 1264.01 → 592.01 |
+| `first-4` | 64.17 [59.89–73.13] | 53.86 [53.52–54.15] | 1.19× [1.11–1.34] | 384.00 → 320.00 |
+| `first-64` | 1200.65 [1139.29–1223.63] | 1082.34 [1074.87–1094.79] | 1.11× [1.09–1.12] | 4608.01 → 3664.01 |
+| `steady-1` | 6.58 [4.35–14.92] | 4.43 [3.08–11.13] | 1.47× [1.42–1.51] | 0.00 → 0.00 |
+| `steady-4` | 13.21 [13.10–13.26] | 13.05 [12.92–13.15] | 1.01× [1.00–1.02] | 96.00 → 96.00 |
+| `steady-16` | 53.61 [53.18–54.87] | 52.81 [52.28–53.33] | 1.02× [1.01–1.03] | 384.00 → 384.00 |
+
+Four-stage construction saved 160 bytes and measured 1.37× [1.31–1.44]. Including the first dispatch saved 64 bytes and measured 1.19× [1.11–1.34]. At 64 stages, assembly fell from 3072 to 592 B/op. The identity scan is still linear per append and `Builder.add` remains the leading sampled CPU leaf. In a pilot a smaller initial array penalized the five-stage build. Moving retirement into the invocation helped a forwarding loop but slowed the media controls on newer JDKs. The implementation retains the existing invocation scope.
+
+The [additional sizes](../reports/performance-audit/route-sizes-2027-01-02/paired.json) cover empty pipelines, builds between growth points and a five-stage chain in 144 additional forks. They use the same settings and artifacts.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `build-0` | 7.17 [7.11–7.41] | 3.78 [3.71–3.80] | 1.89× [1.87–1.94] | 104.00 → 48.00 |
+| `build-3` | 37.84 [37.67–37.96] | 31.67 [28.46–35.63] | 1.20× [1.10–1.31] | 264.00 → 128.00 |
+| `build-5` | 56.55 [54.00–66.19] | 50.39 [49.95–50.90] | 1.12× [1.07–1.19] | 328.00 → 136.00 |
+| `build-9` | 92.09 [91.18–93.67] | 87.23 [80.81–91.02] | 1.06× [1.04–1.08] | 456.00 → 232.00 |
+| `build-33` | 454.88 [452.16–457.28] | 320.90 [319.73–322.01] | 1.42× [1.41–1.42] | 1560.01 → 744.00 |
+| `build-63` | 934.46 [903.51–992.85] | 722.78 [720.97–724.53] | 1.29× [1.25–1.31] | 3048.01 → 864.01 |
+| `mixed-5` | 63.06 [61.70–65.67] | 43.76 [39.06–46.42] | 1.45× [1.35–1.56] | 168.00 → 136.00 |
+| `first-0` | 9.23 [9.07–9.35] | 6.09 [6.08–6.10] | 1.51× [1.51–1.52] | 104.00 → 48.00 |
+| `first-1` | 31.10 [30.87–31.38] | 24.85 [24.82–24.87] | 1.25× [1.25–1.26] | 200.00 → 144.00 |
+| `first-5` | 82.54 [71.81–130.39] | 65.64 [65.35–65.87] | 1.26× [1.10–1.55] | 448.00 → 376.00 |
+| `steady-0` | 1.99 [1.99–1.99] | 2.10 [2.09–2.10] | 0.95× [0.95–0.95] | 0.00 → 0.00 |
+| `steady-5` | 16.72 [16.59–16.84] | 16.73 [16.34–17.05] | 1.00× [0.99–1.01] | 120.00 → 120.00 |
+
+The [longer warmup](../reports/performance-audit/route-steady-2027-01-02/paired.json) uses the same JARs for 36 additional forks with 16 × 500 ms warmup. The five measurement intervals remain 500 ms each.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `steady-1` | 4.42 [4.08–4.67] | 3.09 [3.08–3.10] | 1.43× [1.38–1.47] | 0.00 → 0.00 |
+| `steady-4` | 13.25 [13.19–13.40] | 13.09 [12.96–13.22] | 1.01× [1.01–1.02] | 96.00 → 96.00 |
+| `steady-16` | 53.80 [53.43–54.36] | 53.00 [52.68–53.22] | 1.01× [1.01–1.02] | 384.00 → 384.00 |
+
+The [public paths](../reports/performance-audit/route-direct-2027-01-02/paired.json) reuse the seven `DirectStateProbe` cases through `SessionRoutingProbe`. They check stage-specific arithmetic, envelope fields or media identity. All but `raw-session-4` use direct calls. The latter includes a single outstanding request and the worker handoff. These 84 additional forks use the original warmup and a sixth interval archived separately because worker shutdown can affect allocation counters.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `raw-direct-1` | 14.40 [14.25–14.54] | 13.77 [13.73–13.85] | 1.05× [1.04–1.05] | 88.00 → 88.00 |
+| `raw-direct-4` | 30.81 [30.59–30.97] | 30.13 [29.94–30.52] | 1.02× [1.02–1.03] | 256.00 → 256.00 |
+| `raw-direct-16` | 95.00 [94.87–95.23] | 94.63 [94.31–95.01] | 1.00× [1.00–1.01] | 928.00 → 928.00 |
+| `envelope-direct-4` | 242.60 [233.36–252.06] | 242.07 [229.29–256.86] | 1.00× [0.99–1.03] | 952.00 → 956.00 |
+| `raw-session-4` | 6460.38 [6308.08–6619.68] | 6617.28 [6462.30–6751.90] | 0.98× [0.95–1.01] | 296.10 → 296.10 |
+| `audio-direct-4` | 25.51 [25.25–25.72] | 25.41 [25.09–25.70] | 1.00× [0.99–1.02] | 96.00 → 96.00 |
+| `image-direct-4` | 25.66 [25.40–25.92] | 25.19 [25.02–25.39] | 1.02× [1.01–1.03] | 96.00 → 96.00 |
+
+The empty chain built faster, but forwarding on an existing empty chain cost 1.99 → 2.10 ns. The five-stage mixed build measured 1.45× [1.35–1.56], with steady synchronous reuse at 1.00×. With longer warmup a single forwarding stage measured 1.43×. Creating and checking a number at each stage limited that gain to 1.05×. Envelope allocation averaged four bytes higher. The session control took 6.46 → 6.62 µs and its block ratios spanned 0.95–1.01. The measurements include the worker handoff, with no direct route built on either timed dispatch path for this session case.
+
+The [session control](../reports/performance-audit/route-build-2027-01-02/setup.json) builds a new four-stage pipeline and opens a session. Each of 12 additional JVMs performs 300 warmups and five groups of 100 measurements. `callerBytes` counts only caller allocation through open. `openNs` covers build and open. `joinedNs` extends through the request, finish, output and cleanup checks and worker join. Times are converted to µs. Ranges cover six JVM means or three block ratios.
+
+| Metric | A | B | A/B |
+| --- | ---: | ---: | ---: |
+| `callerBytes` | 1296.00 [1296.00–1296.00] | 1120.00 [1120.00–1120.00] | 1.16 [1.16–1.16] |
+| `openNs` | 32.16 [30.66–33.13] | 31.71 [30.22–32.57] | 1.01 [0.98–1.07] |
+| `joinedNs` | 63.31 [61.27–65.13] | 63.81 [60.36–65.44] | 0.99 [0.97–1.04] |
+
+Caller allocation through open fell from 1296 to 1120 bytes. The full session took 63.31 → 63.81 µs with overlapping ranges. The saved construction work is small alongside worker startup, handoff and cleanup.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `build-64` | A | `Pipeline$Builder.add` (172) | `Pipeline$DirectStage` | 49 | 38.35 |
+| `build-64` | B | `Pipeline$Builder.add` (225) | `Processor[]` | 14 | 14.16 |
+| `raw-direct-4` | A | `DirectStateProbe$Harness.acceptOutput` (208) | `Pipeline$DirectInvocation` | 124 | 84.88 |
+| `raw-direct-4` | B | `DirectStateProbe$Harness.acceptOutput` (215) | `DirectStateProbe$Value` | 127 | 85.85 |
+
+Build and run all controls on Java 17.
+
+```sh
+git worktree add --detach reports/local/builder-base 3dd6f8cb3cf868ce9d9557f5af64554103f00c8f
+(cd reports/local/builder-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/builder.json --base reports/local/builder-base --collect builder
+python3 scripts/paired_workload.py reports/performance-audit/route-build-2027-01-02/paired.json
+python3 scripts/paired_workload.py reports/local/builder-sizes.json --base reports/local/builder-base --collect builder-sizes
+python3 scripts/paired_workload.py reports/local/builder-steady.json --base reports/local/builder-base --collect builder-steady
+python3 scripts/paired_workload.py reports/local/direct-route.json --base reports/local/builder-base --collect direct-route
+python3 scripts/paired_session_setup.py reports/local/route-setup.json --paired reports/local/builder.json --base reports/local/builder-base
+python3 scripts/paired_workload.py reports/performance-audit/route-sizes-2027-01-02/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/route-steady-2027-01-02/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/route-direct-2027-01-02/paired.json
+python3 scripts/paired_session_setup.py reports/performance-audit/route-build-2027-01-02/setup.json --paired reports/performance-audit/route-build-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

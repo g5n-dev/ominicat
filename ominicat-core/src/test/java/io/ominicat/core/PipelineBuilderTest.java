@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -37,6 +39,39 @@ class PipelineBuilderTest {
         assertEquals(64, order.size());
         for (int i = 0; i < order.size(); i++) assertEquals(i, order.get(i));
         assertEquals(List.of(INPUT), values);
+    }
+
+    @Test void appendedStagesCannotChangeEarlierSnapshotsDuringConcurrentFirstUse() throws Exception {
+        var builder = Pipeline.builder();
+        var snapshots = new ArrayList<Pipeline>();
+        for (int i = 0; i <= 65; i++) {
+            snapshots.add(builder.build());
+            int index = i;
+            builder.add((input, next) -> {
+                assertEquals(Integer.toString(index), ((Frame.Text) input).text());
+                next.accept(new Frame.Text(Integer.toString(index + 1)));
+            });
+        }
+        builder.add((AsyncProcessor) (input, next) -> next.complete());
+        assertThrows(IllegalStateException.class, () -> builder.build().process(INPUT, ignored -> fail()));
+
+        // Cross both exact and partial array sizes. Use only stateless stages.
+        var together = new CyclicBarrier(4);
+        try (var pool = WorkerThreads.executor("builder-read-", 4)) {
+            var checks = new ArrayList<Future<?>>();
+            for (int caller = 0; caller < 4; caller++) {
+                checks.add(pool.submit(() -> {
+                    for (int size = 0; size < snapshots.size(); size++) {
+                        var values = new ArrayList<Frame>();
+                        together.await(5, SECONDS);
+                        snapshots.get(size).process(new Frame.Text("0"), values::add);
+                        assertEquals(List.of(new Frame.Text(Integer.toString(size))), values);
+                    }
+                    return null;
+                }));
+            }
+            for (var check : checks) check.get(7, SECONDS);
+        }
     }
 
     @Test void appendingAnAsyncStageChangesOnlySubsequentBuilds() throws Exception {

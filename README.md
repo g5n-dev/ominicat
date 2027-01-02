@@ -225,7 +225,7 @@ The inline cell summaries are **66.34 / 1,122.60 ns/op** and **368 / 1,624 B/op*
 
 ### Paired evidence for a structural improvement
 
-The direct path now binds immutable processor/successor references when building a pipeline. Each stage invocation creates one fresh guarded object containing its owner, successor and output; `finally` detaches all three references. Filtering, ordered fan-out, nested calls and wrong-thread/retired-handle rejection remain checked. Session/async dispatch and generation fencing retain their original source.
+The 2026 direct-path experiment bound immutable processor and successor references at construction time. Each stage invocation creates one fresh guarded object containing its owner, successor and output; `finally` detaches all three references. Filtering, ordered fan-out, nested calls and wrong-thread/retired-handle rejection remain checked. That experiment left session and asynchronous dispatch and generation fences unchanged.
 
 [![Source-bound direct plan and invocation lifetime](docs/assets/previews/direct-state-final-structure.png)](reports/performance-audit/direct-state-2026-11-02/structure.svg)
 
@@ -235,14 +235,16 @@ One Ubuntu 24.04 / Java 17 job compared two actual core JARs through the same pr
 
 Read these units within their fixture: `ns/op` is timed work per operation; `B/op` is normalized allocation, not retained memory. Lower is better for both. Paired `C/B` divides the candidate block mean by the baseline block mean; percentage reductions use `100 × (1 − mean block ratio)`, averaging the three paired block ratios. The observed fork/block ranges are not confidence intervals. One request in flight does not measure saturated capacity. [Metric definitions and timing boundaries](docs/performance.md).
 
-The tradeoff is explicit: building a four-stage pipeline costs about **136 B** more per pipeline; build-plus-first-call costs about **32 B** more in its separate warmed-JVM probe. Non-async session-only pipelines also pay for the plan; async pipelines skip its nodes. [Complete source changes, initialization costs, CPU/allocation/GC profiles and the two rejected prototypes](reports/performance-audit/direct-state-2026-11-02/README.md). The measurements do not establish production capacity or a universal framework ranking.
+That revision added about **136 B** per four-stage build and **32 B** per build including first use in separate warmed-JVM probes. Synchronous pipelines used only for sessions also incurred that setup cost. [Complete source changes, initialization costs, CPU/allocation/GC profiles and the two rejected prototypes](reports/performance-audit/direct-state-2026-11-02/README.md). The measurements do not establish production capacity or a universal framework ranking.
+
+The [current implementation](docs/performance-audit.md#the-entry-to-a-direct-pipeline) binds successors on the first direct call. Session-only pipelines skip this step. In a separate local Java 17 comparison, four-stage construction dropped from **288 to 128 B/op**. The full session including worker exit showed no clear timing change.
 
 <details>
 <summary>OminiCat's direct and queued execution paths</summary>
 
 [![Direct synchronous calls and queued session execution with asynchronous re-entry](docs/assets/previews/execution-path.png)](docs/assets/execution-path.svg)
 
-[Pipeline](ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) prebinds direct successors and allocates fresh scoped invocations; envelope adapters retain their own guards and derivation work. [PipelineSession](ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) uses a lock and FIFO. Direct embedding omits session scheduling and leaves serialization/cleanup to the caller. Media constructors make defensive copies; transport JSON/Base64 has separate costs.
+[Pipeline](ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) binds direct successors on demand and allocates fresh scoped invocations. Envelope adapters retain their own guards and derivation work. [PipelineSession](ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) uses a lock and FIFO. Direct embedding omits session scheduling and leaves serialization/cleanup to the caller. Media constructors make defensive copies; transport JSON/Base64 has separate costs.
 
 In the container, processor work runs on session workers. JSON decoding and connection assembly remain on Netty's I/O callbacks. The published Java 17 runs use platform workers; they do not measure a virtual-thread speedup.
 

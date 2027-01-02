@@ -23,7 +23,8 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class PipelineBuildProbe implements FrameSink {
     @Param({"build-1", "build-4", "build-16", "build-64", "mixed-4", "mixed-64", "first-4", "first-64",
-            "steady-1", "steady-4", "steady-16"})
+            "steady-1", "steady-4", "steady-16", "build-0", "build-3", "build-5", "build-9", "build-33",
+            "build-63", "mixed-5", "first-0", "first-1", "first-5", "steady-0", "steady-5"})
     public String scenario;
 
     private final Frame source = new Frame.Text("synthetic-build");

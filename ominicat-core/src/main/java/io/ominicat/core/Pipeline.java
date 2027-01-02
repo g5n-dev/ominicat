@@ -1,7 +1,6 @@
 package io.ominicat.core;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -14,21 +13,12 @@ import java.util.function.BooleanSupplier;
 public final class Pipeline {
     private final Processor[] processors;
     private final boolean hasAsync;
-    private final DirectStage[] directStages;
+    private volatile DirectStage firstDirect;
     private final AtomicBoolean claimed = new AtomicBoolean();
 
-    private Pipeline(List<Processor> processors, boolean hasAsync) {
-        this.processors = processors.toArray(Processor[]::new);
+    private Pipeline(Processor[] processors, boolean hasAsync) {
+        this.processors = processors;
         this.hasAsync = hasAsync;
-        // Prebind only immutable topology; request state always belongs to a fresh invocation.
-        this.directStages = hasAsync ? null : new DirectStage[this.processors.length];
-        if (directStages != null) {
-            DirectStage next = null;
-            for (int index = this.processors.length - 1; index >= 0; index--) {
-                next = new DirectStage(this.processors[index], next);
-                directStages[index] = next;
-            }
-        }
     }
 
     /** Begin building a processor chain. An empty chain passes frames through unchanged. */
@@ -42,7 +32,7 @@ public final class Pipeline {
     public void process(Frame frame, FrameSink output) throws Exception {
         if (claimed.get()) throw new IllegalStateException("pipeline is owned by a session");
         if (hasAsync) throw new IllegalStateException("AsyncProcessor requires Pipeline.openSession");
-        dispatch(0, Objects.requireNonNull(frame, "frame"), Objects.requireNonNull(output, "output"));
+        dispatch(Objects.requireNonNull(frame, "frame"), Objects.requireNonNull(output, "output"));
     }
 
     /** Open the only session this pipeline can own; the session closes all stages. */
@@ -59,15 +49,39 @@ public final class Pipeline {
         return this;
     }
 
-    void dispatch(int index, Frame frame, FrameSink output) throws Exception {
-        if (index == processors.length) output.accept(frame);
-        else directStages[index].invoke(frame, output);
+    private void dispatch(Frame frame, FrameSink output) throws Exception {
+        DirectStage first = firstDirect;
+        if (first == null) {
+            if (processors.length == 0) {
+                output.accept(frame);
+                return;
+            }
+            first = bindDirect();
+        }
+        first.invoke(frame, output);
+    }
+
+    // Sessions never need a direct route. Concurrent stateless calls can share
+    // one immutable topology. Nothing belonging to an invocation is cached.
+    private DirectStage bindDirect() {
+        synchronized (processors) {
+            if (firstDirect == null) firstDirect = DirectStage.bind(processors);
+            return firstDirect;
+        }
     }
 
     /** Privately owned topology, shared without storing any per-call cursor, output or thread. */
     private static final class DirectStage {
         private final Processor processor;
         private final DirectStage next;
+
+        static DirectStage bind(Processor[] processors) {
+            DirectStage next = null;
+            for (int i = processors.length - 1; i >= 0; i--) {
+                next = new DirectStage(processors[i], next);
+            }
+            return next;
+        }
 
         DirectStage(Processor processor, DirectStage next) {
             this.processor = processor;
@@ -197,22 +211,30 @@ public final class Pipeline {
 
     /** Mutable builder; each build takes a snapshot of the current stage list. */
     public static final class Builder {
-        private final List<Processor> processors = new ArrayList<>();
+        private static final Processor[] EMPTY = new Processor[0];
+        private Processor[] processors = EMPTY;
+        private int size;
         private boolean hasAsync;
         private Builder() { }
         /** Append a privately owned processor; duplicate identities in a chain are rejected. */
         public Builder add(Processor processor) {
             Objects.requireNonNull(processor, "processor");
-            for (int i = 0; i < processors.size(); i++) {
-                if (processors.get(i) == processor) {
+            for (int i = 0; i < size; i++) {
+                if (processors[i] == processor) {
                     throw new IllegalArgumentException("each pipeline stage must own a distinct processor instance");
                 }
             }
-            processors.add(processor);
+            if (size == processors.length) {
+                processors = size == 0 ? new Processor[8] : Arrays.copyOf(processors, Math.multiplyExact(size, 2));
+            }
+            processors[size++] = processor;
             if (processor instanceof AsyncProcessor) hasAsync = true;
             return this;
         }
         /** Construct the chain. */
-        public Pipeline build() { return new Pipeline(processors, hasAsync); }
+        public Pipeline build() {
+            // Append only. A full array must be copied on the next addition.
+            return new Pipeline(size == processors.length ? processors : Arrays.copyOf(processors, size), hasAsync);
+        }
     }
 }

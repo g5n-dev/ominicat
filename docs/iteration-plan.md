@@ -881,6 +881,10 @@ Java 17 passed 991 tests under coverage and SBOM with 512 seeds. Java 21 and 25 
 
 [Repeated evidence](performance-audit.md#repeated-evidence-in-one-report) is scoped to one output message. The one-byte Chinese overrun measured 10.84×. Across 172032 WebSocket exchanges, 64 overlapping rules measured 2.17× through the returned boundary. Separate matches measured 1.03× [0.97–1.09]. A final-item mismatch was 1.5% slower to encode. Late rejection still reserves the destination buffer. Java 17 passed 998 tests under coverage and SBOM with 512 seeds. Java 21 and 25 passed 202 and 202 targeted tests. Each JDK checked 32768 seeded reports at the exact byte limit and one byte below.
 
+## The entry to a direct pipeline
+
+[Direct entry](performance-audit.md#the-entry-to-a-direct-pipeline) defers binding until a nonempty pipeline receives a direct call. Four-stage construction measured 1.37× [1.31–1.44] at 288 → 128 B/op. Building and dispatching once measured 1.19× [1.11–1.34]. Opening a session saved 176 bytes on the caller, with no clear change through worker exit. Java 17 passed 999 tests with coverage, SBOM and 512 seeds. Java 21 and 25 passed 220 and 220 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

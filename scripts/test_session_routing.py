@@ -180,6 +180,36 @@ class SessionRoutingEvidenceTest(unittest.TestCase):
             with self.assertRaises(ValueError), redirect_stdout(StringIO()):
                 owner.summarize(modified, paired)
 
+    def test_direct_route_uses_the_same_deployments_for_build_setup_and_invocation(self):
+        import paired_session_setup as setup
+        audit = workload.ROOT / 'reports/performance-audit'
+        folder = audit / 'route-build-2027-01-02'
+        built = setup.read(folder / 'paired.json')
+        repeat = setup.read(audit / 'route-steady-2027-01-02/paired.json')
+        sizes = setup.read(audit / 'route-sizes-2027-01-02/paired.json')
+        routes = setup.read(audit / 'route-direct-2027-01-02/paired.json')
+        for name, data in (('builder', built), ('builder-steady', repeat),
+                           ('builder-sizes', sizes), ('direct-route', routes)):
+            self.assertEqual(name, data['workload'])
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            for key in ('host', 'heap'):
+                self.assertEqual(built[key], data[key])
+            self.assertEqual(built['hashes']['probe'], data['hashes']['probe'])
+            for side in ('A', 'B'):
+                base = built['hashes']['variants'][side]
+                current = data['hashes']['variants'][side]
+                self.assertEqual(base['jar'], current['jar'])
+                self.assertLessEqual(base['sources'].items(), current['sources'].items())
+        self.assertEqual(built['hashes'], repeat['hashes'])
+        self.assertEqual(built['hashes'], sizes['hashes'])
+        self.assertEqual(7, len(workload.WORKLOADS['direct-route']['scenarios']))
+        record = setup.read(folder / 'setup.json')
+        with redirect_stdout(StringIO()):
+            setup.summarize(record, built)
+        with self.assertRaises(ValueError):
+            setup.summarize(record, routes)
+
     def test_setup_rejects_a_different_construction_revision(self):
         import paired_session_setup as setup
         audit = workload.ROOT / 'reports/performance-audit'
