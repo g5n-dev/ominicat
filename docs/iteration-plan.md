@@ -831,6 +831,12 @@ Java 17 passed 943 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 [Short transcripts](performance-audit.md#reading-short-transcripts) use three exact layouts with full codec fallback. In 144 JMH forks the five matching cases were 3.12–4.60× faster. Checking the final field reduced the extra-field penalty from 22.8% to 3.4%. Across 983040 local socket exchanges, allocation fell by about 2 KiB each. The long back-to-back run rose from 60.77 to 61.61 µs per exchange. Keep both socket schedules and monitor the first-reply P99 when sharing these checks with audio. Java 17 coverage and SBOM passed 951 tests with 512 stress seeds. Java 21 and 25 passed 167 and 38 focused tests.
 
+## Checking a live callback for cancellation
+
+[Live cancellation checks](performance-audit.md#checking-a-live-callback-for-cancellation) reuse the generation fence. For 512 frames checked before each emission, the session worker measured 1.18× [1.17–1.19] and the external caller 1.50× [1.40–1.66]. The largest increase in mean time was 0.4% for callback-512.
+
+Java 17 coverage and SBOM verification passed 951 tests with 512 stress seeds. Java 21 and 25 passed 181 and 181 targeted checks. With `-Dominicat.stress.seeds=32768`, `AsyncRaceStressTest` also exercised 33554432 operations per runtime across bare and enveloped input.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

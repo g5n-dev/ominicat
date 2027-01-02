@@ -552,6 +552,20 @@ class PairedWorkloadTest(unittest.TestCase):
         self.assertEqual({workload.BODY + 'ChatFactory.java', workload.BODY + 'ChatDelta.java'},
                          {key for key in sources[0] if sources[0][key] != sources[1][key]})
 
+    def test_active_cancellation_checks_include_controls(self):
+        path = workload.ROOT / 'reports/performance-audit/live-cancellation-2027-01-02/paired.json'
+        data = workload.parse_json('poll', workload.privacy_check('poll', path.read_bytes()))
+        self.assertEqual('live-cancellation', data['workload'])
+        with redirect_stdout(StringIO()):
+            workload.summarize(data)
+        cases = data['rows'][0]['cases']
+        for source in ('worker', 'callback'):
+            self.assertIn('checked-' + source + '-512', cases)
+            self.assertIn(source + '-512', cases)
+        del cases['callback-512']
+        with self.assertRaises(ValueError):
+            workload.summarize(data)
+
     def test_session_fifo_bursts_and_admission_use_the_same_revisions(self):
         import session_admission as admission
         folder = workload.ROOT / 'reports/performance-audit/queue-cursor-2027-01-02'

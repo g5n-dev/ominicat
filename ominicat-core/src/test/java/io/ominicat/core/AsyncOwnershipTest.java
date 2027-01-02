@@ -83,7 +83,7 @@ class AsyncOwnershipTest {
         }
     }
 
-    @Test void lateCallbacksDoNotWaitForTheNextTurnsSessionLock() throws Exception {
+    @Test void cancellationChecksAndRetiredCallbacksDoNotWaitForAnUnrelatedLockHolder() throws Exception {
         var stage = new Stage();
         try (var session = open(stage, 2); var caller = WorkerThreads.executor("late-callback-", 1)) {
             var completed = stage.register(session);
@@ -100,6 +100,7 @@ class AsyncOwnershipTest {
                 caller.submit(() -> {
                     assertFalse(completed.isCancelled());
                     assertTrue(cancelled.isCancelled());
+                    assertFalse(current.isCancelled());
                     for (var handle : List.of(completed, cancelled, current)) {
                         assertThrows(IllegalStateException.class, () -> handle.onCancel(() -> fail()));
                     }

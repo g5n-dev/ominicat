@@ -5540,6 +5540,41 @@ python3 scripts/paired_workload.py reports/performance-audit/transcript-read-202
 python3 scripts/paired_transport.py reports/performance-audit/turn-decoding-2027-01-02/paired.json
 ```
 
+## 查询活跃回调是否已取消
+
+打断、失败或关闭先递增可见的代际编号，再移除活跃句柄。`isCancelled()` 读到活跃状态且代际一致时可以直接返回假。代际不一致时加锁确认最终状态。已正常完成的操作保持完成状态。每次发出帧仍须在会话锁内复查。旧实现无法在无关调用方持锁时回答活跃状态查询。`AsyncOwnershipTest` 在持锁时核对活跃、已取消和正常完成的操作。
+
+`SessionQueueProbe` 每个会话同一时刻只执行一次突发发送。每次进入真实异步阶段一次，由会话工作线程或外部基准调用线程提交指定数量的续接帧。`checked-` 组每次发送前查询取消状态，两组对照直接发送相同的 512 帧。所有组都核对帧对象、阶段、顺序、完成情况和最终会话计数。打断可能紧随查询发生，后续操作仍需自行核对有效性。
+
+基线 `ef42e4f`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/live-cancellation-2027-01-02/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `checked-worker-1` | 6310.61 [6230.92–6398.96] | 6255.42 [6187.01–6409.63] | 1.01× [1.00–1.03] | 100.08 → 84.08 |
+| `checked-worker-16` | 6947.31 [6690.28–7042.00] | 6389.31 [6320.33–6443.92] | 1.09× [1.07–1.11] | 96.09 → 104.08 |
+| `checked-worker-512` | 37427.10 [37238.05–37821.50] | 31712.16 [31475.09–32110.57] | 1.18× [1.17–1.19] | 104.44 → 104.38 |
+| `checked-callback-1` | 12840.69 [12303.71–13848.04] | 12658.11 [11948.41–12887.62] | 1.01× [0.97–1.05] | 112.16 → 120.16 |
+| `checked-callback-512` | 69236.72 [63716.45–85564.74] | 46212.39 [44343.65–47942.12] | 1.50× [1.40–1.66] | 3390.59 → 1028.52 |
+| `worker-512` | 31723.34 [31278.95–32589.64] | 31505.61 [31305.62–31775.25] | 1.01× [1.00–1.01] | 104.38 → 104.38 |
+| `callback-512` | 45595.44 [44227.83–47499.71] | 45763.27 [44479.33–47196.31] | 1.00× [0.99–1.00] | 1236.97 → 1134.61 |
+
+工作线程每帧查询一次时，1、16 和 512 帧分别测得 1.01× [1.00–1.03]、1.09× [1.07–1.11] 和 1.18× [1.17–1.19]。外部线程的 1 和 512 帧分别测得 1.01× [0.97–1.05] 和 1.50× [1.40–1.66]，后者分配量为 3391 → 1029 B/op。两组 512 帧对照依次测得 1.01× [1.00–1.01] 和 1.00× [0.99–1.00]。比值针对整个突发过程，计时循环内没有实际打断。平均耗时增幅最大的是 callback-512，增加 0.4%。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `checked-worker-512` | A | `SessionQueue.add` (42) | `ConcurrentHashMap$Node[]` | 1 | 1.55 |
+| `checked-worker-512` | B | `PipelineSession$Handle.tryEmit` (37) | `ConcurrentHashMap$Node[]` | 1 | 1.49 |
+
+```sh
+git worktree add --detach reports/local/live-cancellation-base ef42e4fb3e523e193d1cdbd2ee9efb6ced749bb5
+(cd reports/local/live-cancellation-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/live-cancellation.json --base reports/local/live-cancellation-base --collect live-cancellation
+python3 scripts/paired_workload.py reports/performance-audit/live-cancellation-2027-01-02/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。
