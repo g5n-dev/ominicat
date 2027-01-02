@@ -837,6 +837,12 @@ Java 17 passed 943 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 Java 17 coverage and SBOM verification passed 951 tests with 512 stress seeds. Java 21 and 25 passed 181 and 181 targeted checks. With `-Dominicat.stress.seeds=32768`, `AsyncRaceStressTest` also exercised 33554432 operations per runtime across bare and enveloped input.
 
+## Keeping a parked session alive
+
+[Active callbacks](performance-audit.md#keeping-a-parked-session-alive) now retain their session until completion or invalidation. The regression test with thread tracking disabled failed on both Java 21 and 25 before the fix. Both now deliver all 64 replies and release the sessions while the callbacks remain reachable. In 132 fresh JVMs, both 512-callback completion orders changed by less than 0.5%. Checked external emission of 512 frames took 46.89 → 43.02 µs.
+
+Java 17 coverage and SBOM passed 952 tests with 512 stress seeds. Java 21 and 25 passed 182 and 182 focused checks. Each of the three runtimes also passed 32768 seeds with 33554432 callback and lifecycle operations.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -449,8 +449,9 @@ public final class PipelineSession implements AutoCloseable {
             handle.previous = null;
             handle.next = null;
             size--;
-            // Publish a final outcome only after removing all strong links.
-            handle.outcome = outcome;
+            // A null activeOwner publishes the outcome and releases the last strong link.
+            handle.cancelled = outcome == Outcome.CANCELLED;
+            handle.activeOwner = null;
         }
 
         void cancelAll() {
@@ -461,7 +462,7 @@ public final class PipelineSession implements AutoCloseable {
         }
     }
 
-    private enum Outcome { ACTIVE, COMPLETED, CANCELLED }
+    private enum Outcome { COMPLETED, CANCELLED }
 
     private static final class Handle implements AsyncEmitter {
         // Provider SDKs may cache callbacks after completion. A retired callback must
@@ -471,7 +472,10 @@ public final class PipelineSession implements AutoCloseable {
         private final int nextStage;
         private Handle previous;
         private Handle next;
-        private volatile Outcome outcome = Outcome.ACTIVE;
+        // The callback can be the only external root of a parked virtual worker.
+        // Read cancelled under the lock or after observing a null activeOwner.
+        private volatile PipelineSession activeOwner;
+        private boolean cancelled;
         // Read and written only on the session worker.
         private boolean registrationOpen = true;
         private AutoCloseable cancellation;
@@ -479,17 +483,21 @@ public final class PipelineSession implements AutoCloseable {
         private Handle(WeakReference<PipelineSession> owner, long frameGeneration, int nextStage) {
             // Only this weak link is shared. A retired emitter must not retain AsyncHandles.
             this.owner = owner;
+            this.activeOwner = Objects.requireNonNull(owner.get());
             this.frameGeneration = frameGeneration;
             this.nextStage = nextStage;
         }
         @Override public boolean tryEmit(Frame frame) {
             Objects.requireNonNull(frame, "frame");
-            PipelineSession session = owner.get();
-            if (session == null) return false;
-            if (outcome != Outcome.ACTIVE) return session.reject();
+            PipelineSession session = activeOwner;
+            if (session == null) {
+                PipelineSession retired = owner.get();
+                if (retired != null) retired.reject();
+                return false;
+            }
             session.lock.lock();
             try {
-                if (outcome != Outcome.ACTIVE || frameGeneration != session.queue.generation()
+                if (activeOwner == null || frameGeneration != session.queue.generation()
                         || (session.state != State.OPEN && session.state != State.DRAINING)
                         || session.queue.isFull()) return session.reject();
                 session.enqueue(frame, nextStage);
@@ -497,22 +505,22 @@ public final class PipelineSession implements AutoCloseable {
             } finally { session.lock.unlock(); }
         }
         @Override public void complete() {
-            PipelineSession session = owner.get();
-            if (session == null || outcome != Outcome.ACTIVE) return;
+            PipelineSession session = activeOwner;
+            if (session == null) return;
             session.lock.lock();
             try {
-                if (outcome != Outcome.ACTIVE) return;
+                if (activeOwner == null) return;
                 session.operations.retire(this, Outcome.COMPLETED);
                 if (session.state == State.DRAINING && session.operations.isEmpty()) session.wakeWorker();
             } finally { session.lock.unlock(); }
         }
         @Override public void fail(Throwable failure) {
             Objects.requireNonNull(failure, "failure");
-            PipelineSession session = owner.get();
-            if (session == null || outcome != Outcome.ACTIVE) return;
+            PipelineSession session = activeOwner;
+            if (session == null) return;
             session.lock.lock();
             try {
-                if (outcome != Outcome.ACTIVE || frameGeneration != session.queue.generation()
+                if (activeOwner == null || frameGeneration != session.queue.generation()
                         || (session.state != State.OPEN && session.state != State.DRAINING)) return;
                 session.failLocked(failure);
             } finally { session.lock.unlock(); }
@@ -532,22 +540,20 @@ public final class PipelineSession implements AutoCloseable {
                 cancellationRegistered = true;
                 // Invalidation marks every live handle under this lock. A retired
                 // handle can also have an older generation after normal completion.
-                if (outcome == Outcome.CANCELLED) session.operations.deferRelease(action);
-                else if (outcome == Outcome.ACTIVE) cancellation = action;
+                if (cancelled) session.operations.deferRelease(action);
+                else if (activeOwner != null) cancellation = action;
             } finally { session.lock.unlock(); }
         }
         @Override public boolean isCancelled() {
-            Outcome observed = outcome;
-            if (observed != Outcome.ACTIVE) return observed == Outcome.CANCELLED;
-            PipelineSession session = owner.get();
-            if (session == null) return outcome == Outcome.CANCELLED;
+            PipelineSession session = activeOwner;
+            if (session == null) return cancelled;
             // Invalidation advances the volatile generation before retiring
             // any handle. A matching generation still permits a live read.
             if (session.queue.generation() == frameGeneration) return false;
             // If invalidation raced this read, wait for its outcome. A handle
             // completed before that reset must still report false.
             session.lock.lock();
-            try { return outcome == Outcome.CANCELLED; }
+            try { return cancelled; }
             finally { session.lock.unlock(); }
         }
     }
