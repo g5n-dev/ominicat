@@ -5979,6 +5979,57 @@ python3 scripts/session_storage.py "reports/local/storage-$feature.json" --java 
 python3 scripts/session_storage.py "reports/performance-audit/session-storage-2027-01-02/java$feature.json" --java "$feature"
 ```
 
+## 释放工作线程启动参数
+
+调用方可能保留已完成的会话来查询指标，也可能保留已退出的工作线程做诊断。在 `d01169b`（A）上，两者都能经虚拟线程访问原始输出接收器。Java 21 上的 `EndpointRetentionTest` 通过本机真实 WebSocket 回显、结束和正常关闭复现了这个问题。B 在线程启动时把初始任务持有的引用转入局部变量，执行期间仍强引用活动接收器，工作线程退出后这条路径随之释放。
+
+[引用计数结果](../../reports/performance-audit/session-launch-2027-01-02/retention.json)列出等待工作线程退出后，最多 30 次显式请求 GC 后仍可达的对象。60 组分别保留 64 个会话或 64 个线程，通过弱引用跟踪接收器、处理器、管线和会话。夹具固定堆为 128 MiB，分别以 `-Djdk.trackAllThreads=true` 和 `-Djdk.trackAllThreads=false` 运行。Java 17 没有虚拟工作线程，这项开关在该环境无影响。起始版本 `fbfa5b0`（O）只支持直接构建。三个运行时保留会话都会留下全部 64 个接收器和管线，单独保留线程在 Java 21 和 25 上也有相同现象。
+
+A 在 Java 17 上释放启动参数。在 Java 21 和 25 上，任一持有方式都留下全部 64 个接收器，持有线程也留下全部 64 个会话。只有直接构建留下全部 64 个管线和处理器，在线程内延迟创建可以释放二者。B 所有组都释放了接收器、处理器和管线，只剩主动保留的会话。检查只描述工作线程退出后这两条引用路径，不能据此推算日常运行的回收时间。
+
+计时存档 [build 17](../../reports/performance-audit/session-launch-2027-01-02/build17.json)、[build 21](../../reports/performance-audit/session-launch-2027-01-02/build21.json)、[build 25](../../reports/performance-audit/session-launch-2027-01-02/build25.json)、[deferred 17](../../reports/performance-audit/session-launch-2027-01-02/deferred17.json)、[deferred 21](../../reports/performance-audit/session-launch-2027-01-02/deferred21.json)、[deferred 25](../../reports/performance-audit/session-launch-2027-01-02/deferred25.json) 包含源码与 JAR 指纹。主机为 Apple M2 Pro、macOS 26.3 arm64，运行 Homebrew 17.0.21.1、21.0.13.1 和 Temurin 25.0.5.1。每个场景使用单个调用线程及 12 个独立 JVM，默认线程跟踪、固定堆 512 MiB，预热 2048 次，测量 5 组，每组 1024 个会话。计时从构建管线前开始，`build` 在调用线程创建管线，`deferred` 在工作线程创建。打开耗时及分配量只测至打开方法返回调用方，分配量不含工作线程。等待退出的耗时包含打开、单帧通过四个阶段、一次输出、逆序清理及实际等待线程退出。每个会话核对顺序和计数器。箭头比较两侧各 6 个进程的均值，倍数给出 ABBA、BAAB、ABBA 三个区组比值的均值及范围。
+
+| Java | 构建方式 | 打开微秒 | 打开 A/B | 等待退出微秒 | 退出 A/B | 调用线程字节 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 17 | build | 23.68 → 23.27 | 1.02× [1.01, 1.03] | 42.73 → 42.16 | 1.01× [1.00, 1.02] | 1273.55 → 1272.11 |
+| 17 | deferred | 23.44 → 23.18 | 1.01× [1.00, 1.03] | 43.30 → 42.82 | 1.01× [1.00, 1.02] | 887.96 → 887.97 |
+| 21 | build | 3.80 → 3.65 | 1.04× [1.03, 1.05] | 13.29 → 13.08 | 1.02× [1.01, 1.02] | 1124.50 → 1127.46 |
+| 21 | deferred | 3.12 → 2.91 | 1.08× [1.02, 1.14] | 13.25 → 12.91 | 1.03× [1.00, 1.08] | 744.00 → 744.00 |
+| 25 | build | 4.05 → 3.80 | 1.07× [1.04, 1.09] | 13.24 → 12.78 | 1.04× [1.02, 1.05] | 1150.89 → 1150.69 |
+| 25 | deferred | 3.58 → 3.29 | 1.09× [1.05, 1.12] | 13.90 → 12.85 | 1.08× [1.03, 1.15] | 775.74 → 776.01 |
+
+六组等待退出耗时的区组平均倍数为 1.01× 至 1.08×，其中几组的范围触及 1。调用线程分配量双向差异均小于 3 B。短时 JFR 包含制品核对，每侧仅有 8 个 CPU 样本。该修复解决了对象生命周期问题，未观察到明显的启动代价，不能据此推算服务吞吐量。
+
+独立的 Java 17 JFR 录制包含启动、2048 次预热和 5120 次测量，均在线程内构建管线。各行给出 CPU 叶帧采样首位及计数、权重最高的分配类型、GC 次数及累计暂停。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `deferred` | A | `VarHandleByteArrayAsInts$ArrayHandle.index` (6) | `ConcurrentHashMap$Node[]` | 13 | 9.58 |
+| `deferred` | B | `VarHandleByteArrayAsInts$ArrayHandle.index` (5) | `ConcurrentHashMap$Node[]` | 13 | 9.96 |
+
+```sh
+git worktree add --detach reports/local/launch-base d01169b40e5c5f4764ed6d11c0b8b60c1bd0d1f8
+git worktree add --detach reports/local/launch-initial fbfa5b05087ab76dcefd14d76c42aabc631a9540
+for tree in reports/local/launch-initial reports/local/launch-base .; do
+  (cd "$tree" && ./mvnw -B -ntp -DskipTests clean package)
+done
+# Repeat this part with each matching JDK on PATH.
+feature=17
+for track in true false; do
+  for tree in reports/local/launch-initial reports/local/launch-base .; do
+    extra=
+    if [ "$tree" = reports/local/launch-initial ]; then extra=direct; fi
+    java -Djdk.trackAllThreads="$track" -Xms128m -Xmx128m \
+      -cp "ominicat-core/target/test-classes:$tree/ominicat-server/target/ominicat-server.jar" \
+      io.ominicat.core.SessionLaunchRetentionTest $extra
+  done
+done
+for mode in build deferred; do
+  python3 scripts/paired_session_setup.py "reports/local/$mode$feature.json" --launch "$mode" --java "$feature" --base reports/local/launch-base
+  python3 scripts/paired_session_setup.py "reports/performance-audit/session-launch-2027-01-02/$mode$feature.json" --launch "$mode" --java "$feature"
+done
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

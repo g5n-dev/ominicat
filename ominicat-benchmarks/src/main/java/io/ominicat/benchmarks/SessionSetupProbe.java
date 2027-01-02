@@ -42,15 +42,16 @@ public final class SessionSetupProbe implements FrameSink {
     }
 
     private static void group(com.sun.management.ThreadMXBean bean, int count, boolean report,
-                              boolean includeBuild) throws Exception {
+                              boolean includeBuild, boolean deferred) throws Exception {
         long opened = 0, bytes = 0, joined = 0;
         for (int i = 0; i < count; i++) {
             var probe = new SessionSetupProbe();
             Pipeline pipeline = includeBuild ? null : probe.build();
             long before = bean.getCurrentThreadAllocatedBytes();
             long started = System.nanoTime();
-            if (includeBuild) pipeline = probe.build();
-            try (PipelineSession session = pipeline.openSession(OPTIONS, probe)) {
+            if (includeBuild && !deferred) pipeline = probe.build();
+            try (PipelineSession session = deferred ? PipelineSession.openOnWorker(probe::build, OPTIONS, probe)
+                    : pipeline.openSession(OPTIONS, probe)) {
                 opened += System.nanoTime() - started;
                 long after = bean.getCurrentThreadAllocatedBytes();
                 if (before < 0 || after <= before) throw new IllegalStateException("caller allocation unavailable");
@@ -82,9 +83,13 @@ public final class SessionSetupProbe implements FrameSink {
         if (bean == null || !bean.isThreadAllocatedMemorySupported() || !bean.isThreadAllocatedMemoryEnabled()) {
             throw new IllegalStateException("caller allocation counter required");
         }
-        boolean includeBuild = args.length == 1 && "build".equals(args[0]);
-        if (!includeBuild && args.length != 0) throw new IllegalArgumentException("unexpected argument");
-        group(bean, 300, false, includeBuild);
-        for (int i = 0; i < 5; i++) group(bean, 100, true, includeBuild);
+        boolean extended = args.length == 2 && "extended".equals(args[1]);
+        boolean deferred = extended && "deferred".equals(args[0]);
+        boolean includeBuild = deferred || (args.length > 0 && "build".equals(args[0]));
+        if (args.length > (extended ? 2 : 1) || (!includeBuild && args.length != 0)) {
+            throw new IllegalArgumentException("expected [build] or (build|deferred) extended");
+        }
+        group(bean, extended ? 2048 : 300, false, includeBuild, deferred);
+        for (int i = 0; i < 5; i++) group(bean, extended ? 1024 : 100, true, includeBuild, deferred);
     }
 }

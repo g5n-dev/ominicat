@@ -17,7 +17,26 @@ import org.junit.jupiter.api.Timeout;
 
 @Timeout(12)
 class EndpointRetentionTest {
-    private record Stopped(ChannelHandler handler, WeakReference<OminiCatServer> owner) { }
+    private record Stopped(ChannelHandler handler, WeakReference<OminiCatServer> owner, Thread worker) { }
+    private record Joined(Thread worker, WeakReference<ChannelHandler> handler) { }
+
+    @Test void keepingAJoinedWorkerDoesNotRetainTheClosedWebSocket() throws Exception {
+        var joined = retainWorker();
+        try {
+            for (int attempt = 0; attempt < 80 && !joined.handler().refersTo(null); attempt++) {
+                System.gc();
+                Thread.sleep(25);
+            }
+            assertTrue(joined.handler().refersTo(null), "closed WebSocket retained by joined session worker");
+        } finally {
+            Reference.reachabilityFence(joined.worker());
+        }
+    }
+
+    private static Joined retainWorker() throws Exception {
+        var stopped = stopAfterRealExchange();
+        return new Joined(stopped.worker(), new WeakReference<>(stopped.handler()));
+    }
 
     @Test void aRetiredSessionDoesNotKeepTheClosedHttpListenerAlive() throws Exception {
         var stopped = stopAfterRealExchange();
@@ -72,7 +91,12 @@ class EndpointRetentionTest {
     }
 
     private static Stopped stopAfterRealExchange() throws Exception {
-        try (var server = ServerAdversarialTest.server(1, 4096, 60, () -> (frame, sink) -> sink.accept(frame)).start();
+        var recorded = new AtomicReference<Thread>();
+        try (var server = ServerAdversarialTest.server(1, 4096, 60, () -> (frame, sink) -> {
+            recorded.compareAndSet(null, Thread.currentThread());
+            assertSame(recorded.get(), Thread.currentThread());
+            sink.accept(frame);
+        }).start();
              var peer = new RawWebSocketClient(server.port())) {
             assertEquals(101, peer.status);
             String message = "{\"type\":\"text\",\"text\":\"echo\"}";
@@ -82,7 +106,10 @@ class EndpointRetentionTest {
             peer.text("{\"type\":\"end\"}");
             assertEquals("{\"type\":\"end\"}", peer.read().text());
             assertEquals(1000, peer.read().closeCode());
-            return new Stopped(session, new WeakReference<>(server));
+            var worker = recorded.get();
+            worker.join(5000);
+            assertFalse(worker.isAlive());
+            return new Stopped(session, new WeakReference<>(server), worker);
         }
     }
 }

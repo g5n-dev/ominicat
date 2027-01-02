@@ -1,0 +1,70 @@
+{
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"21.0.13.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 21.0.13.1)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 21.0.13.1, mixed mode, sharing)"
+    ]
+  },
+  "hashes": {
+    "probe": "8ce465b4377cef80c293f4f61753f09aa734b9044aafea1e32cada23b0ba2530",
+    "fixture": {
+      "SessionSetupProbe.java": "8f033f94378e692055dfa5277a009b54ce128ba47d0e3235e6c62ddb3fc5e189",
+      "DeploymentProbe.java": "b465f5e44b0a4aaf16e15bec02628166ecff1d629b99604328dcfda2a157f660",
+      "DirectStateProbe.java": "ccd0d89985798f9f62d8962d7ae39d4a3eb4d6d219828119ebbfaac61a3f53a0"
+    },
+    "variants": {
+      "A": {
+        "jar": "daccd1600e717e85458b2cf3a9960ee154c7586a89ea82abe4754045d3fac008",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "ee9fce2f209ccf07356c20a2bc8cfb494dc10929e9b6b1c3c0f50e2a5a1b950c",
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "8f019be6ff73924f3c4ea89af2e7609bd830b531bbf111de54f0839c3892d94e",
+          "ominicat-core/src/main/java/io/ominicat/core/SessionOptions.java": "5bed3b1247e246166192f6ba66c421099dcba5dbe77741c09e4fdd002634c414",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "2509b4ff98a37ee327e630084252127cb4f59057bed6201c9a955a153eb31108",
+          "ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java": "815e837d3e5b55904893af2781da5214ef8f76b7e350fa6e03074c7df9dab99c",
+          "ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java": "f2b8a5f765d9e9332d5c0903eb5642a1d9a679c6d2eadbb3160b2e610909fc33"
+        }
+      },
+      "B": {
+        "jar": "1f34c2d1df203672f182fb9908ef1b6dd02b92b2d1f25c2d9e6bde9b4b5ed3b4",
+        "sources": {
+          "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "f4395549593b2a8009f200daf23924b01c60098f679fca6927c636940a88be55",
+          "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "8f019be6ff73924f3c4ea89af2e7609bd830b531bbf111de54f0839c3892d94e",
+          "ominicat-core/src/main/java/io/ominicat/core/SessionOptions.java": "5bed3b1247e246166192f6ba66c421099dcba5dbe77741c09e4fdd002634c414",
+          "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+          "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "2509b4ff98a37ee327e630084252127cb4f59057bed6201c9a955a153eb31108",
+          "ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java": "815e837d3e5b55904893af2781da5214ef8f76b7e350fa6e03074c7df9dab99c",
+          "ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java": "f2b8a5f765d9e9332d5c0903eb5642a1d9a679c6d2eadbb3160b2e610909fc33"
+        }
+      }
+    }
+  },
+  "runner": "93d7cce71002fca093e03dad512c64d405cd57e422a1556f83ba65475606f8b0",
+  "heap": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "warmup": 2048,
+  "includeBuild": true,
+  "launch": "build",
+  "baseCommit": "d01169b40e5c5f4764ed6d11c0b8b60c1bd0d1f8",
+  "rows": [
+    {"block": 1, "side": "A", "samples": [{"sessions": 1024, "openNs": 3828016, "callerBytes": 1179648, "joinedNs": 12934876}, {"sessions": 1024, "openNs": 4594967, "callerBytes": 1180016, "joinedNs": 14675355}, {"sessions": 1024, "openNs": 3745428, "callerBytes": 1164480, "joinedNs": 13001249}, {"sessions": 1024, "openNs": 3629445, "callerBytes": 1114112, "joinedNs": 13057630}, {"sessions": 1024, "openNs": 3278759, "callerBytes": 1114112, "joinedNs": 13187063}]},
+    {"block": 1, "side": "B", "samples": [{"sessions": 1024, "openNs": 3720944, "callerBytes": 1179648, "joinedNs": 12793710}, {"sessions": 1024, "openNs": 3750009, "callerBytes": 1180080, "joinedNs": 12785360}, {"sessions": 1024, "openNs": 4957731, "callerBytes": 1171584, "joinedNs": 16021018}, {"sessions": 1024, "openNs": 3906828, "callerBytes": 1114112, "joinedNs": 14414086}, {"sessions": 1024, "openNs": 3073691, "callerBytes": 1114112, "joinedNs": 12515915}]},
+    {"block": 1, "side": "B", "samples": [{"sessions": 1024, "openNs": 3670628, "callerBytes": 1179648, "joinedNs": 12801471}, {"sessions": 1024, "openNs": 3915505, "callerBytes": 1180080, "joinedNs": 13237698}, {"sessions": 1024, "openNs": 4159420, "callerBytes": 1174528, "joinedNs": 14045389}, {"sessions": 1024, "openNs": 3305318, "callerBytes": 1114112, "joinedNs": 12265646}, {"sessions": 1024, "openNs": 2956282, "callerBytes": 1114112, "joinedNs": 12704000}]},
+    {"block": 1, "side": "A", "samples": [{"sessions": 1024, "openNs": 3919656, "callerBytes": 1179648, "joinedNs": 13059996}, {"sessions": 1024, "openNs": 3926489, "callerBytes": 1180080, "joinedNs": 13066934}, {"sessions": 1024, "openNs": 4429296, "callerBytes": 1170816, "joinedNs": 14482362}, {"sessions": 1024, "openNs": 3242593, "callerBytes": 1114112, "joinedNs": 12595360}, {"sessions": 1024, "openNs": 3871090, "callerBytes": 1114112, "joinedNs": 14866427}]},
+    {"block": 2, "side": "B", "samples": [{"sessions": 1024, "openNs": 3756171, "callerBytes": 1179648, "joinedNs": 13032133}, {"sessions": 1024, "openNs": 3957622, "callerBytes": 1180016, "joinedNs": 13125053}, {"sessions": 1024, "openNs": 4639918, "callerBytes": 1170624, "joinedNs": 15508994}, {"sessions": 1024, "openNs": 3430793, "callerBytes": 1114112, "joinedNs": 12499868}, {"sessions": 1024, "openNs": 2935557, "callerBytes": 1114112, "joinedNs": 12757431}]},
+    {"block": 2, "side": "A", "samples": [{"sessions": 1024, "openNs": 3926550, "callerBytes": 1179648, "joinedNs": 13249557}, {"sessions": 1024, "openNs": 4099839, "callerBytes": 1180080, "joinedNs": 13592828}, {"sessions": 1024, "openNs": 3911050, "callerBytes": 1176064, "joinedNs": 12976782}, {"sessions": 1024, "openNs": 3626892, "callerBytes": 1114112, "joinedNs": 13070843}, {"sessions": 1024, "openNs": 3546220, "callerBytes": 1114112, "joinedNs": 13569866}]},
+    {"block": 2, "side": "A", "samples": [{"sessions": 1024, "openNs": 4399205, "callerBytes": 1179648, "joinedNs": 14840357}, {"sessions": 1024, "openNs": 4123795, "callerBytes": 1180016, "joinedNs": 14386910}, {"sessions": 1024, "openNs": 4140887, "callerBytes": 1164256, "joinedNs": 13863327}, {"sessions": 1024, "openNs": 3272812, "callerBytes": 1114112, "joinedNs": 12526543}, {"sessions": 1024, "openNs": 3240577, "callerBytes": 1114112, "joinedNs": 13509166}]},
+    {"block": 2, "side": "B", "samples": [{"sessions": 1024, "openNs": 3661022, "callerBytes": 1179648, "joinedNs": 12942449}, {"sessions": 1024, "openNs": 3902920, "callerBytes": 1180080, "joinedNs": 13623522}, {"sessions": 1024, "openNs": 4110970, "callerBytes": 1174656, "joinedNs": 14350224}, {"sessions": 1024, "openNs": 3343624, "callerBytes": 1114112, "joinedNs": 13262682}, {"sessions": 1024, "openNs": 2849285, "callerBytes": 1114112, "joinedNs": 12174745}]},
+    {"block": 3, "side": "A", "samples": [{"sessions": 1024, "openNs": 4150478, "callerBytes": 1179648, "joinedNs": 13686195}, {"sessions": 1024, "openNs": 4277635, "callerBytes": 1180080, "joinedNs": 14141502}, {"sessions": 1024, "openNs": 4561177, "callerBytes": 1176880, "joinedNs": 14975956}, {"sessions": 1024, "openNs": 3670089, "callerBytes": 1114112, "joinedNs": 13178774}, {"sessions": 1024, "openNs": 2955401, "callerBytes": 1114112, "joinedNs": 12336785}]},
+    {"block": 3, "side": "B", "samples": [{"sessions": 1024, "openNs": 3700549, "callerBytes": 1179648, "joinedNs": 12878751}, {"sessions": 1024, "openNs": 4170667, "callerBytes": 1179648, "joinedNs": 13713685}, {"sessions": 1024, "openNs": 3966922, "callerBytes": 1180016, "joinedNs": 13672619}, {"sessions": 1024, "openNs": 4290531, "callerBytes": 1169792, "joinedNs": 14659670}, {"sessions": 1024, "openNs": 3869546, "callerBytes": 1114112, "joinedNs": 14572472}]},
+    {"block": 3, "side": "B", "samples": [{"sessions": 1024, "openNs": 3577274, "callerBytes": 1179648, "joinedNs": 12733739}, {"sessions": 1024, "openNs": 3739416, "callerBytes": 1180080, "joinedNs": 12755684}, {"sessions": 1024, "openNs": 4203211, "callerBytes": 1179584, "joinedNs": 14133335}, {"sessions": 1024, "openNs": 3763660, "callerBytes": 1115648, "joinedNs": 13658595}, {"sessions": 1024, "openNs": 2986575, "callerBytes": 1114112, "joinedNs": 12313126}]},
+    {"block": 3, "side": "A", "samples": [{"sessions": 1024, "openNs": 3922101, "callerBytes": 1179648, "joinedNs": 13207210}, {"sessions": 1024, "openNs": 4913713, "callerBytes": 1180016, "joinedNs": 15492836}, {"sessions": 1024, "openNs": 4784643, "callerBytes": 1164736, "joinedNs": 15428433}, {"sessions": 1024, "openNs": 3660316, "callerBytes": 1114112, "joinedNs": 13113277}, {"sessions": 1024, "openNs": 3107658, "callerBytes": 1114112, "joinedNs": 12156108}]}
+  ]
+}

@@ -659,10 +659,10 @@ def measurements(ns, allocated, transcript, spec):
                 teardown=dict(ns=ns[5], bytes=allocated[5] if len(allocated) == 6 else None))
 
 
-def environment():
+def environment(feature=17):
     jvm = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True).splitlines()
-    if len(jvm) != 3 or 'version "17.' not in jvm[0]:
-        raise ValueError('expected Java 17')
+    if feature not in (17, 21, 25) or len(jvm) != 3 or f'version "{feature}.' not in jvm[0]:
+        raise ValueError(f'expected Java {feature}')
     cpu = platform.processor() or platform.machine()
     if platform.system() == 'Darwin':
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
