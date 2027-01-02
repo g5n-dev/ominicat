@@ -297,6 +297,24 @@ WORKLOADS['queue-deadline'] = dict(
     VOICE, modes=('A', 'B'), shared=[*UPSTREAM_SOURCES, *TIMER_FILES],
     cases={'wait-burst': 54, 'wait-0-asr': 108, 'wait-500-chat': 108},
     iterations={'wait-0-asr': (2, 5), 'wait-500-chat': (2, 5)})
+FIRST_SPEECH = dict(
+    fixture='FirstSpeechTrial', warmup=48, samples=128,
+    helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+    classes=['RawWebSocketClient.class', 'RawWebSocketClient$Message.class'])
+SPEECH_TURN = BODY + 'SpeechTurn.java'
+FIRST_SPEECH_SOURCES = [
+    *[BODY + name + '.java' for name in ('ChatFactory', 'CompatibleClient', 'Options', 'SpeechPcm', 'ChatRequest',
+                                        'ChatDelta', 'SseLines', 'PublisherInputStream', 'BodyDeadline', 'ResponseBudget')],
+    *TIMER_FILES, SPEECH_QUEUE, CORE + 'PipelineSession.java', CORE + 'WorkerThreads.java',
+    *[TRANSPORT + name + '.java' for name in ('WebSocketEndpoint', 'WebSocketWrites', 'DeadlineStage', 'FrameCodec', 'InboundFrames',
+                                              'OutboundFrames', 'MediaOutput', 'JsonBytes', 'PlainText')]]
+WORKLOADS['first-speech-off'] = dict(
+    FIRST_SPEECH, cases={'burst': 7}, flags=['A'], shared=FIRST_SPEECH_SOURCES,
+    changed=[SPEECH_FACTORY], added=[SPEECH_TURN])
+WORKLOADS['first-speech'] = dict(
+    FIRST_SPEECH, modes=('A', 'B'), shared=[*FIRST_SPEECH_SOURCES, SPEECH_FACTORY, SPEECH_TURN],
+    cases=dict.fromkeys(('miss', 'burst', 'cost', 'tail-500', 'tail-cost', 'tail-5000'), 7),
+    iterations=dict.fromkeys(('cost', 'tail-500', 'tail-cost', 'tail-5000'), (2, 5)))
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

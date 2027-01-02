@@ -138,6 +138,47 @@ class VoiceRecoveryTest {
         expire(path, stage, false, true);
     }
 
+    @ParameterizedTest @MethodSource("examples")
+    void interruptAfterEarlySpeechRetiresTheSseRequestAndKeepsTheSampleCursor(Path path) throws Exception {
+        try (var peer = new Peer(Stage.CHAT, true)) {
+            peer.firstPhrase = true;
+            try (var server = new OminiCatServer(peer.config(path, false, true), new PluginRegistry()).start();
+                 var socket = new RawWebSocketClient(server.port())) {
+                socket.socket.setSoTimeout(2800);
+                peer.startHeldTurn(socket);
+                assertEquals(1, peer.finished.getCount());
+                socket.text(INTERRUPT);
+                sendTurn(socket, NEW, OLD.length / 2);
+                expect(socket, INTERRUPT);
+                verifyReplacement(socket, true, REPLY.length / 2);
+                awaitEmpty(server);
+                peer.verifyRequests();
+            }
+        }
+    }
+
+    @ParameterizedTest @MethodSource("examples")
+    void chatExpiryAfterACompletedPrefixSendsNoBoundaryAndReleasesTheSlot(Path path) throws Exception {
+        try (var peer = new Peer(Stage.CHAT, true)) {
+            peer.firstPhrase = true;
+            try (var server = new OminiCatServer(peer.config(path, true, true), new PluginRegistry()).start()) {
+                try (var first = new RawWebSocketClient(server.port())) {
+                    first.socket.setSoTimeout(IDLE_MILLIS + 3000);
+                    peer.startHeldTurn(first);
+                    assertEquals(1011, first.read().closeCode());
+                }
+                awaitEmpty(server);
+                try (var second = new RawWebSocketClient(server.port())) {
+                    sendTurn(second, NEW, 0);
+                    verifyReplacement(second, true, 0);
+                }
+                awaitEmpty(server);
+                TimeoutMetrics.assertTotals(server, 1);
+                peer.verifyRequests();
+            }
+        }
+    }
+
     private static void interrupt(Path path, Stage stalled, boolean chunks, boolean queued) throws Exception {
         try (var peer = new Peer(stalled, chunks);
              var server = new OminiCatServer(peer.config(path, false, queued), new PluginRegistry()).start();
@@ -263,6 +304,7 @@ class VoiceRecoveryTest {
         private final CountDownLatch blocked = new CountDownLatch(1);
         private final CountDownLatch proceed = new CountDownLatch(1);
         private final CountDownLatch nextChat = new CountDownLatch(1);
+        private boolean firstPhrase;
         private volatile boolean finishSample;
         private final CountDownLatch release = new CountDownLatch(1);
         private final CountDownLatch finished = new CountDownLatch(1);
@@ -304,6 +346,7 @@ class VoiceRecoveryTest {
                 if (type.equals("openai-speech")) {
                     if (chunks) options.put("pcmChunkMillis", "10");
                     if (queued) options.put("providerQueueCapacity", "16");
+                    if (firstPhrase) options.put("firstSpeechDelimiter", "。");
                     if (speechWait > 0) options.put("providerQueueTimeoutMillis", Integer.toString(speechWait));
                 }
                 if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
@@ -313,8 +356,9 @@ class VoiceRecoveryTest {
         void startHeldTurn(RawWebSocketClient socket) throws Exception {
             sendTurn(socket, OLD, 0);
             assertTrue(held.await(4, SECONDS));
-            if (stalled != Stage.ASR) expect(socket, CODEC.encode(new Frame.Text("old reply")));
-            if (chunks) expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(HEAD), 24000, 1, "speech", 0)));
+            if (stalled != Stage.ASR) expect(socket, CODEC.encode(new Frame.Text(firstPhrase ? "old reply。pending" : "old reply")));
+            if (chunks) expect(socket, CODEC.encode(new Frame.Audio(ByteBuffer.wrap(firstPhrase ? REPLY : HEAD),
+                    24000, 1, "speech", 0)));
         }
 
         private void serve(HttpExchange exchange, Stage stage) throws IOException {
@@ -333,7 +377,8 @@ class VoiceRecoveryTest {
                 if (n == 2 && stage == Stage.CHAT) nextChat.countDown();
                 boolean hold = n == 1 && stage == stalled;
                 String tag = n == 1 ? "old" : "new";
-                String delta = "data: {\"choices\":[{\"delta\":{\"content\":\"" + tag + " reply\"}}]}\n\n";
+                String delta = "data: {\"choices\":[{\"delta\":{\"content\":\"" + tag
+                        + (firstPhrase && n == 1 ? " reply。pending" : " reply") + "\"}}]}\n\n";
                 byte[] response = switch (stage) {
                     case ASR -> (hold ? "{\"text\":" : "{\"text\":\"" + tag + " question\"}").getBytes(StandardCharsets.UTF_8);
                     case CHAT -> (hold ? delta : delta + "data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
@@ -362,6 +407,7 @@ class VoiceRecoveryTest {
             if (!finishSample) assertEquals(1, finished.getCount(), "old peer reached EOF before recovery");
             var actual = List.copyOf(requests);
             var expected = new ArrayList<>(List.of(Stage.values()).subList(0, stalled.ordinal() + 1));
+            if (firstPhrase) expected.add(Stage.SPEECH);
             expected.addAll(List.of(Stage.values()));
             assertEquals(expected, actual.stream().map(Request::stage).toList());
             for (var request : actual) {
@@ -381,7 +427,10 @@ class VoiceRecoveryTest {
                         assertTrue(prompt.contains(old ? "old question" : "new question"));
                         if (!old) assertEquals(finishSample, prompt.contains("old question"));
                     }
-                    case SPEECH -> assertEquals(old ? "old reply" : "new reply", JSON.readTree(bytes).path("input").asText());
+                    case SPEECH -> {
+                        String previous = firstPhrase ? "old reply。" : "old reply";
+                        assertEquals(old ? previous : "new reply", JSON.readTree(bytes).path("input").asText());
+                    }
                 }
             }
         }

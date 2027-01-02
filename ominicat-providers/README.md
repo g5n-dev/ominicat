@@ -129,7 +129,7 @@ Additional options are `systemPrompt` (default `Be concise and helpful.`), `imag
 
 ## Speech synthesis
 
-`openai-speech` passes through original text and accumulates it until `TURN_END` or `END`. It makes one request per nonblank turn. Interruption clears pending text. `voice` defaults to `alloy`. `maxTextChars` defaults to 4096 and accepts 1–4096. The output is 24 kHz mono signed 16-bit little-endian PCM.
+By default, `openai-speech` passes through original text and accumulates it until `TURN_END` or `END`. It makes one request per nonblank turn. Interruption clears pending text. `voice` defaults to `alloy`. `maxTextChars` defaults to 4096 and accepts 1–4096. The output is 24 kHz mono signed 16-bit little-endian PCM.
 
 | `pcmChunkMillis` | Delivery before the boundary |
 | --- | --- |
@@ -142,9 +142,17 @@ The read idle limit renews on byte progress. Chunks share the hard body deadline
 
 By default the session worker sends each immutable chunk synchronously. A slow sink delays further reads. Chunk size alone introduces no request concurrency.
 
+### One early speech request
+
+Omit `firstSpeechDelimiter` or set it to an empty string for ordinary turn buffering. A nonempty literal of up to 16 valid UTF-16 units enables at most one early request. For example, set `firstSpeechDelimiter: "。"` on `openai-speech`. On the first match, including a match across several input frames, the stage forwards the original text frame once and synthesizes the accumulated prefix through that delimiter. At `TURN_END` or `END` it synthesizes any nonblank remainder and forwards the boundary once. Blank inputs skip synthesis. With no match the whole input remains buffered. Matching is literal, with no sentence detection or language model. Choose a marker safe to speak at, including when it occurs in names or numbers.
+
+For delivery during an open chat stream, queue chat so that speech can process deltas, and queue speech so that the session can deliver the audio. The [timing fixture](../docs/performance-audit.md#speech-before-the-final-chat-delta) uses `providerQueueCapacity: "16"` on each and `pcmChunkMillis: "20"` on speech. Adjust both queue capacities and their wait budgets for the longest expected backlog. Use the default when the entire chat response must succeed before any speech.
+
+`maxTextChars` counts the **whole turn**, including the prefix. Each HTTP call has separate byte limits, deadlines and potential provider charges. Two calls can change prosody, cost and completion time. A later chat failure cannot retract earlier audio. Interruption clears pending text and re-arms the first match. The published sample cursor survives. Failure while forwarding any text delta or synthesizing a prefix clears pending text before propagating the original failure. A rejected over-limit append leaves the previously accepted text unchanged.
+
 ### Ordered background speech
 
-The [provider queue](#ordered-provider-queues) runs the existing synthesis implementation on one worker. Put speech last to preserve its output order. Later text cannot overtake earlier audio. The HTTP request starts at a text boundary even with chunked PCM output. Interruption clears the old text after the previous worker exits. Delivered samples keep their positions.
+The [provider queue](#ordered-provider-queues) runs the existing synthesis implementation on one worker. Put speech last to preserve its output order. Later text cannot overtake earlier audio. `pcmChunkMillis` changes how a response is delivered. Only `firstSpeechDelimiter` starts synthesis before the final text boundary. Interruption clears the old text after the previous worker exits. Delivered samples keep their positions.
 
 ## Energy transitions
 

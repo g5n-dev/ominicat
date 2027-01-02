@@ -85,6 +85,10 @@ python validation/summarize.py reports/local/deep/soak reports/local/deep/analys
 
 打包服务端后，在仓库根目录执行 `python3 scripts/verify_voice_completion.py "$BROWSER"`，用本地静音 Chromium 可执行文件运行[四种尾音检查](../performance-audit.md#结束后播完最后一句)。使用合成麦克风信号、实际 Studio 音频线程和本机 HTTP 服务。探针不录制设备输入。
 
+## 流式聊天响应期间交付音频
+
+[首段语音实验](../performance-audit.md#聊天最后一次增量前的语音合成)用 `--collect first-speech-off` 做跨版本对照，用 `--collect first-speech` 比较分隔符选项。两阶段 WebSocket 夹具核对文本、PCM 字节、位置、顺序和 HTTP 请求数。`VoiceRecoveryTest` 覆盖五阶段示例。
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。

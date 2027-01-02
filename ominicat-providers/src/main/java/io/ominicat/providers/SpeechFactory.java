@@ -6,36 +6,51 @@ import io.ominicat.core.Processor;
 import io.ominicat.core.spi.ConcurrentProcessorFactory;
 import java.util.Map;
 
-/** Turn-buffered text to 24 kHz mono PCM; emits after TURN_END or END. */
+/** Turn-buffered 24 kHz mono PCM with one optional prefix before turn completion. */
 public final class SpeechFactory implements ConcurrentProcessorFactory {
     @Override public String type() { return "openai-speech"; }
     @Override public Processor create(Map<String, String> options) {
-        Options.allowedHttp(options, "voice", "maxTextChars", "pcmChunkMillis");
+        Options.allowedHttp(options, "voice", "maxTextChars", "pcmChunkMillis", "firstSpeechDelimiter");
         CompatibleClient client = new CompatibleClient(options);
         int maxChars = Options.integer(options, "maxTextChars", 4096, 1, 4096);
         String voice = options.getOrDefault("voice", "alloy");
         if (voice.isBlank()) throw new IllegalArgumentException("voice must not be blank");
         var pcm = new SpeechPcm(Options.integer(options, "pcmChunkMillis", 0, 0, 1000));
+        var turn = new SpeechTurn(maxChars, options.getOrDefault("firstSpeechDelimiter", ""));
         Processor speech = new Processor() {
-            private final StringBuilder text = new StringBuilder();
             @Override public void process(Frame frame, FrameSink next) throws Exception {
                 if (frame instanceof Frame.Text chunk) {
-                    if ((long) text.length() + chunk.text().length() > maxChars) throw new IllegalArgumentException("speech text exceeds maxTextChars");
-                    text.append(chunk.text());
-                } else if (frame instanceof Frame.Control control) {
-                    if (control.signal() == Frame.Signal.INTERRUPT) onInterrupt();
-                    if (control.signal() == Frame.Signal.TURN_END || control.signal() == Frame.Signal.END) {
-                        String input = text.toString(); text.setLength(0);
-                        if (!input.isBlank()) {
-                            try (CompatibleClient.Response response = client.post("/audio/speech", Map.of("model", client.model, "input", input, "voice", voice, "response_format", "pcm"))) {
-                                pcm.emit(response, next);
-                            }
-                        }
+                    String prefix = turn.append(chunk.text());
+                    // Keep text visible before its audio. If the sink rejects
+                    // any delta, no text from that partial turn may be replayed.
+                    try {
+                        next.accept(frame);
+                        if (prefix != null) synthesize(prefix, next);
+                    } catch (Exception | Error failure) {
+                        turn.reset();
+                        throw failure;
+                    }
+                    return;
+                }
+                if (frame instanceof Frame.Control control) {
+                    switch (control.signal()) {
+                        case INTERRUPT -> onInterrupt();
+                        case TURN_END, END -> synthesize(turn.finish(), next);
+                        default -> { }
                     }
                 }
                 next.accept(frame);
             }
-            @Override public void onInterrupt() { text.setLength(0); }
+
+            private void synthesize(String input, FrameSink next) throws Exception {
+                if (input.isBlank()) return;
+                var request = Map.of("model", client.model, "input", input, "voice", voice, "response_format", "pcm");
+                try (var response = client.post("/audio/speech", request)) {
+                    pcm.emit(response, next);
+                }
+            }
+
+            @Override public void onInterrupt() { turn.reset(); }
         };
         return QueuedProvider.wrap(speech, options);
     }
