@@ -411,6 +411,7 @@ class PairedWorkloadTest(unittest.TestCase):
     def test_follow_up_workloads_require_every_case_and_both_artifacts(self):
         matrix = {
             'sse': ('sse-stream-2026-12-29', 7),
+            'release-batch': ('release-batch-2027-01-02', 6),
             'mic-ingress': ('mic-ingress-2027-01-02', 7),
             'queue-alarms': ('queue-alarms-2027-01-02', 9),
             'timeout-phases': ('timeout-phases-2027-01-02', 8),

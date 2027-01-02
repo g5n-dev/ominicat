@@ -5331,6 +5331,66 @@ python3 scripts/paired_workload.py reports/local/mic-ingress.json --base reports
 python3 scripts/paired_workload.py reports/performance-audit/mic-ingress-2027-01-02/paired.json
 ```
 
+## Cancelling a batch of asynchronous operations
+
+Each interrupt previously acquired the session lock once per action and once more to detect the empty queue. For a nonempty backlog the worker now takes ownership and returns it in two critical sections. At 512 pending actions that changes 513 acquisitions to two within the release loop. Invalidation still visits every live handle. Callback code runs outside the session lock. Cancellation storage is created only on the first deferred action. `CancellationBatchTest` blocks the first release across twelve interrupts, checks worker identity, order and cleared interrupt flags, then verifies recovery on the same session. A second test skips a completed handle, includes duplicate and distinct failures and checks the cleanup order and suppressed exceptions.
+
+`ResetCycleProbe` measures an entire cycle on a persistent session. It registers the indicated number of callbacks, triggers one interrupt, waits for reset, checks the exact release count and rejects stale output. No HTTP or external I/O. Time includes registration, handoff and the processor reset. A sixth iteration that also tears down the session is archived separately.
+
+Baseline `582ab62` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/release-batch-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6212.29 [6027.44–6385.83] | 6123.97 [5918.43–6308.17] | 1.01× [0.99–1.04] | 32.08 → 32.08 |
+| `1` | 12593.72 [12245.72–12870.21] | 12338.34 [12037.12–12591.29] | 1.02× [1.01–1.03] | 128.16 → 128.16 |
+| `4` | 11882.75 [11708.38–11995.24] | 12014.89 [11689.68–12349.80] | 0.99× [0.98–0.99] | 320.15 → 320.15 |
+| `64` | 21880.08 [21736.43–21997.05] | 23010.77 [22212.43–26301.57] | 0.95× [0.90–0.98] | 4160.57 → 4160.66 |
+| `512` | 100566.20 [99340.91–103094.02] | 100112.78 [98664.58–102605.52] | 1.00× [1.00–1.01] | 33456.04 → 34006.64 |
+| `1024` | 220109.62 [213155.06–225740.66] | 201341.15 [193863.91–209621.42] | 1.09× [1.05–1.13] | 73180.90 → 71182.86 |
+
+With 0 and 1 live handles the complete cycle measured 1.01× [0.99–1.04] and 1.02× [1.01–1.03]. At 64, 512 and 1024 the ratios were 0.95× [0.90–0.98], 1.00× [1.00–1.01] and 1.09× [1.05–1.13]. Allocation at 1024 measured 73181 → 71183 B/op. The difference in lock acquisitions applies only to the release loop. Mean time increased most with 64 live handles, by 5.2%.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `1024` | A | `AbstractQueuedSynchronizer.acquire` (29) | `PipelineSession$Handle` | 7 | 8.07 |
+| `1024` | B | `Unsafe.getAndBitwiseAndInt` (25) | `PipelineSession$Handle` | 7 | 8.26 |
+
+For a second measurement, use the same two server JARs and heap with `validation/ResetPhases.java`, compiled once on Java 17. Each of the three JDKs runs twelve fresh JVMs (ABBA, BAAB, ABBA). Each JVM runs 64, 512 then 1024 operations per cycle, 512 warmup and 1536 measured cycles per size. This probe checks release order and wakes the caller only on the last registration. Its cycle differs from the JMH fixture above. All columns show means of per-fork medians in µs except for the indicated P99 and the three block ratios. Registration includes handoff to the caller. The span of the callbacks is inside the interval from calling interrupt to entering the reset hook. The cycle ends when the caller observes the reset. [Fork results, allocations and fingerprints](../reports/performance-audit/release-batch-2027-01-02/phases.json) include the JVM versions and probe hashes.
+
+| JDK | Actions | Registration | Callback span | To hook | To hook P99 | Cycle | To hook A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 64 | 16.30 → 18.50 | 0.81 → 0.21 | 4.76 → 4.60 | 12.99 → 12.00 | 26.02 → 28.92 | 1.05× [0.92, 1.19] |
+| 17 | 512 | 56.07 → 54.65 | 5.40 → 1.76 | 12.13 → 8.71 | 16.87 → 13.84 | 70.85 → 66.17 | 1.39× [1.36, 1.42] |
+| 17 | 1024 | 133.13 → 122.21 | 10.54 → 2.94 | 19.27 → 11.55 | 24.04 → 17.08 | 154.60 → 137.09 | 1.67× [1.60, 1.73] |
+| 21 | 64 | 19.65 → 21.24 | 0.73 → 0.21 | 7.29 → 6.66 | 19.97 → 19.00 | 34.73 → 35.48 | 1.10× [1.02, 1.13] |
+| 21 | 512 | 59.74 → 66.49 | 5.31 → 1.39 | 11.02 → 7.13 | 20.36 → 16.00 | 73.93 → 77.30 | 1.55× [1.50, 1.59] |
+| 21 | 1024 | 121.35 → 114.88 | 10.59 → 2.98 | 19.42 → 11.32 | 25.49 → 17.03 | 143.67 → 129.20 | 1.72× [1.68, 1.73] |
+| 25 | 64 | 20.70 → 19.12 | 1.51 → 0.21 | 7.47 → 6.60 | 19.87 → 17.81 | 34.74 → 31.05 | 1.13× [1.12, 1.15] |
+| 25 | 512 | 59.73 → 78.01 | 5.70 → 1.44 | 11.25 → 7.26 | 20.59 → 16.67 | 74.38 → 89.40 | 1.55× [1.54, 1.56] |
+| 25 | 1024 | 133.17 → 134.78 | 11.18 → 3.01 | 19.93 → 12.20 | 26.99 → 16.79 | 156.40 → 150.22 | 1.63× [1.62, 1.65] |
+
+At 512 and 1024 actions every block took less time to reach the hook. Registration dominated the cycle. For 512 actions on Java 25 its median grew from 59.73 to 78.01 µs, and total cycle time also rose. The measured reset benefit does not establish a general throughput improvement. To reproduce, build both versions as above, then run the loop on each JDK.
+
+```sh
+A=reports/local/release-batch-base/ominicat-server/target/ominicat-server.jar
+B=ominicat-server/target/ominicat-server.jar
+mkdir -p reports/local/reset-phases
+javac --release 17 -cp "$B" -d reports/local/reset-phases validation/ResetPhases.java
+for jar in "$A" "$B" "$B" "$A" "$B" "$A" "$A" "$B" "$A" "$B" "$B" "$A"; do
+  java -Xms512m -Xmx512m -cp "$jar:reports/local/reset-phases" ResetPhases
+done
+```
+
+```sh
+git worktree add --detach reports/local/release-batch-base 582ab6222b79da4b253ee1da8ca18b382cd75253
+(cd reports/local/release-batch-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/release-batch.json --base reports/local/release-batch-base --collect release-batch
+python3 scripts/paired_workload.py reports/performance-audit/release-batch-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

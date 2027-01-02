@@ -817,6 +817,12 @@ The [playback decoder](performance-audit.md#decoding-pcm-for-studio-playback) re
 
 Java 17 passed 941 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 127 and 84 focused tests.
 
+## Cancelling a batch of asynchronous operations
+
+[Cancelling a batch of asynchronous operations](performance-audit.md#cancelling-a-batch-of-asynchronous-operations) now takes the session lock twice per nonempty batch during release. Across 72 JMH forks the complete cycle with 512 and 1024 live handles measured 1.00× [1.00–1.01] and 1.09× [1.05–1.13]. Mean time increased most with 64 live handles, by 5.2%.
+
+Java 17 passed 943 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 177 and 105 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
