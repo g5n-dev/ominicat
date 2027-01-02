@@ -106,9 +106,7 @@ class ProviderFaultMatrixTest extends ProviderHttpTestSupport {
         for (int i = 0; i < 10; i++) try (var response = client.post("/ok", Map.of())) { response.bytes(); }
         long before = descriptorCount();
         for (int i = 0; i < 250; i++) try (var response = client.post("/ok", Map.of())) { response.bytes(); }
-        var field = CompatibleClient.class.getDeclaredField("DEADLINES");
-        field.setAccessible(true);
-        var scheduler = (ScheduledThreadPoolExecutor) field.get(null);
+        var scheduler = scheduler();
         assertEquals(0, scheduler.getQueue().size(), "completed request deadlines must not remain queued for 300 seconds");
         long after = descriptorCount();
         if (before >= 0 && after >= 0) assertTrue(after - before <= 12, "descriptor growth=" + (after - before));

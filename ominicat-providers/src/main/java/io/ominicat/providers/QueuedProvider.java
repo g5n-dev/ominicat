@@ -8,6 +8,7 @@ import io.ominicat.core.WorkerThreads;
 import java.util.Map;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * One serial worker for one configured HTTP stage. All frames, including boundaries and
@@ -16,17 +17,25 @@ import java.util.concurrent.RejectedExecutionException;
 final class QueuedProvider implements AsyncProcessor {
     private final Processor provider;
     private final int capacity;
+    private final long waitNanos;
     // Only the session worker creates or retires the queue. A reset joins
     // the old worker before touching provider state or starting another.
     private WorkerThreads.TaskExecutor requests;
     private boolean closed;
+    // Used by the serial provider worker. Reset only after that worker has stopped.
+    private boolean skipped;
 
     static Processor wrap(Processor provider, Map<String, String> options) {
         int capacity = Options.integer(options, "providerQueueCapacity", 0, 0, 1024);
-        return capacity == 0 ? provider : new QueuedProvider(provider, capacity);
+        int wait = Options.integer(options, "providerQueueTimeoutMillis", 0, 0, 300_000);
+        if (capacity == 0 && wait > 0) {
+            throw new IllegalArgumentException("providerQueueTimeoutMillis requires a positive providerQueueCapacity");
+        }
+        return capacity == 0 ? provider : new QueuedProvider(provider, capacity, wait);
     }
 
-    QueuedProvider(Processor provider, int capacity) {
+    QueuedProvider(Processor provider, int capacity, int waitMillis) {
+        waitNanos = TimeUnit.MILLISECONDS.toNanos(waitMillis);
         this.provider = provider;
         this.capacity = capacity;
     }
@@ -34,9 +43,36 @@ final class QueuedProvider implements AsyncProcessor {
     @Override public void processAsync(Frame frame, AsyncEmitter output) {
         if (closed) throw new IllegalStateException("provider processor is closed");
         if (requests == null) requests = WorkerThreads.executor("ominicat-provider-", 1, capacity);
-        var task = new FutureTask<Void>(() -> deliver(frame, output), null);
-        output.onCancel(() -> task.cancel(true));
-        if (!output.isCancelled()) requests.execute(task);
+        var deadline = waitNanos == 0 ? null : new QueueDeadline(output, waitNanos);
+        boolean submitted = false;
+        try {
+            var task = new FutureTask<Void>(() -> {
+                if (deadline != null) {
+                    // The timer may have claimed an earlier frame but not yet
+                    // invalidated the generation. Never send around that gap.
+                    if (skipped) {
+                        deadline.cancel();
+                        return;
+                    }
+                    if (!deadline.begin()) {
+                        skipped = true;
+                        return;
+                    }
+                }
+                deliver(frame, output);
+            }, null);
+            output.onCancel(() -> {
+                if (deadline != null) deadline.cancel();
+                task.cancel(true);
+            });
+            if (!output.isCancelled()) {
+                requests.execute(task);
+                submitted = true;
+            }
+        } finally {
+            // A full executor or failed cancellation registration retains no timer.
+            if (!submitted && deadline != null) deadline.cancel();
+        }
     }
 
     private void deliver(Frame frame, AsyncEmitter output) {
@@ -58,6 +94,7 @@ final class QueuedProvider implements AsyncProcessor {
         // and cancelled any queued tasks. Never reset a running processor.
         requests.close();
         requests = null;
+        skipped = false;
     }
 
     @Override public void onInterrupt() throws Exception {

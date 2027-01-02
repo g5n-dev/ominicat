@@ -69,7 +69,8 @@ public final class VoiceRoundTrip {
         }
     }
 
-    private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued, boolean upstream) throws IOException {
+    private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued, boolean upstream,
+                                                 boolean timed) throws IOException {
         String url = "http://127.0.0.1:" + port + "/v1";
         String example = Files.readString(file).replace("\nport: 8080\n", "\nport: 0\n")
                 .replace("apiKeyEnv: OPENAI_API_KEY", "apiKeyEnv: \"\"\n      baseUrl: " + url)
@@ -80,6 +81,8 @@ public final class VoiceRoundTrip {
             example = example.replace("maxAudioBytes:", "providerQueueCapacity: \"64\"\n      maxAudioBytes:")
                     .replace("maxOutputTokens:", "providerQueueCapacity: \"64\"\n      maxOutputTokens:");
         }
+        if (timed) example = example.replace("providerQueueCapacity:",
+                "providerQueueTimeoutMillis: \"5000\"\n      providerQueueCapacity:");
         Path temporary = Files.createTempFile("ominicat-voice-", ".yaml");
         RuntimeConfig config;
         try {
@@ -100,7 +103,8 @@ public final class VoiceRoundTrip {
             if (stage.type().startsWith("openai-")) {
                 String expected = stage.type().equals("openai-speech")
                         ? (queued ? "16" : null) : (upstream ? "64" : null);
-                if (!java.util.Objects.equals(expected, options.get("providerQueueCapacity"))) {
+                if (!java.util.Objects.equals(expected, options.get("providerQueueCapacity"))
+                        || !java.util.Objects.equals(timed ? "5000" : null, options.get("providerQueueTimeoutMillis"))) {
                     throw new AssertionError("unexpected provider queue setting");
                 }
             }
@@ -199,8 +203,9 @@ public final class VoiceRoundTrip {
 
     public static void main(String[] args) throws Exception {
         String scenario = args[0];
-        boolean gap = scenario.startsWith("gap-");
-        boolean offloadTrial = gap || scenario.equals("upstream-burst");
+        boolean waitTrial = scenario.startsWith("wait-");
+        boolean gap = scenario.startsWith("gap-") || waitTrial && !scenario.equals("wait-burst");
+        boolean offloadTrial = gap || waitTrial || scenario.equals("upstream-burst");
         boolean pair = gap || scenario.startsWith("pair-");
         boolean queueTrial = pair || offloadTrial || scenario.startsWith("single-");
         int millis = switch (args[1]) {
@@ -210,7 +215,8 @@ public final class VoiceRoundTrip {
         };
         String workload = queueTrial ? scenario.substring(scenario.indexOf('-') + 1) : scenario;
         boolean queued = offloadTrial || queueTrial && args[1].equals("B");
-        boolean upstream = offloadTrial && args[1].equals("B");
+        boolean upstream = waitTrial || offloadTrial && args[1].equals("B");
+        boolean timed = waitTrial && args[1].equals("B");
         boolean paced = !workload.equals("burst");
         int size = switch (workload) {
             case "burst", "paced-1s", "0-asr", "500-asr", "500-chat", "5000-asr", "5000-chat" -> 48000;
@@ -219,7 +225,8 @@ public final class VoiceRoundTrip {
         };
         int warmup = paced ? 2 : 48, samples = paced ? 5 : 128;
         int turns = (warmup + samples) * (pair ? 2 : 1);
-        var trial = new VoiceRoundTrip(turns, size, millis, paced, workload.equals("delayed-5s"), scenario);
+        var trial = new VoiceRoundTrip(turns, size, millis, paced, workload.equals("delayed-5s"),
+                waitTrial ? "gap-" + workload : scenario);
         var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 8);
         http.createContext("/v1/audio/transcriptions", trial::transcribe);
         http.createContext("/v1/chat/completions", trial::reply);
@@ -229,7 +236,8 @@ public final class VoiceRoundTrip {
         if (pair) http.setExecutor(pool);
         http.start();
         try {
-            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(), millis, queued, upstream);
+            RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(),
+                    millis, queued, upstream, timed);
             try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
                 try (var client = new RawWebSocketClient(server.port())) {
                     if (client.status != 101) throw new AssertionError("upgrade");

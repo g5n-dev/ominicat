@@ -4721,6 +4721,49 @@ python3 scripts/paired_transport.py reports/performance-audit/upstream-off-2027-
 python3 scripts/paired_transport.py reports/performance-audit/upstream-wait-2027-01-01/paired.json
 ```
 
+## 等待提供方工作线程
+
+[有序 HTTP 队列](#下一轮上游请求期间的音频交付)中，帧可能在自身 HTTP 超时开始前一直等候。两份语音示例的第二个边界帧在整个 3.5 秒的测试窗口内持续等待合成。为合成设置 `providerQueueTimeoutMillis` 为 650 后，同一夹具收到首段音频和 `1011` 关闭帧。旧对端到达 EOF 前，唯一的名额已能接纳新会话并返回所有预期采样。原有 10 秒响应体空闲和 30 秒 HTTP 超时保持生效。另一个测试阻塞共享计时线程直到过期，检查工作线程的时钟。
+
+[跨版本对照](../../reports/performance-audit/queue-deadline-off-2027-01-01/paired.json)比较 `e4c64b1` 与候选版本，保留原有 HTTP 超时，先用同步阶段与整段响应，再启用所有队列和 20 毫秒音频。[配置对照](../../reports/performance-audit/queue-deadline-2027-01-01/paired.json)在相同候选版本上比较 A 不限排队时间、B 每帧限制 5000 毫秒。转写和聊天的队列容量各为 64，合成为 16。即时场景发送一句话，测至验证首包音频及完成全部响应。其余场景用两段各一秒的回复，下一轮转写或聊天延迟 0 或 500 毫秒，沿用[交付检查](#下一轮上游请求期间的音频交付)的时间点，测至**第二包**音频。所有计时对照都在成功路径核对精确响应、轮次边界、对端调用和资源释放。结果反映测量中未触发超时时的开销。
+
+Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定 512 MiB 堆。每行按 ABBA、BAAB、ABBA 顺序运行 12 个独立 JVM。每进程即时组预热 48 次、测量 128 次，限速组预热 2 对、测量 5 对。时间列给出每侧六个进程均值的平均与范围，比值按三个配对区组统计。首次耗时覆盖建连后的第一次完整交互。CPU 和分配量包含本机对端。`wait-burst` 单独做 JFR 采样，GC 次数 5 → 5，累计暂停 10.46 → 11.34 毫秒。
+
+| 场景 | 计时点 A 毫秒 | 计时点 B 毫秒 | 计时点 A/B | 完整 A 毫秒 | 完整 B 毫秒 | 完整 A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision-burst | 2.53 [2.51–2.56] | 2.54 [2.48–2.56] | 1.00× [0.99–1.01] | 2.54 [2.52–2.57] | 2.55 [2.49–2.57] | 1.00× [0.99–1.01] |
+| revision-wait-burst | 2.30 [2.27–2.37] | 2.28 [2.25–2.30] | 1.01× [1.00–1.02] | 2.65 [2.61–2.72] | 2.62 [2.57–2.64] | 1.01× [1.00–1.03] |
+| wait-burst | 2.25 [2.21–2.30] | 2.28 [2.22–2.32] | 0.99× [0.98–0.99] | 2.59 [2.55–2.64] | 2.61 [2.56–2.65] | 0.99× [0.98–1.00] |
+| wait-0-asr | 70.92 [65.72–73.55] | 71.68 [69.11–73.37] | 0.99× [0.98–1.00] | 2038.75 [2035.51–2040.83] | 2040.10 [2038.48–2041.44] | 1.00× [1.00–1.00] |
+| wait-500-chat | 71.98 [68.23–75.55] | 73.94 [70.75–77.83] | 0.97× [0.92–1.05] | 2040.28 [2036.45–2043.82] | 2040.23 [2038.67–2041.35] | 1.00× [1.00–1.00] |
+
+| 场景 | 进程 CPU 微秒 | KiB/op | 首次 毫秒 |
+| --- | ---: | ---: | ---: |
+| revision-burst | 10482.77 → 10878.96 | 1044.68 → 1045.14 | 63.40 → 63.00 |
+| revision-wait-burst | 13154.18 → 12975.24 | 1127.68 → 1127.61 | 66.85 → 65.96 |
+| wait-burst | 12909.46 → 13151.62 | 1127.65 → 1132.99 | 66.66 → 66.71 |
+| wait-0-asr | 298611.87 → 309958.60 | 2440.53 → 2448.92 | 2083.01 → 2083.35 |
+| wait-500-chat | 309261.30 → 306987.93 | 2435.59 → 2444.08 | 2083.82 → 2090.19 |
+
+启用逐帧等待时限后，成功突发交付的平均耗时从 2.59 到 2.61 毫秒，CPU 从 12.91 到 13.15 毫秒，分配量从 1127.65 到 1132.99 KiB。聊天回复有延迟时，前一句第二包音频耗时为 71.98 和 73.94 毫秒，范围重叠。两轮回复全部完成仍为 2.04 秒。该选项用于限制提供方工作开始前的等待，本组未显示加速。定时器可能已经认领某个请求，但尚未报告失败。串行工作线程会跳过后续请求，直至重置等待该线程退出，避免越过已过期的轮次。
+
+独立 JFR 录制覆盖进程启动、48 次预热和 128 次测量。CPU 列显示叶帧采样首位及样本数，分配列显示权重最高的类型。短录制可能出现并列。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `wait-burst` | A | `ExchangeImpl.<init>` (5) | `byte[]` | 5 | 10.46 |
+| `wait-burst` | B | `Random.nextBytes` (2) | `byte[]` | 5 | 11.34 |
+
+```sh
+git worktree add --detach reports/local/queue-wait-base e4c64b1b83c829989dd00dbbbe237678c85efa59
+(cd reports/local/queue-wait-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/queue-deadline-off.json --base reports/local/queue-wait-base --collect queue-deadline-off
+python3 scripts/paired_transport.py reports/local/queue-deadline.json --collect queue-deadline
+python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-off-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-2027-01-01/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

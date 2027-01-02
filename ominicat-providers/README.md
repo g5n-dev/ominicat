@@ -51,6 +51,19 @@ With only [speech](#ordered-background-speech) queued, the next recognition can 
 
 Each queued frame holds an async handle until delivery finishes. Outputs rejoin the bounded session FIFO. Multiple stages share that FIFO and its separate handle limit. Account for the largest burst of microphone packets, text fragments and PCM chunks, including work in progress. A full queue or exhausted handle budget fails the session. Interruption cancels old work and waits for each worker to stop before resetting its processor. Graceful finish drains accepted work. HTTP timeouts apply to the calls and response reads, excluding prior queue time.
 
+#### Waiting for a worker
+
+`providerQueueTimeoutMillis` is a per-frame wait budget. It defaults to `0` (disabled). Values `1`–`300000` require a positive `providerQueueCapacity` on the same HTTP stage. For example, this fragment limits how long a frame can wait for a busy synthesizer.
+
+```yaml
+options:
+  providerQueueCapacity: "16"
+  providerQueueTimeoutMillis: "5000"
+  pcmChunkMillis: "20"
+```
+
+The clock starts at dispatch to the provider queue and stops when that worker takes the frame. Input waiting in the session FIFO is outside this budget. The active request keeps its separate HTTP timeouts. Additional frames, response bytes and heartbeats cannot extend an existing wait. A queued boundary can time out while the previous request still produces audio. Choose a budget above the longest backlog you intend to drain, including the duration of earlier spoken replies. Expiry fails the session and closes a live WebSocket with `1011`. Interrupt cancels previous waits and each new frame gets a fresh budget. `config/voice.yaml` and `deploy/voice-assistant/runtime.yaml` leave queues and wait deadlines off.
+
 ## Separate audio streams
 
 ```yaml

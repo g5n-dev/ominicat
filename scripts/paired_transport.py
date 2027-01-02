@@ -287,6 +287,16 @@ WORKLOADS['upstream-wait'] = dict(
     VOICE, modes=('A', 'B'), shared=UPSTREAM_SOURCES,
     cases={'upstream-burst': 54, **dict.fromkeys(GAPS, 108)},
     iterations=dict.fromkeys(GAPS, (2, 5)))
+QUEUE_TIMING = [SPEECH_QUEUE, BODY + 'Options.java', BODY + 'CompatibleClient.java']
+TIMER_FILES = [BODY + 'ProviderTimers.java', BODY + 'QueueDeadline.java']
+WORKLOADS['queue-deadline-off'] = dict(
+    VOICE, cases={'burst': 5, 'wait-burst': 54}, flags=['A'],
+    shared=[path for path in UPSTREAM_SOURCES if path not in QUEUE_TIMING],
+    changed=QUEUE_TIMING, added=TIMER_FILES)
+WORKLOADS['queue-deadline'] = dict(
+    VOICE, modes=('A', 'B'), shared=[*UPSTREAM_SOURCES, *TIMER_FILES],
+    cases={'wait-burst': 54, 'wait-0-asr': 108, 'wait-500-chat': 108},
+    iterations={'wait-0-asr': (2, 5), 'wait-500-chat': (2, 5)})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

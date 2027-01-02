@@ -77,6 +77,10 @@ The [overlap checks](../docs/performance-audit.md#processing-the-next-utterance-
 
 [Delivery checks](../docs/performance-audit.md#audio-delivery-during-the-next-provider-request) use `--collect upstream-off` across builds and `--collect upstream-wait` on one build. In `gap-` cases, `first` ends when the second PCM packet of the first turn passes verification. `complete` includes both replies.
 
+## Provider queue wait
+
+[Queue timing](../docs/performance-audit.md#waiting-for-a-provider-worker) uses `--collect queue-deadline-off` for the defaults and `--collect queue-deadline` for the 5000 ms limit. `QueueDeadlineTest` and `VoiceRecoveryTest` exercise expiration separately.
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

@@ -15,7 +15,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -203,11 +202,5 @@ class ResponseIdleTimeoutTest extends ProviderHttpTestSupport {
                 assertTrue(output.stream().allMatch(frame -> frame.equals(new Frame.Text("tick"))));
             } finally { release.countDown(); }
         }
-    }
-
-    private static ScheduledThreadPoolExecutor scheduler() throws ReflectiveOperationException {
-        var field = CompatibleClient.class.getDeclaredField("DEADLINES");
-        field.setAccessible(true);
-        return (ScheduledThreadPoolExecutor) field.get(null);
     }
 }
