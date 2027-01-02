@@ -54,7 +54,7 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "96493973bbb58fe304992d4bafac4a9130e65c78ebc72f7cb1b7a13896676bab"
+      "source_sha256": "d92c0329b1f5a4c84e85183d30c52cf0277651d8010f6aedd169ffa594aa7df0"
     },
     {
       "source": "docs/configuration.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "06301e3c182cad82ea1143ab1d49aec74ebb00558438608f706bc53d7150824a"
+      "source_sha256": "0118adfbfd552157091af92433544f3df36427c7b23371a51c439ce6f64d8474"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "dd2e4a9c676f136db59840efe5be93381b75976aa1423957e9979ee203e68a68"
+      "source_sha256": "a3542bed856354d5a89b575265440bfb666f1c7709eee4bc5bc9fb3d2bcdaaa8"
     },
     {
       "source": "docs/performance.md",

@@ -867,6 +867,12 @@ Java 17 passed 956 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 Java 17 coverage and SBOM passed 987 tests and 512 stress seeds. Java 21 and 25 passed 218 and 218 focused tests respectively. Each JDK also passed 32768 callback stress seeds and 33554432 operations. The first draft failed the nested order test. The corrected implementation also covers publication during concurrent completion, registration after invalidation, repeated interruption, slot reuse, release failures, retirement after GC and parked virtual workers with thread tracking disabled.
 
+## Reusing callback slots in registration order
+
+[Reusing callback slots in registration order](performance-audit.md#reusing-callback-slots-in-registration-order) covers growth after a wrap, middle removals, slot reuse and interrupted recovery. At 65536 callbacks with half replaced, Java 17 loopback replies improved 1.25×. Acknowledgement P99 rose 282.81 → 311.29 µs. At 1000000 pending callbacks the incremental median reply was nearly unchanged across three JDKs. A single early completion and its subsequent recovery both improved. The long Java 25 control at 256 callbacks shows a slower reply. Measure both milestones under the intended callback mix.
+
+Java 17 passed 991 tests under coverage and SBOM with 512 seeds. Java 21 and 25 passed 222 and 222 targeted tests. Each JDK also passed 32768 seeds with 33554432 callback operations.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

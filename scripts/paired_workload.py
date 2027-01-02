@@ -364,6 +364,17 @@ WORKLOADS['live-cancellation'] = dict(
 WORKLOADS['active-owner'] = dict(
     WORKLOADS['retirement'],
     shared=[*WORKLOADS['live-cancellation']['shared'], CORE + 'WorkerThreads.java'])
+_ACTIONS = CORE + 'CancellationActions.java'
+WORKLOADS['action-slots'] = dict(
+    fixture='CancellationOrderProbe', method='batch', parameter='scenario',
+    scenarios=['fifo-2-wide', 'fifo-256', 'fifo-65536', 'rolling-256', 'rolling-65536', 'reverse-65536',
+               'middle-256', 'middle-65536', 'middle-1000000', 'random-65536', 'cancel-65536'],
+    variants={'A': None, 'B': None}, source=_ACTIONS, shared=[CORE + 'Frame.java'])
+WORKLOADS['action-retire'] = dict(
+    WORKLOADS['active-owner'], source=_ACTIONS,
+    shared=[*WORKLOADS['active-owner']['shared'], CORE + 'PipelineSession.java'],
+    scenarios=['fifo-2', 'fifo-3', 'fifo-256', 'fifo-8192', 'fifo-8193', 'fifo-8194', 'fifo-65536',
+               'random-512', 'reverse-512', 'random-65536', 'reverse-65536'])
 WORKLOADS['queue-cursor'] = dict(
     fixture='SessionQueueProbe', method='burst', parameter='scenario', worker_teardown=True,
     scenarios=['input-1', 'input-512', 'worker-1', 'worker-16', 'worker-512', 'worker-1024',

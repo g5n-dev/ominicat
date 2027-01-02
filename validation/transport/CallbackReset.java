@@ -15,12 +15,15 @@ public final class CallbackReset implements TransportTrial.Exchange, ProcessorFa
     private static final String INTERRUPT = "{\"type\":\"interrupt\"}";
     private final int count;
     private final int stride;
+    private final AsyncEmitter[] rotate;
     private RawWebSocketClient client;
     private volatile int resets;
 
-    private CallbackReset(int count, int stride) {
+    private CallbackReset(int count, int stride, boolean rolling) {
         this.count = count;
         this.stride = stride;
+        if (rolling && stride != 1) throw new IllegalArgumentException("rotation registers every release");
+        rotate = new AsyncEmitter[rolling ? count / 2 : 0];
     }
 
     @Override public String type() { return "callback-reset"; }
@@ -31,7 +34,7 @@ public final class CallbackReset implements TransportTrial.Exchange, ProcessorFa
 
     @Override public Processor create(Map<String, String> options) {
         if (options.containsKey("expand")) return (frame, sink) -> {
-            int copies = setup(frame) ? count : 1;
+            int copies = setup(frame) ? count + rotate.length : 1;
             for (int i = 0; i < copies; i++) sink.accept(frame);
         };
         return new AsyncProcessor() {
@@ -48,9 +51,18 @@ public final class CallbackReset implements TransportTrial.Exchange, ProcessorFa
                 }
                 int index = registered++;
                 if (stride > 0 && index % stride == 0) {
-                    emitter.onCancel(() -> check(released++ * stride == index));
+                    emitter.onCancel(() -> check(rotate.length + released++ * stride == index));
                 }
-                if (registered == count) {
+                if (index < rotate.length) rotate[index] = emitter;
+                if (registered == count && rotate.length > 0) {
+                    // Complete the oldest callbacks and refill those slots before interruption.
+                    for (int i = 0; i < rotate.length; i++) {
+                        rotate[i].complete();
+                        check(!rotate[i].isCancelled());
+                        rotate[i] = null;
+                    }
+                }
+                if (registered == count + rotate.length) {
                     last = emitter;
                     // The preparation echo follows the last registration.
                     check(emitter.tryEmit(frame));
@@ -58,7 +70,7 @@ public final class CallbackReset implements TransportTrial.Exchange, ProcessorFa
             }
 
             @Override public void onInterrupt() {
-                check(registered == count);
+                check(registered == count + rotate.length);
                 check(released == (stride == 0 ? 0 : 1 + (count - 1) / stride));
                 check(last.isCancelled() && !last.tryEmit(new Frame.Text("late")));
                 last.complete();
@@ -97,13 +109,16 @@ public final class CallbackReset implements TransportTrial.Exchange, ProcessorFa
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length != 1) throw new IllegalArgumentException("expected one callback scenario");
         String scenario = args[0];
-        String[] parts = scenario.split("-");
+        String[] parts = scenario.split("-", -1);
+        boolean rolling = parts.length == 3 && parts[2].equals("rolling");
+        if (!rolling && parts.length != 2) throw new IllegalArgumentException("expected count-stride[-rolling]");
         int count = Integer.parseInt(parts[0]);
         int stride = Integer.parseInt(parts[1]);
         int warmup = count <= 1024 ? 1024 : count <= 8193 ? 256 : 48;
         int samples = count <= 1024 ? 4096 : count <= 8193 ? 1024 : 192;
-        var probe = new CallbackReset(count, stride);
+        var probe = new CallbackReset(count, stride, rolling);
         var plugins = new PluginRegistry();
         plugins.register(probe);
         var stages = List.of(new RuntimeConfig.Stage(probe.type(), Map.of("expand", "yes")),

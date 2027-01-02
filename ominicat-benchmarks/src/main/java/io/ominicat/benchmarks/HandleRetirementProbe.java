@@ -25,7 +25,8 @@ import org.openjdk.jmh.annotations.TearDown;
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class HandleRetirementProbe {
-    @Param({"random-1", "random-64", "random-512", "reverse-512"}) public String scenario;
+    @Param({"random-1", "random-64", "random-512", "reverse-512", "fifo-2", "fifo-3", "fifo-256", "fifo-8192",
+            "fifo-8193", "fifo-8194", "fifo-65536", "random-65536", "reverse-65536"}) public String scenario;
     private final Semaphore ready = new Semaphore(0);
     private PipelineSession session;
     private Frame.Text[] inputs;
@@ -40,9 +41,10 @@ public class HandleRetirementProbe {
         inputs = new Frame.Text[count];
         callbacks = new AsyncEmitter[count];
         order = new int[count];
+        boolean fifo = scenario.startsWith("fifo-");
         for (int i = 0; i < count; i++) {
             inputs[i] = new Frame.Text("operation-" + i);
-            order[i] = count - 1 - i;
+            order[i] = fifo ? i : count - 1 - i;
         }
         if (scenario.startsWith("random")) {
             var random = new Random(426513);
