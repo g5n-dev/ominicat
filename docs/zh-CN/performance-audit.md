@@ -5631,6 +5631,113 @@ python3 scripts/paired_workload.py reports/local/active-owner.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/active-owner-2027-01-02/paired.json
 ```
 
+## 读取 PCM 元数据
+
+一段突发语音可以包含数百个采样位置不同的短 PCM 包。`InlineMedia` 识别 Studio 与公共编码器在 Base64 字段后写入的确切字段顺序。PCM 与[短转写](#短转写读取)共用有界的 `PlainFields` 游标检查字面量、无转义字符串和数字。音频路径要求在 512 个 UTF-16 代码单元内完整消费后缀。其他布局、更宽的整数及转义字符串交回常规解码器。依然由严格的 Base64 解码器及 `Frame.Audio` 校验并复制字节。解码状态仅在单条消息内有效。
+
+`WireDecodeProbe` 从非零偏移的直接缓冲区读取预先构造的 WebSocket 消息，将完整结果与原帧核对并检查缓冲区所有权。640 字节场景覆盖未知位置、明确位置、多语言轨道、含引号的轨道以及额外字段。另测图像、转写和控制消息。
+
+基线 `47243d9`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/audio-fields-2027-01-02/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `audio-640` | 756.97 [732.89–784.69] | 364.19 [357.94–374.07] | 2.08× [2.06–2.09] | 4496.01 → 2654.67 |
+| `audio-positioned` | 766.69 [746.18–776.92] | 370.87 [366.13–375.43] | 2.07× [2.03–2.09] | 4512.01 → 2656.00 |
+| `audio-track` | 808.68 [799.25–819.13] | 432.73 [428.24–437.53] | 1.87× [1.85–1.90] | 4976.01 → 3120.01 |
+| `audio-3840` | 1955.12 [1912.08–1973.41] | 1586.16 [1556.18–1607.85] | 1.23× [1.23–1.24] | 15160.03 → 13312.03 |
+| `audio-48k` | 19533.55 [19216.65–19637.97] | 18982.87 [18760.67–19183.57] | 1.03× [1.02–1.03] | 162361.48 → 160538.76 |
+| `audio-escaped` | 1139.92 [1116.67–1155.27] | 1163.33 [1129.78–1262.86] | 0.98× [0.95–1.00] | 4944.02 → 4944.02 |
+| `audio-extra` | 802.20 [789.18–807.18] | 792.16 [784.96–802.89] | 1.01× [1.01–1.02] | 4632.01 → 4528.01 |
+| `image-64k` | 25815.98 [25426.31–26010.76] | 25846.34 [25555.22–25995.49] | 1.00× [1.00–1.00] | 220458.55 → 220458.55 |
+| `transcript` | 231.91 [228.43–234.51] | 234.17 [231.74–236.40] | 0.99× [0.99–1.00] | 1496.00 → 1496.00 |
+| `transcript-escape` | 736.33 [716.23–755.27] | 736.74 [714.29–747.24] | 1.00× [0.99–1.01] | 2728.01 → 2728.01 |
+| `transcript-extra` | 766.43 [748.71–789.64] | 780.13 [762.05–802.70] | 0.98× [0.97–1.00] | 2776.01 → 2776.01 |
+| `transcript-envelope` | 1315.35 [1295.81–1359.58] | 1296.39 [1270.48–1323.73] | 1.01× [0.99–1.03] | 4600.02 → 4600.02 |
+| `turn-end` | 15.79 [15.68–15.92] | 15.81 [15.77–15.84] | 1.00× [1.00–1.00] | 16.00 → 16.00 |
+
+[完整交互](../../reports/performance-audit/audio-socket-2027-01-02/paired.json)用同样两个 JAR 和[语音夹具](#缓冲麦克风分包)。每个独立的 Java 17 进程预热 48 次，测量 128 轮，每行以相同区组顺序启动 12 个进程。本地对端核对上传 WAV 中的全部 PCM 字节、提示词和合成文本。首包列计到收到并核对第一个回复音频包，完整列计到两个边界及全部 50 个回复包。前两对时间列给出进程均值及范围，倍数比较各区组的完整耗时。最后三列为各进程的 P99、CPU 及分配量的平均值，包含对端。
+
+| 麦克风分包数 | 首包 A 毫秒 | 首包 B 毫秒 | 完整 A 毫秒 | 完整 B 毫秒 | 完整 A/B | 完整 P99 毫秒 | CPU 毫秒 | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 2.33 [2.27–2.45] | 2.35 [2.28–2.46] | 2.67 [2.61–2.82] | 2.69 [2.63–2.85] | 0.99× [0.96–1.03] | 3.95 → 3.94 | 13.11 → 13.18 | 1122.77 → 1080.20 |
+| 100 | 3.66 [3.61–3.71] | 3.86 [3.50–4.72] | 3.97 [3.92–4.02] | 4.18 [3.83–5.08] | 0.95× [0.86–1.01] | 5.61 → 6.30 | 19.30 → 19.70 | 1850.31 → 1678.07 |
+| 500 | 14.21 [13.84–14.51] | 14.16 [14.03–14.37] | 14.49 [14.12–14.79] | 14.45 [14.31–14.65] | 1.00× [1.00–1.01] | 16.51 → 16.38 | 34.07 → 34.39 | 5718.48 → 4856.34 |
+
+由于 100 包场景出现波动，使用相同的探针、JAR 与设置[完整复跑](../../reports/performance-audit/audio-repeat-2027-01-02/paired.json)，两组都保留全部进程的结果。
+
+| 麦克风分包数 | 首包 A 毫秒 | 首包 B 毫秒 | 完整 A 毫秒 | 完整 B 毫秒 | 完整 A/B | 完整 P99 毫秒 | CPU 毫秒 | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 2.31 [2.28–2.32] | 2.36 [2.33–2.38] | 2.65 [2.63–2.68] | 2.70 [2.68–2.73] | 0.98× [0.97–0.99] | 3.96 → 3.94 | 12.99 → 13.19 | 1123.01 → 1080.16 |
+| 100 | 3.96 [3.79–4.59] | 3.83 [3.65–4.08] | 4.28 [4.10–4.97] | 4.14 [3.97–4.39] | 1.03× [1.00–1.09] | 6.02 → 5.62 | 20.30 → 19.58 | 1849.97 → 1678.64 |
+| 500 | 14.02 [13.85–14.12] | 14.22 [14.08–14.37] | 14.30 [14.15–14.40] | 14.51 [14.36–14.66] | 0.99× [0.98–0.99] | 16.38 → 16.85 | 33.80 → 34.75 | 5714.51 → 4856.48 |
+
+[500 包写入对照](../../reports/performance-audit/audio-writes-2027-01-02/paired.json)沿用相同计时方法，双方转写等待容量均为 512。发送第一包前开始计时，发送列计至最后一次刷出，ASR 核对列计至上传校验结束。常规测试客户端每个麦克风包调用六次套接字写入，第二行用 2048 字节缓冲区合成每帧一次写入。
+
+| 写入方式 | 发送 A 毫秒 | 发送 B 毫秒 | ASR 核对 A 毫秒 | ASR 核对 B 毫秒 | 完整毫秒 | 完整 A/B | 完整 P99 毫秒 | CPU 毫秒 | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 每包六次 | 12.39 [12.18–12.56] | 12.36 [12.26–12.51] | 12.94 [12.72–13.09] | 12.90 [12.80–13.04] | 14.47 → 14.40 | 1.00× [0.99–1.01] | 16.91 → 16.32 | 34.53 → 34.50 | 5709.83 → 4856.78 |
+| 每帧一次 | 2.27 [2.03–2.39] | 2.23 [2.19–2.30] | 2.87 [2.63–2.99] | 2.82 [2.77–2.91] | 4.50 → 4.45 | 1.01× [0.99–1.03] | 6.13 → 5.90 | 22.25 → 22.31 | 5658.41 → 4816.45 |
+
+[PCM 变更](../../reports/performance-audit/audio-turns-2027-01-02/paired.json)使用麦克风对照的同一对服务端。[合并对照](../../reports/performance-audit/combined-turns-2027-01-02/paired.json)从[短转写输入](#短转写读取)复用 `4ab60b0` 的原始 A，对比本次 B。合并对照含期间的活动取消查询与活跃回调存活修复，测试采用同步规则。两项沿用四种发送顺序、预热、JVM 参数和 ABBA 顺序，各 983040 次交互。[额外字段对照](../../reports/performance-audit/extra-turns-2027-01-02/paired.json)在单项对照的两个版本上再做 786432 次交互，在转写后附加未识别的空值字段，两种长连接顺序都检查原有回显、评估和边界。耗时和资源列为两侧各六个进程的平均值，包括各进程的 P99。比值给出三个配对区组的均值与范围。
+
+| 版本 | 顺序 | 首条微秒 | 首条 P99 微秒 | 完整微秒 | 完整 A/B | 完整 P99 微秒 | CPU 微秒 | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PCM | `together` | 55.76 → 55.68 | 96.33 → 99.88 | 68.15 → 68.15 | 1.00 [0.98–1.01] | 121.72 → 124.28 | 211.05 → 201.91 | 16.06 → 16.05 |
+| PCM | `wait` | 43.22 → 41.56 | 95.13 → 80.46 | 96.30 → 92.60 | 1.04 [1.00–1.10] | 181.36 → 152.46 | 161.51 → 166.78 | 15.97 → 15.99 |
+| PCM | `together-long` | 51.39 → 50.94 | 82.41 → 78.62 | 62.57 → 61.96 | 1.01 [1.00–1.03] | 101.35 → 96.53 | 78.84 → 78.13 | 16.05 → 16.06 |
+| PCM | `wait-long` | 39.78 → 39.48 | 75.63 → 72.85 | 88.39 → 88.45 | 1.00 [0.98–1.01] | 144.12 → 140.49 | 80.93 → 80.84 | 16.05 → 16.06 |
+| Both | `together` | 59.27 → 55.55 | 116.98 → 93.22 | 71.00 → 67.61 | 1.05 [1.02–1.10] | 145.41 → 117.85 | 221.64 → 202.88 | 18.06 → 16.05 |
+| Both | `wait` | 43.01 → 41.69 | 83.80 → 79.97 | 94.40 → 92.66 | 1.02 [1.01–1.03] | 159.13 → 153.12 | 200.80 → 166.24 | 18.00 → 15.98 |
+| Both | `together-long` | 51.64 → 50.79 | 79.10 → 79.85 | 61.11 → 61.65 | 0.99 [0.98–1.00] | 96.10 → 97.88 | 75.78 → 76.93 | 18.06 → 16.06 |
+| Both | `wait-long` | 40.47 → 39.54 | 74.09 → 75.11 | 89.51 → 88.07 | 1.02 [1.01–1.03] | 146.17 → 143.44 | 81.35 → 80.63 | 18.05 → 16.06 |
+| Extra | `together-extra-long` | 51.94 → 52.25 | 80.33 → 80.21 | 61.02 → 61.34 | 0.99 [0.99–1.01] | 99.50 → 98.16 | 75.87 → 76.23 | 18.18 → 18.17 |
+| Extra | `wait-extra-long` | 40.72 → 40.55 | 72.95 → 71.45 | 89.09 → 88.60 | 1.01 [0.99–1.02] | 144.42 → 142.03 | 81.79 → 81.39 | 18.17 → 18.17 |
+
+带采样位置的 640 字节音频包耗时 766.69 → 370.87 纳秒，分配量 4512 → 2656 字节。48000 字节时耗时仅下降 3%。带转义的音频慢 2.1%，含额外字段的转写慢 1.8%，两者分配量不变。转写附带额外字段时，两种顺序下的套接字整轮均值变化都小于 0.6%。合并对照中，长连接连续发送再次出现小幅增加（61.11 → 61.65 微秒），等待回显时首条 P99 从 74.09 升到 75.11 微秒。合并对照的两种长连接顺序每轮都节省约 2 KiB。
+
+100 包对照复跑后变化方向相反（3.97 → 4.18 毫秒，随后 4.28 → 4.14 毫秒）。25 包两轮都稍慢。500 包首轮的完整耗时接近持平，第二轮慢 1.5%。CPU 分别增加 0.32 和 0.95 毫秒。两轮每次交互都节省约 860 KiB。每帧一次写入对完整耗时的影响比解码器改动更大。最明确的收益是每轮分配减少和解码器内部耗时下降。固定时长的解码录制中 B 完成的操作更多，GC 次数也更多。回环录制包括客户端掩码处理和全部提供方对端。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `audio-positioned` | A | `ByteBufUtil.firstIndexOf` (64) | `byte[]` | 93 | 72.12 |
+| `audio-positioned` | B | `ByteBufUtil.firstIndexOf` (127) | `byte[]` | 108 | 80.96 |
+
+套接字另做录制，包含初始化、48 次预热和 128 次各含 500 个麦克风包的交互，含全部对端。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `example-mic-500` | A | `Random.nextBytes` (65) | `byte[]` | 13 | 38.46 |
+| `example-mic-500` | B | `Random.nextBytes` (58) | `byte[]` | 13 | 39.69 |
+
+请在执行下方构建命令后运行套接字对照。
+
+```sh
+python3 scripts/paired_transport.py reports/local/audio-socket.json --base reports/local/audio-fields-base --collect audio-socket
+python3 scripts/paired_transport.py reports/performance-audit/audio-socket-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/audio-repeat.json --base reports/local/audio-fields-base --collect audio-socket
+python3 scripts/paired_transport.py reports/performance-audit/audio-repeat-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/audio-writes.json --base reports/local/audio-fields-base --collect audio-writes
+python3 scripts/paired_transport.py reports/performance-audit/audio-writes-2027-01-02/paired.json
+git worktree add --detach reports/local/combined-base 4ab60b04cb963cae25337b18f797e53da5dc0f64
+(cd reports/local/combined-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_transport.py reports/local/audio-turns.json --base reports/local/audio-fields-base --collect audio-turns
+python3 scripts/paired_transport.py reports/local/combined-turns.json --base reports/local/combined-base --collect combined-turns
+python3 scripts/paired_transport.py reports/performance-audit/audio-turns-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/combined-turns-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/extra-turns.json --base reports/local/audio-fields-base --collect extra-turns
+python3 scripts/paired_transport.py reports/performance-audit/extra-turns-2027-01-02/paired.json
+```
+
+```sh
+git worktree add --detach reports/local/audio-fields-base 47243d98ac70478cfb5a221f52856f15205156e5
+(cd reports/local/audio-fields-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/audio-fields.json --base reports/local/audio-fields-base --collect audio-fields
+python3 scripts/paired_workload.py reports/performance-audit/audio-fields-2027-01-02/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

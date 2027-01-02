@@ -21,12 +21,13 @@ public final class TurnTiming implements TransportTrial.Exchange {
     public static void main(String[] args) throws Exception {
         String scenario = args[0];
         boolean wait = switch (scenario) {
-            case "together", "together-long" -> false;
-            case "wait", "wait-long" -> true;
+            case "together", "together-long", "together-extra-long" -> false;
+            case "wait", "wait-long", "wait-extra-long" -> true;
             default -> throw new IllegalArgumentException("unknown schedule");
         };
         boolean longer = scenario.endsWith("-long");
-        new ConfiguredRoundTrip().run("conversation", scenario, longer ? 16384 : 4096, longer ? 32768 : 8192,
+        String profile = scenario.endsWith("-extra-long") ? "conversation-extra" : "conversation";
+        new ConfiguredRoundTrip().run(profile, scenario, longer ? 16384 : 4096, longer ? 32768 : 8192,
                 wait, TurnTiming::new);
     }
 

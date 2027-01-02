@@ -36,26 +36,33 @@ public final class ConfiguredRoundTrip {
         String name = switch (scenario) {
             case "text" -> "demo";
             case "quiet", "voice", "interrupt", "image" -> "studio";
-            case "conversation" -> "conversation";
+            case "conversation", "conversation-extra" -> "conversation";
             default -> throw new IllegalArgumentException("unknown scenario");
         };
         RuntimeConfig source = RuntimeConfig.load(Path.of("config", name + ".yaml"));
         if (!source.host().equals("127.0.0.1") || source.tokenEnv() != null) throw new IllegalArgumentException();
         RuntimeConfig config = new RuntimeConfig(source.host(), 0, source.queueCapacity(), source.maxSessions(),
                 source.maxFrameBytes(), source.idleTimeoutSeconds(), null, source.stages(), source.maxConnections());
-        boolean evaluation = scenario.equals("conversation");
+        boolean evaluation = name.equals("conversation");
+        boolean extended = scenario.equals("conversation-extra");
         boolean cut = scenario.equals("interrupt");
         boolean active = cut || scenario.equals("voice");
         int count = warmup + samples;
         String[] inputs = new String[count];
+        String[] requests = extended ? new String[count] : inputs;
         String[] reports = evaluation ? new String[count] : null;
         for (int i = 0; i < count; i++) {
             inputs[i] = switch (scenario) {
                 case "text" -> codec.encode(new Frame.Text("Order " + i + " 已收到。"));
                 case "image" -> i < 32 ? image(i) : inputs[i % 32];
-                case "conversation" -> codec.encode(transcript(WINDOW + i));
+                case "conversation", "conversation-extra" -> codec.encode(transcript(WINDOW + i));
                 default -> pcm(i, active);
             };
+            // Prepare the extension outside the timed exchange. Echoes must
+            // still match the original transcript and the same evaluation.
+            if (extended) {
+                requests[i] = inputs[i].substring(0, inputs[i].length() - 1) + ",\"extra\":null}";
+            }
             if (evaluation) reports[i] = report(i + 1);
         }
         try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
@@ -74,7 +81,7 @@ public final class ConfiguredRoundTrip {
                 }
                 TransportTrial.Exchange exchange = i -> {
                     if (cut) peer.text(CUT);
-                    peer.text(inputs[i]);
+                    peer.text(requests[i]);
                     if (evaluation && !waitForTranscript) peer.text(BOUNDARY);
                     expect(peer, cut ? CUT : inputs[i]);
                     long first = System.nanoTime();

@@ -5631,6 +5631,113 @@ python3 scripts/paired_workload.py reports/local/active-owner.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/active-owner-2027-01-02/paired.json
 ```
 
+## Reading PCM metadata
+
+A voice burst can send hundreds of short PCM packets with distinct sample positions. `InlineMedia` recognizes the exact field sequence emitted by Studio and the public codec after the Base64 field. A bounded `PlainFields` cursor checks literals, unescaped strings and numbers for both PCM and [short transcripts](#reading-short-transcripts). The audio path must consume the entire suffix within 512 UTF-16 code units. Other layouts, wider integers and escaped strings use the regular decoder. The strict Base64 decoder and `Frame.Audio` still validate and snapshot the bytes. No decoder state crosses messages.
+
+`WireDecodeProbe` reads a prebuilt WebSocket message from a direct buffer at a nonzero offset, checks the complete result against the source frame and checks buffer ownership. The 640-byte cases include an unknown position, a known position, a multilingual track, a quoted track and an extra field. Image, transcript and control cases check unrelated paths.
+
+Baseline `47243d9` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/audio-fields-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `audio-640` | 756.97 [732.89–784.69] | 364.19 [357.94–374.07] | 2.08× [2.06–2.09] | 4496.01 → 2654.67 |
+| `audio-positioned` | 766.69 [746.18–776.92] | 370.87 [366.13–375.43] | 2.07× [2.03–2.09] | 4512.01 → 2656.00 |
+| `audio-track` | 808.68 [799.25–819.13] | 432.73 [428.24–437.53] | 1.87× [1.85–1.90] | 4976.01 → 3120.01 |
+| `audio-3840` | 1955.12 [1912.08–1973.41] | 1586.16 [1556.18–1607.85] | 1.23× [1.23–1.24] | 15160.03 → 13312.03 |
+| `audio-48k` | 19533.55 [19216.65–19637.97] | 18982.87 [18760.67–19183.57] | 1.03× [1.02–1.03] | 162361.48 → 160538.76 |
+| `audio-escaped` | 1139.92 [1116.67–1155.27] | 1163.33 [1129.78–1262.86] | 0.98× [0.95–1.00] | 4944.02 → 4944.02 |
+| `audio-extra` | 802.20 [789.18–807.18] | 792.16 [784.96–802.89] | 1.01× [1.01–1.02] | 4632.01 → 4528.01 |
+| `image-64k` | 25815.98 [25426.31–26010.76] | 25846.34 [25555.22–25995.49] | 1.00× [1.00–1.00] | 220458.55 → 220458.55 |
+| `transcript` | 231.91 [228.43–234.51] | 234.17 [231.74–236.40] | 0.99× [0.99–1.00] | 1496.00 → 1496.00 |
+| `transcript-escape` | 736.33 [716.23–755.27] | 736.74 [714.29–747.24] | 1.00× [0.99–1.01] | 2728.01 → 2728.01 |
+| `transcript-extra` | 766.43 [748.71–789.64] | 780.13 [762.05–802.70] | 0.98× [0.97–1.00] | 2776.01 → 2776.01 |
+| `transcript-envelope` | 1315.35 [1295.81–1359.58] | 1296.39 [1270.48–1323.73] | 1.01× [0.99–1.03] | 4600.02 → 4600.02 |
+| `turn-end` | 15.79 [15.68–15.92] | 15.81 [15.77–15.84] | 1.00× [1.00–1.00] | 16.00 → 16.00 |
+
+The [full exchange](../reports/performance-audit/audio-socket-2027-01-02/paired.json) uses the same JARs and [voice fixture](#buffering-microphone-packets). Each fresh Java 17 process warms up 48 times and measures 128 turns. For each row the same block order compares 12 processes. The local peer checks every PCM byte in the WAV upload, the prompt and the text sent to synthesis. First ends at the first verified reply packet. Full ends after both boundaries and all 50 reply packets. The first two pairs of columns show process means and ranges. Ratios compare full time by block. The last columns average each process's P99, CPU and allocation, including peers.
+
+| Microphone packets | First A ms | First B ms | Full A ms | Full B ms | Full A/B | Full P99 ms | CPU ms | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 2.33 [2.27–2.45] | 2.35 [2.28–2.46] | 2.67 [2.61–2.82] | 2.69 [2.63–2.85] | 0.99× [0.96–1.03] | 3.95 → 3.94 | 13.11 → 13.18 | 1122.77 → 1080.20 |
+| 100 | 3.66 [3.61–3.71] | 3.86 [3.50–4.72] | 3.97 [3.92–4.02] | 4.18 [3.83–5.08] | 0.95× [0.86–1.01] | 5.61 → 6.30 | 19.30 → 19.70 | 1850.31 → 1678.07 |
+| 500 | 14.21 [13.84–14.51] | 14.16 [14.03–14.37] | 14.49 [14.12–14.79] | 14.45 [14.31–14.65] | 1.00× [1.00–1.01] | 16.51 → 16.38 | 34.07 → 34.39 | 5718.48 → 4856.34 |
+
+The 100-packet result prompted a [second full run](../reports/performance-audit/audio-repeat-2027-01-02/paired.json) with the same probes, JARs and settings. Both sets include every fork.
+
+| Microphone packets | First A ms | First B ms | Full A ms | Full B ms | Full A/B | Full P99 ms | CPU ms | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 2.31 [2.28–2.32] | 2.36 [2.33–2.38] | 2.65 [2.63–2.68] | 2.70 [2.68–2.73] | 0.98× [0.97–0.99] | 3.96 → 3.94 | 12.99 → 13.19 | 1123.01 → 1080.16 |
+| 100 | 3.96 [3.79–4.59] | 3.83 [3.65–4.08] | 4.28 [4.10–4.97] | 4.14 [3.97–4.39] | 1.03× [1.00–1.09] | 6.02 → 5.62 | 20.30 → 19.58 | 1849.97 → 1678.64 |
+| 500 | 14.02 [13.85–14.12] | 14.22 [14.08–14.37] | 14.30 [14.15–14.40] | 14.51 [14.36–14.66] | 0.99× [0.98–0.99] | 16.38 → 16.85 | 33.80 → 34.75 | 5714.51 → 4856.48 |
+
+The [500-packet write controls](../reports/performance-audit/audio-writes-2027-01-02/paired.json) use the same timing protocol with 512 waiting slots for ASR on both builds. Timing starts before sending the first packet. Send ends at the final flush and ASR check at the verified upload. The standard peer makes six socket writes per microphone packet. A 2048-byte buffer joins them into one write per frame in the second row.
+
+| Write pattern | Send A ms | Send B ms | ASR check A ms | ASR check B ms | Full ms | Full A/B | Full P99 ms | CPU ms | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Six per packet | 12.39 [12.18–12.56] | 12.36 [12.26–12.51] | 12.94 [12.72–13.09] | 12.90 [12.80–13.04] | 14.47 → 14.40 | 1.00× [0.99–1.01] | 16.91 → 16.32 | 34.53 → 34.50 | 5709.83 → 4856.78 |
+| One per frame | 2.27 [2.03–2.39] | 2.23 [2.19–2.30] | 2.87 [2.63–2.99] | 2.82 [2.77–2.91] | 4.50 → 4.45 | 1.01× [0.99–1.03] | 6.13 → 5.90 | 22.25 → 22.31 | 5658.41 → 4816.45 |
+
+The [PCM change](../reports/performance-audit/audio-turns-2027-01-02/paired.json) uses the same server pair as the microphone runs. The [combined comparison](../reports/performance-audit/combined-turns-2027-01-02/paired.json) reuses the original A from [short transcript input](#reading-short-transcripts) at `4ab60b0` and this B. The combined comparison includes the intervening live cancellation check and active owner fix. It uses synchronous rules. Both repeat the same four schedules, warmups, JVM flags and ABBA ordering for 983040 exchanges each. The [extra field control](../reports/performance-audit/extra-turns-2027-01-02/paired.json) appends an unrecognized null field to the transcripts in 786432 further exchanges on the isolated pair. It verifies the same echoes, evaluations and boundaries in both long schedules. Times and resource use show the average across six processes on each side, including process P99. Ratios give mean and range of the three paired blocks.
+
+| Build | Schedule | First µs | First P99 µs | Full µs | Full A/B | Full P99 µs | CPU µs | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PCM | `together` | 55.76 → 55.68 | 96.33 → 99.88 | 68.15 → 68.15 | 1.00 [0.98–1.01] | 121.72 → 124.28 | 211.05 → 201.91 | 16.06 → 16.05 |
+| PCM | `wait` | 43.22 → 41.56 | 95.13 → 80.46 | 96.30 → 92.60 | 1.04 [1.00–1.10] | 181.36 → 152.46 | 161.51 → 166.78 | 15.97 → 15.99 |
+| PCM | `together-long` | 51.39 → 50.94 | 82.41 → 78.62 | 62.57 → 61.96 | 1.01 [1.00–1.03] | 101.35 → 96.53 | 78.84 → 78.13 | 16.05 → 16.06 |
+| PCM | `wait-long` | 39.78 → 39.48 | 75.63 → 72.85 | 88.39 → 88.45 | 1.00 [0.98–1.01] | 144.12 → 140.49 | 80.93 → 80.84 | 16.05 → 16.06 |
+| Both | `together` | 59.27 → 55.55 | 116.98 → 93.22 | 71.00 → 67.61 | 1.05 [1.02–1.10] | 145.41 → 117.85 | 221.64 → 202.88 | 18.06 → 16.05 |
+| Both | `wait` | 43.01 → 41.69 | 83.80 → 79.97 | 94.40 → 92.66 | 1.02 [1.01–1.03] | 159.13 → 153.12 | 200.80 → 166.24 | 18.00 → 15.98 |
+| Both | `together-long` | 51.64 → 50.79 | 79.10 → 79.85 | 61.11 → 61.65 | 0.99 [0.98–1.00] | 96.10 → 97.88 | 75.78 → 76.93 | 18.06 → 16.06 |
+| Both | `wait-long` | 40.47 → 39.54 | 74.09 → 75.11 | 89.51 → 88.07 | 1.02 [1.01–1.03] | 146.17 → 143.44 | 81.35 → 80.63 | 18.05 → 16.06 |
+| Extra | `together-extra-long` | 51.94 → 52.25 | 80.33 → 80.21 | 61.02 → 61.34 | 0.99 [0.99–1.01] | 99.50 → 98.16 | 75.87 → 76.23 | 18.18 → 18.17 |
+| Extra | `wait-extra-long` | 40.72 → 40.55 | 72.95 → 71.45 | 89.09 → 88.60 | 1.01 [0.99–1.02] | 144.42 → 142.03 | 81.79 → 81.39 | 18.17 → 18.17 |
+
+The 640-byte positioned packet took 766.69 → 370.87 ns and used 4512 → 2656 bytes. At 48000 bytes, time fell by only 3%. Escaped audio took 2.1% longer and transcripts with an extra field took 1.8% longer at unchanged allocation. With an extra transcript field the full socket means shifted by less than 0.6% in either direction. The combined comparison again showed a small increase for the long back-to-back schedule (61.11 → 61.65 µs). The first P99 with a wait rose from 74.09 to 75.11 µs. Both long schedules saved about 2 KiB per turn on this combined pair.
+
+The 100-packet comparison changed direction on repetition (3.97 → 4.18 ms, then 4.28 → 4.14 ms). At 25 packets both runs were slightly slower. At 500 packets full time was nearly flat in the first comparison and 1.5% slower in the second. CPU went up by 0.32 and 0.95 ms respectively. Both runs saved about 860 KiB per turn. The one-write control changed full time more than the decoder change did. The clearest benefits here are less allocation per turn and less time inside the decoder. In the fixed-duration decode recording, B completed more operations and had more collections. The loopback recordings include client masking and all provider peers.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `audio-positioned` | A | `ByteBufUtil.firstIndexOf` (64) | `byte[]` | 93 | 72.12 |
+| `audio-positioned` | B | `ByteBufUtil.firstIndexOf` (127) | `byte[]` | 108 | 80.96 |
+
+A separate socket recording includes setup, 48 warmups and 128 measured turns of 500 microphone packets, including all peers.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `example-mic-500` | A | `Random.nextBytes` (65) | `byte[]` | 13 | 38.46 |
+| `example-mic-500` | B | `Random.nextBytes` (58) | `byte[]` | 13 | 39.69 |
+
+Run the socket comparison after the build commands below.
+
+```sh
+python3 scripts/paired_transport.py reports/local/audio-socket.json --base reports/local/audio-fields-base --collect audio-socket
+python3 scripts/paired_transport.py reports/performance-audit/audio-socket-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/audio-repeat.json --base reports/local/audio-fields-base --collect audio-socket
+python3 scripts/paired_transport.py reports/performance-audit/audio-repeat-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/audio-writes.json --base reports/local/audio-fields-base --collect audio-writes
+python3 scripts/paired_transport.py reports/performance-audit/audio-writes-2027-01-02/paired.json
+git worktree add --detach reports/local/combined-base 4ab60b04cb963cae25337b18f797e53da5dc0f64
+(cd reports/local/combined-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+python3 scripts/paired_transport.py reports/local/audio-turns.json --base reports/local/audio-fields-base --collect audio-turns
+python3 scripts/paired_transport.py reports/local/combined-turns.json --base reports/local/combined-base --collect combined-turns
+python3 scripts/paired_transport.py reports/performance-audit/audio-turns-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/combined-turns-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/extra-turns.json --base reports/local/audio-fields-base --collect extra-turns
+python3 scripts/paired_transport.py reports/performance-audit/extra-turns-2027-01-02/paired.json
+```
+
+```sh
+git worktree add --detach reports/local/audio-fields-base 47243d98ac70478cfb5a221f52856f15205156e5
+(cd reports/local/audio-fields-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/audio-fields.json --base reports/local/audio-fields-base --collect audio-fields
+python3 scripts/paired_workload.py reports/performance-audit/audio-fields-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

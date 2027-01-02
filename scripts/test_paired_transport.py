@@ -31,6 +31,11 @@ ARCHIVES = {
     'first-speech-off': 'first-speech-off-2027-01-02',
     'first-speech': 'first-speech-2027-01-02',
     'streaming-example': 'streaming-example-2027-01-02',
+    'audio-turns': 'audio-turns-2027-01-02',
+    'extra-turns': 'extra-turns-2027-01-02',
+    'combined-turns': 'combined-turns-2027-01-02',
+    'audio-socket': 'audio-socket-2027-01-02',
+    'audio-writes': 'audio-writes-2027-01-02',
     'mic-socket': 'mic-socket-2027-01-02',
     'mic-writes': 'mic-writes-2027-01-02',
     'timeout-counts': 'timeout-counts-2027-01-01',
@@ -433,6 +438,39 @@ class TransportEvidenceTest(unittest.TestCase):
             row['samples'] = count
             with self.assertRaises(ValueError):
                 trial.summarize(variant)
+
+    def test_audio_reader_checks_both_transcript_baselines(self):
+        isolated = self.matrix_metadata('audio-turns')
+        extra = self.matrix_metadata('extra-turns')
+        self.assertEqual(isolated['hashes'], extra['hashes'])
+        self.assertEqual(isolated['compiled'], extra['compiled'])
+        combined = self.matrix_metadata('combined-turns')
+        earlier = self.matrix_metadata('turn-decoding')
+        audio = self.matrix_metadata('audio-socket')
+        self.assertEqual(earlier['hashes']['A'], combined['hashes']['A'])
+        self.assertEqual(combined['hashes']['B'], isolated['hashes']['B'])
+        for side in 'AB':
+            self.assertEqual(audio['hashes'][side][trial.SERVER], isolated['hashes'][side][trial.SERVER])
+        self.assertEqual(combined['hashes']['fixture'], isolated['hashes']['fixture'])
+
+    def test_microphone_metadata_uses_the_same_builds_on_the_wire(self):
+        timing = self.matrix_metadata('audio-socket')
+        repeat = self.matrix_metadata('audio-socket', 'audio-repeat-2027-01-02')
+        self.assertEqual(timing, repeat)
+        control = self.matrix_metadata('audio-writes')
+        for side in 'AB':
+            self.assertEqual(timing['hashes'][side], control['hashes'][side])
+        archive = trial.ROOT / 'reports/performance-audit/audio-fields-2027-01-02/paired.json'
+        decode = trial.parse_json('decode', trial.privacy_check('decode', archive.read_bytes()))
+        for side in 'AB':
+            cost = decode['hashes']['variants'][side]
+            server = timing['hashes'][side]
+            self.assertEqual(cost['jar'], server[trial.SERVER])
+            self.assertTrue(cost['sources'].items() <= server.items())
+        old, new = (timing['hashes'][s] for s in 'AB')
+        self.assertEqual({trial.TRANSPORT + 'PlainFields.java'}, set(new) - set(old))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'InlineMedia.java', trial.TRANSPORT + 'PlainTranscript.java'},
+                         {name for name in old if old[name] != new[name]})
 
     def test_transcript_costs_and_turn_timings_share_both_builds(self):
         timing = self.matrix_metadata('turn-decoding')
