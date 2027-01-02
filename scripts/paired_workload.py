@@ -354,6 +354,13 @@ WORKLOADS['inbox'] = dict(WORKLOADS['routing'], scenarios=WORKLOADS['routing']['
                           source=CORE + 'PipelineSession.java', added=[CORE + 'SessionQueue.java'],
                           shared=[CORE + name + '.java' for name in (
                               'Pipeline', 'EnvelopeProcessor', 'Frame', 'WorkerThreads', 'SynchronousSink')])
+WORKLOADS['queue-cursor'] = dict(
+    fixture='SessionQueueProbe', method='burst', parameter='scenario', worker_teardown=True,
+    scenarios=['input-1', 'input-512', 'worker-1', 'worker-16', 'worker-512', 'worker-1024',
+               'callback-1', 'callback-512', 'mixed-512'],
+    variants={'A': None, 'B': None}, source=CORE + 'SessionQueue.java',
+    shared=[CORE + name + '.java' for name in (
+        'PipelineSession', 'SessionOptions', 'Pipeline', 'Frame', 'WorkerThreads', 'SynchronousSink')])
 # Hold the FIFO implementation fixed for the incremental release and callback comparisons.
 WORKLOADS['policy-start'] = dict(WORKLOADS['excerpts'],
     scenarios=['one-live-256', 'one-turn-256', 'one-turn-10000', 'one-dense-10000', 'one-wide-10000', 'one-excerpt-10000',

@@ -1,0 +1,48 @@
+--- a/ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java
++++ b/ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java
+@@ -16,5 +16,4 @@
+     private int[] stages;
+     private int head;
+-    private int tail;
+     private int size;
+     private volatile long generation;
+@@ -38,5 +37,5 @@
+         if (right < size) Arrays.fill(frames, 0, size - right, null);
+         // Every subsequent add overwrites its stage. Only references need clearing.
+-        head = tail = size = 0;
++        head = size = 0;
+         return discarded;
+     }
+@@ -44,17 +43,16 @@
+     void add(Frame frame, int stage) {
+         if (size == frames.length) grow();
+-        int index = tail;
++        int index = head + size;
++        if (index >= frames.length) index -= frames.length;
++        if (stages == null) {
++            if (size == 0) uniformStage = stage;
++            else if (stage != uniformStage) {
++                stages = new int[frames.length];
++                if (uniformStage != 0) Arrays.fill(stages, uniformStage);
++            }
++        }
+         if (stages != null) stages[index] = stage;
+-        else if (size == 0) uniformStage = stage;
+-        else if (stage != uniformStage) mix(index, stage);
+         frames[index] = frame;
+-        if (++tail == frames.length) tail = 0;
+         size++;
+-    }
+-
+-    private void mix(int index, int stage) {
+-        stages = new int[frames.length];
+-        if (uniformStage != 0) Arrays.fill(stages, uniformStage);
+-        stages[index] = stage;
+     }
+
+@@ -73,5 +71,4 @@
+         }
+         head = 0;
+-        tail = size;
+         frames = larger;
+     }
