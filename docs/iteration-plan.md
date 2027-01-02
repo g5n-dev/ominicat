@@ -791,6 +791,10 @@ Java 17 coverage and SBOM passed 936 tests and 512 stress seeds. Java 21 passed 
 
 [Studio browser voice](performance-audit.md#studio-voice-through-the-browser) separates delivery mode from browser scheduling. For paced five-second synthetic speech the delay between first audio arrival and scheduling averaged 8.12 → 0.16 ms with the same 20 ms chunks. Both new layout and row-retention tests failed before the change. All 99 Node checks passed, along with the interrupt, turn, playback and capture browser checks. Java 17 coverage and SBOM verification ran 936 tests and Java 21 ran 114 selected tests.
 
+## Following a burst in the Studio log
+
+[Studio log scrolling](performance-audit.md#following-a-burst-in-the-studio-log) during a 250-message PCM burst went from 256.00 to 4.00 height reads on average. From clicking stop to checking the log tail, the three paired block ratios averaged 2.17 [2.15–2.19]×. Include paced delivery as a control and keep rows and counters synchronous. All 101 Node checks and the Chromium playback, interrupt, capture and paired-send checks passed. Java 17 coverage and SBOM verification ran 936 tests. Java 21 ran 114 targeted checks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

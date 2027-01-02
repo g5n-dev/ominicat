@@ -5078,6 +5078,37 @@ python3 scripts/paired_studio_voice.py reports/local/studio-voice.json --base re
 python3 scripts/paired_studio_voice.py reports/performance-audit/studio-voice-2027-01-02/browser.json
 ```
 
+## Following a burst in the Studio log
+
+Studio appends the rows and updates counts synchronously. The visible debug timeline shares one pending rendering callback with the graph. Repeated appends no longer force a layout read per message. Hidden views defer scrolling, clearing the log cancels its pending scroll and a retired callback cannot move a replacement view.
+
+A uses `e1b882c` and B changes the page. Both enable 20 ms chunks in the [Studio voice fixture](#studio-voice-through-the-browser). Each five-second synthetic reply has 250 audio messages. The HTTP peer sends [one burst](../reports/performance-audit/studio-feed-2027-01-02/burst.json) or [one chunk every 20 ms](../reports/performance-audit/studio-feed-2027-01-02/paced.json). A fresh Google Chrome 159.0.8154.113 process drives the real page, worklet, WebSocket, five-stage Java server and local provider fixtures. The muted player schedules all 120,000 samples and the probe checks the log tail at the next rendering callback after the last turn boundary. This check includes layout on the page. It excludes physical display and speaker latency.
+
+Each file pins scripts, sources and JARs on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 with a 512 MiB fixed heap. Each profile uses 12 fresh browser and server pairs in ABBA, BAAB, ABBA order. Two immediate 100 ms warmup replies precede two measured turns. Cells give mean and range across six process means in ms from clicking stop, except the sum of requested gaps in ms and the number of log height reads. No browser allocation, user microphone or live provider measurement.
+
+| Observation | Burst A | Burst B | Paced A | Paced B |
+| --- | ---: | ---: | ---: | ---: |
+| First scheduled | 24.52 [18.50–29.45] | 17.03 [16.10–17.85] | 40.94 [34.45–43.90] | 41.55 [36.95–44.25] |
+| First planned | 24.52 [18.50–29.45] | 17.03 [16.10–17.85] | 40.94 [34.45–43.90] | 41.55 [36.95–44.25] |
+| Last boundary arrived | 137.57 [126.35–143.55] | 61.03 [57.45–63.90] | 5040.75 [5032.25–5046.90] | 5018.88 [5014.70–5021.30] |
+| Log tail verified | 138.37 [126.95–144.45] | 63.76 [62.15–66.15] | 5045.63 [5039.75–5051.30] | 5028.32 [5017.65–5035.15] |
+| Final ended event | 5024.64 [5018.60–5030.65] | 5017.26 [5015.10–5019.90] | 5048.33 [5045.15–5050.65] | 5044.66 [5042.65–5047.15] |
+| Gaps in schedule | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | 4.11 [0.00–8.67] | 3.22 [0.00–7.33] |
+| Height reads | 256.00 [256.00–256.00] | 4.00 [3.50–4.50] | 256.00 [256.00–256.00] | 244.83 [241.50–247.50] |
+
+In a burst, layout reads dropped from 256 to 4 per turn. The rendering callback verified the log tail after 63.76 ms instead of 138.37 ms. At real-time pace there were still 244.83 reads because most chunks arrived on separate frames. First scheduling in that control measured 40.94 → 41.55 ms. Requested gaps remained at 3.22 ms on average. Measure the audio clock independently before attributing gaps to log updates.
+
+```sh
+git worktree add --detach reports/local/feed-base e1b882c3332546639f3cccd6780ee4c3afc830c4
+(cd reports/local/feed-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+for p in burst paced; do
+  python3 scripts/paired_studio_voice.py "reports/local/feed-$p.json" --profile "$p" --base reports/local/feed-base --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-feed-2027-01-02/$p.json"
+done
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
