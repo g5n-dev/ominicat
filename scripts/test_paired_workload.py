@@ -588,6 +588,21 @@ class PairedWorkloadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workload.summarize(data)
 
+    def test_mixed_queue_repeat_preserves_the_steady_state_inputs_and_builds(self):
+        def trial(key):
+            path = workload.ROOT / f'reports/performance-audit/{key}-2027-01-02/paired.json'
+            data = workload.parse_json(key, workload.privacy_check(key, path.read_bytes()))
+            with redirect_stdout(StringIO()):
+                workload.summarize(data)
+            self.assertEqual(key, data['workload'])
+            return data
+
+        first = trial('session-reset')
+        repeat = trial('session-reset-mixed')
+        for key in ('hashes', 'host', 'args', 'heap'):
+            self.assertEqual(first[key], repeat[key])
+        self.assertEqual(['mixed-512', 'mixed-65536'], workload.WORKLOADS['session-reset-mixed']['scenarios'])
+
     def test_session_fifo_bursts_and_admission_use_the_same_revisions(self):
         import session_admission as admission
         folder = workload.ROOT / 'reports/performance-audit/queue-cursor-2027-01-02'

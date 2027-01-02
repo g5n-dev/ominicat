@@ -1,0 +1,162 @@
+{
+  "baseCommit": "fbfa5b05087ab76dcefd14d76c42aabc631a9540",
+  "probeSha256": "c132dabb44305ee75516df75e35bdd0b58a700eaa91dffce6670df653c1b3ac7",
+  "fixtures": {
+    "ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/ResetBacklogProbe.java": "213db1b0d5e3731c51cc7402a907777f979e273ec20672a418ac081957598b74",
+    "ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/DirectStateProbe.java": "ccd0d89985798f9f62d8962d7ae39d4a3eb4d6d219828119ebbfaac61a3f53a0",
+    "scripts/session_resets.py": "62816bae2da4493aba72ff7cfec5c0694f02e01dbf294cfe7284ea1b7fb09263",
+    "scripts/session_admission.py": "60d5a777c7c50fd63d00c6a3dc0a8147d0aed2cf7c1f51144dbab4d169915427"
+  },
+  "variants": {
+    "A": {
+      "coreJarSha256": "717dd0dc48f7f3286fa1c15189487c9f8aab4902450f2235a87f0ed8e80ac4de",
+      "sources": {
+        "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "fdcc1ee0ba7e83a9b564f67a16b33e25673073f7265d0d832e38aafcf1de757a",
+        "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "9c85f5a403998fc96bdf1f4287d72613e5391f61c6c63b73c4b7f15788edfff2",
+        "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "a5b3fc660f3918ee43feef774e025e0829dd93e6fb4c5221d650666338583025",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionOptions.java": "5bed3b1247e246166192f6ba66c421099dcba5dbe77741c09e4fdd002634c414",
+        "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "046dd215331c3d7b9f98f29b2748a5c35231b4fc3d12c006ba4ce2f3be623499"
+      }
+    },
+    "B": {
+      "coreJarSha256": "ff0a2890888e22b8d9e93cbceb165fc2baa998682c4da47f29c94bb792b8a2c1",
+      "sources": {
+        "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "2509b4ff98a37ee327e630084252127cb4f59057bed6201c9a955a153eb31108",
+        "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "8f019be6ff73924f3c4ea89af2e7609bd830b531bbf111de54f0839c3892d94e",
+        "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "98bff0f3d06b0155b1c8a561604ebd2e2f22dcc75048bea40440a9214cae857a",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java": "108c1aee66e5d369d6a2611f915630757b276a5c435302f0df888486067597bd",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionOptions.java": "5bed3b1247e246166192f6ba66c421099dcba5dbe77741c09e4fdd002634c414",
+        "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a"
+      }
+    }
+  },
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"17.0.21.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 17.0.21.1+0)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 17.0.21.1+0, mixed mode, sharing)"
+    ]
+  },
+  "settings": [
+    "-Xms512m",
+    "-Xmx512m"
+  ],
+  "entry": "io.ominicat.benchmarks.ResetBacklogProbe",
+  "columns": [
+    "capacity",
+    "warmup",
+    "count"
+  ],
+  "scenarios": [
+    [
+      256,
+      2048,
+      4096
+    ],
+    [
+      4096,
+      512,
+      1024
+    ],
+    [
+      8192,
+      512,
+      1024
+    ],
+    [
+      8193,
+      512,
+      1024
+    ],
+    [
+      65536,
+      128,
+      512
+    ],
+    [
+      1000000,
+      128,
+      256
+    ]
+  ],
+  "blocks": 3,
+  "forkOrder": "ABBA per scenario, reverse scenario order in block 2",
+  "rows": [
+    {"block": 1, "fork": 1, "variant": "A", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1042, "fenceP99Ns": 4584, "replacementNs": 7875, "replacementP99Ns": 18834, "cycleNs": 17709, "cycleP99Ns": 38875, "cpuNs": 211975000, "allocatedBytes": 34870032},
+    {"block": 1, "fork": 2, "variant": "B", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 917, "fenceP99Ns": 4083, "replacementNs": 7500, "replacementP99Ns": 18709, "cycleNs": 16917, "cycleP99Ns": 39709, "cpuNs": 181751000, "allocatedBytes": 393824},
+    {"block": 1, "fork": 3, "variant": "B", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 875, "fenceP99Ns": 4166, "replacementNs": 7375, "replacementP99Ns": 18875, "cycleNs": 16542, "cycleP99Ns": 36625, "cpuNs": 167594000, "allocatedBytes": 395376},
+    {"block": 1, "fork": 4, "variant": "A", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1041, "fenceP99Ns": 4292, "replacementNs": 7625, "replacementP99Ns": 20375, "cycleNs": 17917, "cycleP99Ns": 41416, "cpuNs": 218938000, "allocatedBytes": 34873608},
+    {"block": 1, "fork": 1, "variant": "A", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 2875, "fenceP99Ns": 6583, "replacementNs": 10792, "replacementP99Ns": 22958, "cycleNs": 67875, "cycleP99Ns": 100958, "cpuNs": 93078000, "allocatedBytes": 134611184},
+    {"block": 1, "fork": 2, "variant": "B", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 1792, "fenceP99Ns": 5459, "replacementNs": 9500, "replacementP99Ns": 17792, "cycleNs": 53291, "cycleP99Ns": 68917, "cpuNs": 73139000, "allocatedBytes": 144536},
+    {"block": 1, "fork": 3, "variant": "B", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 1792, "fenceP99Ns": 6166, "replacementNs": 9542, "replacementP99Ns": 21333, "cycleNs": 54041, "cycleP99Ns": 71959, "cpuNs": 74101000, "allocatedBytes": 144656},
+    {"block": 1, "fork": 4, "variant": "A", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 2791, "fenceP99Ns": 7208, "replacementNs": 10416, "replacementP99Ns": 21417, "cycleNs": 67291, "cycleP99Ns": 110583, "cpuNs": 93532000, "allocatedBytes": 134611152},
+    {"block": 1, "fork": 1, "variant": "A", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 4708, "fenceP99Ns": 9625, "replacementNs": 12833, "replacementP99Ns": 26500, "cycleNs": 117625, "cycleP99Ns": 157500, "cpuNs": 164364000, "allocatedBytes": 268828816},
+    {"block": 1, "fork": 2, "variant": "B", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 2834, "fenceP99Ns": 8042, "replacementNs": 10583, "replacementP99Ns": 22791, "cycleNs": 90583, "cycleP99Ns": 114125, "cpuNs": 111272000, "allocatedBytes": 142120},
+    {"block": 1, "fork": 3, "variant": "B", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 2791, "fenceP99Ns": 7000, "replacementNs": 10417, "replacementP99Ns": 20292, "cycleNs": 87541, "cycleP99Ns": 115166, "cpuNs": 107184000, "allocatedBytes": 141280},
+    {"block": 1, "fork": 4, "variant": "A", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 4750, "fenceP99Ns": 10250, "replacementNs": 12917, "replacementP99Ns": 27375, "cycleNs": 119625, "cycleP99Ns": 168416, "cpuNs": 167019000, "allocatedBytes": 268828784},
+    {"block": 1, "fork": 1, "variant": "A", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 4625, "fenceP99Ns": 8750, "replacementNs": 12584, "replacementP99Ns": 22500, "cycleNs": 120625, "cycleP99Ns": 156959, "cpuNs": 149590000, "allocatedBytes": 268861552},
+    {"block": 1, "fork": 2, "variant": "B", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 833, "fenceP99Ns": 4791, "replacementNs": 8625, "replacementP99Ns": 17208, "cycleNs": 90209, "cycleP99Ns": 118666, "cpuNs": 115462000, "allocatedBytes": 50563000},
+    {"block": 1, "fork": 3, "variant": "B", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 875, "fenceP99Ns": 5375, "replacementNs": 8625, "replacementP99Ns": 20292, "cycleNs": 89875, "cycleP99Ns": 114709, "cpuNs": 114199000, "allocatedBytes": 50562856},
+    {"block": 1, "fork": 4, "variant": "A", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 4667, "fenceP99Ns": 8916, "replacementNs": 12791, "replacementP99Ns": 21375, "cycleNs": 117958, "cycleP99Ns": 152667, "cpuNs": 148098000, "allocatedBytes": 268861616},
+    {"block": 1, "fork": 1, "variant": "A", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 33208, "fenceP99Ns": 47375, "replacementNs": 42208, "replacementP99Ns": 71875, "cycleNs": 633875, "cycleP99Ns": 1269250, "cpuNs": 406222000, "allocatedBytes": 1073939080},
+    {"block": 1, "fork": 2, "variant": "B", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 1667, "fenceP99Ns": 7833, "replacementNs": 10208, "replacementP99Ns": 34333, "cycleNs": 598000, "cycleP99Ns": 665833, "cpuNs": 319222000, "allocatedBytes": 167903720},
+    {"block": 1, "fork": 3, "variant": "B", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 1667, "fenceP99Ns": 10708, "replacementNs": 10209, "replacementP99Ns": 34875, "cycleNs": 601125, "cycleP99Ns": 668500, "cpuNs": 321014000, "allocatedBytes": 167903688},
+    {"block": 1, "fork": 4, "variant": "A", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 30917, "fenceP99Ns": 45625, "replacementNs": 41250, "replacementP99Ns": 70916, "cycleNs": 644166, "cycleP99Ns": 885292, "cpuNs": 414134000, "allocatedBytes": 1073939048},
+    {"block": 1, "fork": 1, "variant": "A", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 458958, "fenceP99Ns": 635166, "replacementNs": 483833, "replacementP99Ns": 654333, "cycleNs": 9123042, "cycleP99Ns": 12989291, "cpuNs": 3102818000, "allocatedBytes": 8192098952},
+    {"block": 1, "fork": 2, "variant": "B", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 3042, "fenceP99Ns": 20625, "replacementNs": 14417, "replacementP99Ns": 53792, "cycleNs": 8794292, "cycleP99Ns": 9819834, "cpuNs": 2284435000, "allocatedBytes": 1041017288},
+    {"block": 1, "fork": 3, "variant": "B", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 3000, "fenceP99Ns": 22084, "replacementNs": 13958, "replacementP99Ns": 64500, "cycleNs": 8597375, "cycleP99Ns": 9665375, "cpuNs": 2233379000, "allocatedBytes": 1041017288},
+    {"block": 1, "fork": 4, "variant": "A", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 502542, "fenceP99Ns": 573000, "replacementNs": 530875, "replacementP99Ns": 598417, "cycleNs": 9215583, "cycleP99Ns": 13158917, "cpuNs": 3142556000, "allocatedBytes": 8192098952},
+    {"block": 2, "fork": 1, "variant": "A", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 458833, "fenceP99Ns": 646542, "replacementNs": 485083, "replacementP99Ns": 673250, "cycleNs": 9274875, "cycleP99Ns": 13114583, "cpuNs": 3161232000, "allocatedBytes": 8192098920},
+    {"block": 2, "fork": 2, "variant": "B", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 3708, "fenceP99Ns": 20917, "replacementNs": 16333, "replacementP99Ns": 64958, "cycleNs": 8639709, "cycleP99Ns": 10105167, "cpuNs": 2316504000, "allocatedBytes": 1041017320},
+    {"block": 2, "fork": 3, "variant": "B", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 3041, "fenceP99Ns": 22416, "replacementNs": 13875, "replacementP99Ns": 68459, "cycleNs": 8822500, "cycleP99Ns": 10096459, "cpuNs": 2385225000, "allocatedBytes": 1041017288},
+    {"block": 2, "fork": 4, "variant": "A", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 456791, "fenceP99Ns": 627084, "replacementNs": 481541, "replacementP99Ns": 655584, "cycleNs": 9155583, "cycleP99Ns": 13203916, "cpuNs": 3110741000, "allocatedBytes": 8192098984},
+    {"block": 2, "fork": 1, "variant": "A", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 31375, "fenceP99Ns": 46500, "replacementNs": 41708, "replacementP99Ns": 68083, "cycleNs": 633417, "cycleP99Ns": 1077291, "cpuNs": 404322000, "allocatedBytes": 1073939016},
+    {"block": 2, "fork": 2, "variant": "B", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 1750, "fenceP99Ns": 9416, "replacementNs": 10084, "replacementP99Ns": 34334, "cycleNs": 597167, "cycleP99Ns": 646000, "cpuNs": 318085000, "allocatedBytes": 167903752},
+    {"block": 2, "fork": 3, "variant": "B", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 1709, "fenceP99Ns": 10417, "replacementNs": 10417, "replacementP99Ns": 39333, "cycleNs": 598500, "cycleP99Ns": 1504625, "cpuNs": 367595000, "allocatedBytes": 167903720},
+    {"block": 2, "fork": 4, "variant": "A", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 31625, "fenceP99Ns": 46375, "replacementNs": 42250, "replacementP99Ns": 71041, "cycleNs": 632458, "cycleP99Ns": 965709, "cpuNs": 409513000, "allocatedBytes": 1073939112},
+    {"block": 2, "fork": 1, "variant": "A", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 4667, "fenceP99Ns": 8500, "replacementNs": 12750, "replacementP99Ns": 25208, "cycleNs": 116917, "cycleP99Ns": 148583, "cpuNs": 160658000, "allocatedBytes": 268861616},
+    {"block": 2, "fork": 2, "variant": "B", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 750, "fenceP99Ns": 4500, "replacementNs": 8459, "replacementP99Ns": 19042, "cycleNs": 91541, "cycleP99Ns": 116125, "cpuNs": 116109000, "allocatedBytes": 50562776},
+    {"block": 2, "fork": 3, "variant": "B", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 791, "fenceP99Ns": 4958, "replacementNs": 8541, "replacementP99Ns": 18917, "cycleNs": 88917, "cycleP99Ns": 112167, "cpuNs": 113819000, "allocatedBytes": 50563096},
+    {"block": 2, "fork": 4, "variant": "A", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 4708, "fenceP99Ns": 8500, "replacementNs": 12375, "replacementP99Ns": 23542, "cycleNs": 117083, "cycleP99Ns": 162333, "cpuNs": 147214000, "allocatedBytes": 268861552},
+    {"block": 2, "fork": 1, "variant": "A", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 4667, "fenceP99Ns": 8875, "replacementNs": 12333, "replacementP99Ns": 22792, "cycleNs": 117167, "cycleP99Ns": 154125, "cpuNs": 148770000, "allocatedBytes": 268828880},
+    {"block": 2, "fork": 2, "variant": "B", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 2792, "fenceP99Ns": 7000, "replacementNs": 10417, "replacementP99Ns": 19875, "cycleNs": 90000, "cycleP99Ns": 108959, "cpuNs": 110412000, "allocatedBytes": 141968},
+    {"block": 2, "fork": 3, "variant": "B", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 2875, "fenceP99Ns": 6833, "replacementNs": 10459, "replacementP99Ns": 19250, "cycleNs": 90000, "cycleP99Ns": 112417, "cpuNs": 114671000, "allocatedBytes": 141176},
+    {"block": 2, "fork": 4, "variant": "A", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 4709, "fenceP99Ns": 8625, "replacementNs": 12584, "replacementP99Ns": 23292, "cycleNs": 117166, "cycleP99Ns": 154916, "cpuNs": 149658000, "allocatedBytes": 268828848},
+    {"block": 2, "fork": 1, "variant": "A", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 2791, "fenceP99Ns": 8000, "replacementNs": 10500, "replacementP99Ns": 25292, "cycleNs": 66459, "cycleP99Ns": 104583, "cpuNs": 90989000, "allocatedBytes": 134611152},
+    {"block": 2, "fork": 2, "variant": "B", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 1750, "fenceP99Ns": 6333, "replacementNs": 9417, "replacementP99Ns": 20792, "cycleNs": 55250, "cycleP99Ns": 75167, "cpuNs": 77315000, "allocatedBytes": 146968},
+    {"block": 2, "fork": 3, "variant": "B", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 1791, "fenceP99Ns": 5666, "replacementNs": 9416, "replacementP99Ns": 17084, "cycleNs": 53875, "cycleP99Ns": 71875, "cpuNs": 82882000, "allocatedBytes": 143960},
+    {"block": 2, "fork": 4, "variant": "A", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 2833, "fenceP99Ns": 6042, "replacementNs": 10458, "replacementP99Ns": 23250, "cycleNs": 66708, "cycleP99Ns": 97416, "cpuNs": 91894000, "allocatedBytes": 134611216},
+    {"block": 2, "fork": 1, "variant": "A", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1042, "fenceP99Ns": 4125, "replacementNs": 7958, "replacementP99Ns": 18417, "cycleNs": 17959, "cycleP99Ns": 40458, "cpuNs": 179049000, "allocatedBytes": 34831552},
+    {"block": 2, "fork": 2, "variant": "B", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 958, "fenceP99Ns": 4167, "replacementNs": 7459, "replacementP99Ns": 19417, "cycleNs": 16958, "cycleP99Ns": 37375, "cpuNs": 167680000, "allocatedBytes": 393160},
+    {"block": 2, "fork": 3, "variant": "B", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 875, "fenceP99Ns": 3792, "replacementNs": 7500, "replacementP99Ns": 16708, "cycleNs": 16834, "cycleP99Ns": 33542, "cpuNs": 185842000, "allocatedBytes": 393224},
+    {"block": 2, "fork": 4, "variant": "A", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1083, "fenceP99Ns": 4208, "replacementNs": 8500, "replacementP99Ns": 19833, "cycleNs": 19000, "cycleP99Ns": 39583, "cpuNs": 241549000, "allocatedBytes": 34951928},
+    {"block": 3, "fork": 1, "variant": "A", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1000, "fenceP99Ns": 4166, "replacementNs": 7834, "replacementP99Ns": 18084, "cycleNs": 17833, "cycleP99Ns": 37792, "cpuNs": 226098000, "allocatedBytes": 34917728},
+    {"block": 3, "fork": 2, "variant": "B", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 958, "fenceP99Ns": 4541, "replacementNs": 7959, "replacementP99Ns": 20834, "cycleNs": 17333, "cycleP99Ns": 41291, "cpuNs": 174779000, "allocatedBytes": 479608},
+    {"block": 3, "fork": 3, "variant": "B", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1041, "fenceP99Ns": 4250, "replacementNs": 7625, "replacementP99Ns": 20500, "cycleNs": 17792, "cycleP99Ns": 38917, "cpuNs": 172775000, "allocatedBytes": 395840},
+    {"block": 3, "fork": 4, "variant": "A", "capacity": 256, "warmup": 2048, "count": 4096, "fenceNs": 1042, "fenceP99Ns": 4292, "replacementNs": 8459, "replacementP99Ns": 19333, "cycleNs": 19292, "cycleP99Ns": 40250, "cpuNs": 246613000, "allocatedBytes": 34884976},
+    {"block": 3, "fork": 1, "variant": "A", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 2833, "fenceP99Ns": 7333, "replacementNs": 10542, "replacementP99Ns": 25250, "cycleNs": 67208, "cycleP99Ns": 128416, "cpuNs": 102808000, "allocatedBytes": 134611088},
+    {"block": 3, "fork": 2, "variant": "B", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 1750, "fenceP99Ns": 5625, "replacementNs": 9209, "replacementP99Ns": 20083, "cycleNs": 50666, "cycleP99Ns": 69875, "cpuNs": 69861000, "allocatedBytes": 142968},
+    {"block": 3, "fork": 3, "variant": "B", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 1709, "fenceP99Ns": 5584, "replacementNs": 9250, "replacementP99Ns": 17875, "cycleNs": 52625, "cycleP99Ns": 69833, "cpuNs": 77000000, "allocatedBytes": 142824},
+    {"block": 3, "fork": 4, "variant": "A", "capacity": 4096, "warmup": 512, "count": 1024, "fenceNs": 2833, "fenceP99Ns": 6333, "replacementNs": 10292, "replacementP99Ns": 23250, "cycleNs": 67209, "cycleP99Ns": 107000, "cpuNs": 89438000, "allocatedBytes": 134611152},
+    {"block": 3, "fork": 1, "variant": "A", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 4667, "fenceP99Ns": 9000, "replacementNs": 12709, "replacementP99Ns": 23625, "cycleNs": 117708, "cycleP99Ns": 149500, "cpuNs": 161359000, "allocatedBytes": 268828848},
+    {"block": 3, "fork": 2, "variant": "B", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 2750, "fenceP99Ns": 6834, "replacementNs": 10250, "replacementP99Ns": 22750, "cycleNs": 87917, "cycleP99Ns": 111000, "cpuNs": 106904000, "allocatedBytes": 141272},
+    {"block": 3, "fork": 3, "variant": "B", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 2750, "fenceP99Ns": 7375, "replacementNs": 10417, "replacementP99Ns": 20916, "cycleNs": 88958, "cycleP99Ns": 112666, "cpuNs": 108044000, "allocatedBytes": 141192},
+    {"block": 3, "fork": 4, "variant": "A", "capacity": 8192, "warmup": 512, "count": 1024, "fenceNs": 4667, "fenceP99Ns": 8459, "replacementNs": 12459, "replacementP99Ns": 25333, "cycleNs": 118125, "cycleP99Ns": 156375, "cpuNs": 162801000, "allocatedBytes": 268828816},
+    {"block": 3, "fork": 1, "variant": "A", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 4583, "fenceP99Ns": 9000, "replacementNs": 12667, "replacementP99Ns": 25458, "cycleNs": 118000, "cycleP99Ns": 151125, "cpuNs": 161637000, "allocatedBytes": 268861584},
+    {"block": 3, "fork": 2, "variant": "B", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 750, "fenceP99Ns": 4750, "replacementNs": 8500, "replacementP99Ns": 18333, "cycleNs": 89333, "cycleP99Ns": 114834, "cpuNs": 114559000, "allocatedBytes": 50563112},
+    {"block": 3, "fork": 3, "variant": "B", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 709, "fenceP99Ns": 4667, "replacementNs": 8417, "replacementP99Ns": 18709, "cycleNs": 92542, "cycleP99Ns": 117291, "cpuNs": 118317000, "allocatedBytes": 50563720},
+    {"block": 3, "fork": 4, "variant": "A", "capacity": 8193, "warmup": 512, "count": 1024, "fenceNs": 4709, "fenceP99Ns": 10292, "replacementNs": 12625, "replacementP99Ns": 30916, "cycleNs": 117834, "cycleP99Ns": 158917, "cpuNs": 162170000, "allocatedBytes": 268861616},
+    {"block": 3, "fork": 1, "variant": "A", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 33125, "fenceP99Ns": 55292, "replacementNs": 44083, "replacementP99Ns": 82125, "cycleNs": 658833, "cycleP99Ns": 1450459, "cpuNs": 419100000, "allocatedBytes": 1073938984},
+    {"block": 3, "fork": 2, "variant": "B", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 1708, "fenceP99Ns": 9959, "replacementNs": 10166, "replacementP99Ns": 36083, "cycleNs": 603084, "cycleP99Ns": 691209, "cpuNs": 323965000, "allocatedBytes": 167903848},
+    {"block": 3, "fork": 3, "variant": "B", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 1792, "fenceP99Ns": 9833, "replacementNs": 10666, "replacementP99Ns": 38084, "cycleNs": 610125, "cycleP99Ns": 720667, "cpuNs": 327188000, "allocatedBytes": 167903784},
+    {"block": 3, "fork": 4, "variant": "A", "capacity": 65536, "warmup": 128, "count": 512, "fenceNs": 31833, "fenceP99Ns": 46834, "replacementNs": 42250, "replacementP99Ns": 68250, "cycleNs": 654833, "cycleP99Ns": 924791, "cpuNs": 413569000, "allocatedBytes": 1073939048},
+    {"block": 3, "fork": 1, "variant": "A", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 501375, "fenceP99Ns": 532625, "replacementNs": 526250, "replacementP99Ns": 575375, "cycleNs": 9172958, "cycleP99Ns": 13109833, "cpuNs": 3139178000, "allocatedBytes": 8192098984},
+    {"block": 3, "fork": 2, "variant": "B", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 3167, "fenceP99Ns": 17542, "replacementNs": 14167, "replacementP99Ns": 48417, "cycleNs": 8698000, "cycleP99Ns": 9930042, "cpuNs": 2261051000, "allocatedBytes": 1041017192},
+    {"block": 3, "fork": 3, "variant": "B", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 3209, "fenceP99Ns": 22959, "replacementNs": 14500, "replacementP99Ns": 49375, "cycleNs": 8629667, "cycleP99Ns": 9659625, "cpuNs": 2243269000, "allocatedBytes": 1041017320},
+    {"block": 3, "fork": 4, "variant": "A", "capacity": 1000000, "warmup": 128, "count": 256, "fenceNs": 457958, "fenceP99Ns": 614500, "replacementNs": 481375, "replacementP99Ns": 637292, "cycleNs": 9173042, "cycleP99Ns": 13107209, "cpuNs": 3135652000, "allocatedBytes": 8192098952}
+  ]
+}

@@ -849,6 +849,10 @@ Java 17 coverage and SBOM passed 952 tests with 512 stress seeds. Java 21 and 25
 
 Java 17 passed 956 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 178 and 89 focused tests. All 156 JMH forks and 216 socket processes checked their outputs.
 
+## Resetting a full session queue
+
+[Resetting a full session queue](performance-audit.md#resetting-a-full-session-queue) bounds clearing work and releases oversized backing arrays. At one million pending frames versus `fbfa5b0`, interrupt return measured 148.42×, 136.68× and 124.02× on Java 17, 21 and 25. Replacement delivery measured 34.30×, 22.82× and 27.45×. At 256 frames delivery measured 1.06–1.16×. See whole-cycle regressions and the rejected contiguous implementation before changing capacity. Java 17 passed 961 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 187 and 187 focused tests. The archive covers 144 JMH forks and 648 reset processes including the rejected alternative.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

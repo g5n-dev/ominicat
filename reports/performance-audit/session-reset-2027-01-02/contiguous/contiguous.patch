@@ -1,0 +1,44 @@
+diff --git a/ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java b/ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java
+index 9e64d80..8ecd161 100644
+--- a/ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java
++++ b/ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java
+@@ -10,0 +11,3 @@ final class SessionQueue {
++    private static final int INITIAL_SLOTS = 16;
++    private static final int RETAINED_SLOTS = 8192;
++    private static final Frame[] EMPTY = new Frame[0];
+@@ -16,0 +20 @@ final class SessionQueue {
++    private int previousBacklog;
+@@ -24 +28 @@ final class SessionQueue {
+-        frames = new Frame[Math.min(16, capacity)];
++        frames = new Frame[Math.min(INITIAL_SLOTS, capacity)];
+@@ -36,4 +40,12 @@ final class SessionQueue {
+-        int right = Math.min(size, frames.length - head);
+-        Arrays.fill(frames, head, head + right, null);
+-        if (right < size) Arrays.fill(frames, 0, size - right, null);
+-        // Every subsequent add overwrites its stage. Only references need clearing.
++        previousBacklog = discarded;
++        if (frames.length > RETAINED_SLOTS) {
++            // No frame from this generation can be reused. Bound the work
++            // under the session lock and release peak storage even if idle.
++            frames = EMPTY;
++            stages = null;
++        } else {
++            int right = Math.min(size, frames.length - head);
++            Arrays.fill(frames, head, head + right, null);
++            if (right < size) Arrays.fill(frames, 0, size - right, null);
++            // Every subsequent add overwrites its stage.
++        }
+@@ -63 +75,8 @@ final class SessionQueue {
+-        // Growth only happens on a full ring. SessionOptions caps capacity at one million.
++        if (size == 0) {
++            // Only a discarded large ring has zero slots.
++            frames = new Frame[INITIAL_SLOTS];
++            return;
++        }
++        // When refilling after a large backlog, avoid copying through every
++        // intermediate ring. A past spike can never grow the array more than
++        // eightfold, and the hint expires at the very next generation.
+@@ -64,0 +84,3 @@ final class SessionQueue {
++        if (previousBacklog > RETAINED_SLOTS && previousBacklog <= size * 8) {
++            length = Math.max(length, previousBacklog);
++        }
