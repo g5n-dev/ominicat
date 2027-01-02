@@ -4987,6 +4987,61 @@ python3 scripts/paired_workload.py reports/performance-audit/pcm-progress-repeat
 ./mvnw -B -ntp -pl ominicat-server -am -Dtest=SpeechContentTimeoutTest,StreamingVoiceTest -Dominicat.testVoiceExampleTimeout=true -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
+## 在同一响应内解析短聊天事件
+
+第一组用合成数据测量 UTF-8 解码、有界 SSE 分帧、JSON 校验和逐条文字核对，不经过 HTTP。原版 A 每条事件新建解析器。B 对前后不含空白、最长 2048 个 UTF-16 单元的对象候选，在同一响应内复用读取器。读取器每次只看到一条事件，交付前同时确认输入和 Jackson 内部缓冲区没有剩余字符。长事件、带空白的对象和其余根值保留直接解析数组的路径。预试中所有事件都用读取器时，大字符串变慢。该阈值限制复制量，保留原有的行和事件上限。
+
+对照组分别有单条事件、八组大注释和八个大负载。其余各含 128 个增量。`metadata` 增加请求标识、嵌套字段、转义文本和 Unicode。`mixed` 穿插八段长 4096 字符的前缀。`padded` 为每条事件追加两个空格。
+
+基线 `b724f21`（A）和候选版（B）共用[第一组夹具](../../reports/performance-audit/event-window-2027-01-02/paired.json)和[第二组夹具](../../reports/performance-audit/event-window-http-2027-01-02/paired.json)，分别加载各自的服务端 JAR。两份归档均含各次测量、源码和制品的 SHA-256 指纹。Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、JMH 1.37、固定 512 MiB 堆，单调用线程，开启 GC 分析。每个 JVM 预热 3 × 500 ms，再测量 5 × 500 ms。有工作线程的夹具单独归档包含收尾的第 6 轮。耗时为每侧 6 个 JVM 均值的平均值和范围，A/B 为 3 个区组比值的平均值与范围（ABBA、BAAB、ABBA）。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 966.33 [953.51–991.29] | 977.74 [963.84–1005.44] | 0.99× [0.97–1.01] | 26016.01 → 26072.01 |
+| `ascii` | 27771.34 [27120.49–28393.71] | 23735.57 [23251.14–24209.29] | 1.17× [1.17–1.18] | 123552.33 → 32168.28 |
+| `unicode-cr` | 37999.36 [36556.86–38728.00] | 33246.46 [32131.93–34002.97] | 1.14× [1.12–1.17] | 127648.45 → 36264.39 |
+| `fragmented` | 53800.30 [52703.10–54553.30] | 49224.12 [48182.08–49840.07] | 1.09× [1.08–1.10] | 127648.63 → 36264.58 |
+| `multiline` | 28280.41 [27738.37–28582.71] | 23978.39 [23597.30–24185.98] | 1.18× [1.16–1.19] | 123552.34 → 32168.28 |
+| `comment-32k` | 108540.53 [106248.08–110378.89] | 106280.07 [106168.72–106392.38] | 1.02× [1.02–1.03] | 33173.28 → 28173.24 |
+| `payload-16k` | 154263.88 [152137.00–156033.69] | 154135.03 [152379.25–156639.07] | 1.00× [0.99–1.01] | 310961.82 → 311017.82 |
+| `metadata` | 99207.01 [96720.37–104839.63] | 95565.82 [93263.37–97017.70] | 1.04× [1.02–1.07] | 131709.17 → 40305.12 |
+| `mixed` | 65088.80 [64825.22–65528.53] | 61166.68 [60741.52–61486.36] | 1.06× [1.06–1.07] | 201700.77 → 116064.72 |
+| `padded` | 27879.14 [27222.67–28345.66] | 27779.04 [27251.57–28522.81] | 1.00× [1.00–1.01] | 123552.33 → 123608.33 |
+
+读取 128 个短 ASCII 增量耗时 27.77 → 23.74 微秒，分配量减少 74.0%。Unicode 和 7 字节分片分别测得 1.14× 和 1.09×。含元数据时为 1.04×，分配量从 131709 降至 40305 B/op。单条增量为 0.99×。大负载和带空格的对照耗时基本持平，在这两组不同事件数量的测试中均多分配 56 B/op。
+
+第二组对照改用本机 HTTP，沿用同一对服务端 JAR，两侧都启用正文时限。注释场景在每条有效增量前插入心跳和空更新。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 128063.12 [124581.08–132919.62] | 130349.59 [126734.82–139252.02] | 0.98× [0.96–1.02] | 81095.40 → 80943.27 |
+| `chat-128` | 177008.31 [175734.68–179015.29] | 169483.20 [165018.04–171704.68] | 1.04× [1.04–1.06] | 193307.62 → 102001.38 |
+| `chat-128-idle` | 177854.31 [174742.77–182495.82] | 171559.37 [167884.14–179120.24] | 1.04× [1.02–1.05] | 193412.17 → 102168.99 |
+| `chat-128-comments` | 227882.12 [224159.13–236632.49] | 211621.16 [210310.02–213578.54] | 1.08× [1.06–1.09] | 292706.07 → 109095.48 |
+| `chat-1024` | 596740.99 [573931.24–682915.75] | 547780.75 [524485.07–633562.26] | 1.09× [1.00–1.19] | 980162.26 → 243329.84 |
+
+本机 HTTP 接收 128 个增量耗时 177.01 → 169.48 微秒，加入注释为 227.88 → 211.62 微秒。1024 个增量时分配量减少 75.2%，三个区组的耗时比为 1.00× 至 1.19×。单个增量测得 0.98× [0.96–1.02]。流式响应中多个事件可以分摊响应状态的成本。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `metadata` | A | `UTF_8$Decoder.decodeArrayLoop` (107) | `JsonReadContext` | 21 | 29.60 |
+| `metadata` | B | `UTF_8$Decoder.decodeArrayLoop` (103) | `byte[]` | 8 | 12.56 |
+| `chat-128-comments` | A | `ReaderBasedJsonParser._parseName` (12) | `ReaderBasedJsonParser` | 20 | 41.38 |
+| `chat-128-comments` | B | `ReaderBasedJsonParser._parseName` (14) | `byte[]` | 9 | 20.50 |
+
+```sh
+git worktree add --detach reports/local/event-window-base b724f214d3e91beba189a9dbdb01ae8bdfb9f460
+(cd reports/local/event-window-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in event-window event-window-http; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/event-window-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/event-window-2027-01-02/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/event-window-http-2027-01-02/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

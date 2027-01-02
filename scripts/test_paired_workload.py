@@ -478,6 +478,8 @@ class PairedWorkloadTest(unittest.TestCase):
             'utterance': ('transcription-upload-2026-12-30', 8),
             'events': ('chat-events-2026-12-30', 7),
             'events-http': ('chat-loopback-2026-12-30', 6),
+            'event-window': ('event-window-2027-01-02', 10),
+            'event-window-http': ('event-window-http-2027-01-02', 5),
             'speech-control': ('speech-control-2026-12-30', 1),
             'retirement': ('async-retirement-2026-12-30', 4),
             'deadline': ('body-deadline-2026-12-30', 6),
@@ -531,6 +533,21 @@ class PairedWorkloadTest(unittest.TestCase):
         del data['rows'][0]['cases']['pcm-240002-idle']
         with self.assertRaises(ValueError):
             workload.summarize(data)
+
+    def test_stream_and_local_http_compare_the_same_event_parser_revisions(self):
+        def variants(name):
+            path = workload.ROOT / f'reports/performance-audit/{name}-2027-01-02/paired.json'
+            return workload.parse_json(name, workload.privacy_check(name, path.read_bytes()))['hashes']['variants']
+
+        direct = variants('event-window')
+        http = variants('event-window-http')
+        for side in 'AB':
+            self.assertEqual(direct[side]['jar'], http[side]['jar'])
+            for key, digest in direct[side]['sources'].items():
+                self.assertEqual(digest, http[side]['sources'][key])
+        sources = [http[side]['sources'] for side in 'AB']
+        self.assertEqual({workload.BODY + 'ChatFactory.java', workload.BODY + 'ChatDelta.java'},
+                         {key for key in sources[0] if sources[0][key] != sources[1][key]})
 
     def test_content_clock_uses_the_same_candidate_with_and_without_renewal(self):
         key = 'content-timeout'

@@ -512,6 +512,18 @@ WORKLOADS['queue-alarms'] = dict(
     variants={'A': None, 'B': None}, source=BODY + 'QueueDeadline.java',
     shared=[CORE + 'WorkerThreads.java', *[BODY + name + '.java' for name in (
         'QueuedProvider', 'ProviderTimers', 'ProviderTimeout', 'SpeechFactory', 'SpeechTurn', 'Options')]])
+WORKLOADS['event-window'] = dict(
+    fixture='SseStreamProbe', method='stream', parameter='scenario',
+    scenarios=[*WORKLOADS['sse']['scenarios'], 'metadata', 'mixed', 'padded'],
+    variants={'A': None, 'B': None}, source=BODY + 'ChatFactory.java',
+    shared=[CORE + 'Frame.java', *[BODY + name + '.java' for name in
+            ('ChatDelta', 'SseLines', 'CompatibleClient', 'BodyDeadline', 'ResponseBudget', 'PublisherInputStream')]])
+WORKLOADS['event-window-http'] = dict(
+    fixture='ProviderDeadlineProbe', method='exchange', parameter='scenario', worker_teardown=True,
+    scenarios=['chat-1', 'chat-128', 'chat-128-idle', 'chat-128-comments', 'chat-1024'],
+    variants={'A': 'content', 'B': 'content'}, source=BODY + 'ChatFactory.java',
+    shared=[*WORKLOADS['event-window']['shared'], *[BODY + name + '.java' for name in
+            ('ChatRequest', 'QueuedProvider', 'ProviderTimers', 'ProviderTimeout', 'Options')]])
 WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
                            shared=[BODY + name + '.java' for name in ('SseLines', 'CompatibleClient', 'BodyDeadline')])
 # Repeat the original HTTP comparison from before independent deadline enforcement.

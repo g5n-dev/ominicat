@@ -56,7 +56,9 @@ class ChatDeltaTest {
     }
 
     private static String read(String text) throws IOException {
-        return ChatDelta.read((text + " trailing").toCharArray(), text.length());
+        try (var deltas = new ChatDelta()) {
+            return deltas.read((text + " trailing").toCharArray(), text.length());
+        }
     }
 
     private static void reference(String input) throws IOException {

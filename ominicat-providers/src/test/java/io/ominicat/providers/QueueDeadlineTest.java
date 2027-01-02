@@ -74,10 +74,15 @@ class QueueDeadlineTest {
         };
         var stage = new QueuedProvider(task, 1, millis);
         var session = Pipeline.builder().add(stage).build().openSession(new SessionOptions(8), delivered::add);
-        assertTrue(session.trySubmit(FIRST));
-        assertTrue(entered.await(3, SECONDS));
-        assertTrue(scheduler().getQueue().isEmpty(), "the active call uses its own HTTP deadlines");
-        return session;
+        try {
+            assertTrue(session.trySubmit(FIRST));
+            assertTrue(entered.await(3, SECONDS));
+            assertTrue(scheduler().getQueue().isEmpty(), "the active call uses its own HTTP deadlines");
+            return session;
+        } catch (Exception | Error failure) {
+            session.close();
+            throw failure;
+        }
     }
 
     private ScheduledFuture<?> enqueue(PipelineSession session) throws Exception {
@@ -114,12 +119,14 @@ class QueueDeadlineTest {
     @Test void lateTimerCannotAuthorizeAStartAfterTheDeadline() throws Exception {
         var held = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
-        scheduler().execute(() -> {
-            held.countDown();
-            try { resume.await(6, SECONDS); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        });
         try (var session = start(350)) {
+            // The blocker itself can sit in the timer queue until the daemon
+            // runs it. Submit it only after checking the active call's alarm.
+            scheduler().execute(() -> {
+                held.countDown();
+                try { resume.await(6, SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
             assertTrue(held.await(2, SECONDS));
             var event = enqueue(session);
             while (event.getDelay(MILLISECONDS) >= 0) MILLISECONDS.sleep(1);

@@ -31,7 +31,9 @@ class SseBoundaryTest {
         assertFalse(event.matches("[DONE]"));
         event.clear();
         event.append("{}".toCharArray(), 0, 2);
-        assertNull(ChatDelta.read(event.data(), event.length()));
+        try (var deltas = new ChatDelta()) {
+            assertNull(deltas.read(event.data(), event.length()));
+        }
     }
 
     @Test void fragmentedFieldsMatchStringParsingAcrossReusedBuffers() throws Exception {

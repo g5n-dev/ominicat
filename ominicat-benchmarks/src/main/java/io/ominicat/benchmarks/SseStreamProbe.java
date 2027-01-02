@@ -26,7 +26,8 @@ import org.openjdk.jmh.annotations.State;
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class SseStreamProbe implements FrameSink {
-    @Param({"one", "ascii", "unicode-cr", "fragmented", "multiline", "comment-32k", "payload-16k"})
+    @Param({"one", "ascii", "unicode-cr", "fragmented", "multiline", "comment-32k", "payload-16k",
+            "metadata", "mixed", "padded"})
     public String scenario;
     private static final ScheduledFuture<?> NEVER = new NeverDeadline();
     private MethodHandle open, read;
@@ -57,13 +58,23 @@ public class SseStreamProbe implements FrameSink {
             expected[i] = switch (scenario) {
                 case "unicode-cr", "fragmented" -> "你好😀-" + i;
                 case "payload-16k" -> "x".repeat(16384) + i;
+                case "metadata" -> "line \"" + i + "\"\n你好";
+                case "mixed" -> "x".repeat(i % 16 == 0 ? 4096 : 8) + i;
                 default -> "item-" + i;
             };
             if (scenario.equals("comment-32k")) stream.append(':').append("c".repeat(32768)).append(newline);
+            if (scenario.equals("metadata")) {
+                stream.append("data: {\"id\":\"request-").append(i)
+                        .append("\",\"object\":\"chat.completion.chunk\",\"created\":1234,\"model\":\"local\",")
+                        .append("\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"line \\\"")
+                        .append(i).append("\\\"\\n你好\"},\"finish_reason\":null}],\"usage\":null}")
+                        .append(newline).append(newline);
+                continue;
+            }
             stream.append("data: {\"choices\":[");
             if (scenario.equals("multiline")) stream.append(newline).append("data:  ");
             stream.append("{\"delta\":{\"content\":\"").append(expected[i]).append("\"}}]}")
-                    .append(newline).append(newline);
+                    .append(scenario.equals("padded") ? "  " : "").append(newline).append(newline);
         }
         body = stream.append("data: [DONE]").append(newline).append(newline).toString().getBytes(StandardCharsets.UTF_8);
     }
