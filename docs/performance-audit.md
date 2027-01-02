@@ -5478,6 +5478,68 @@ python3 scripts/paired_workload.py reports/local/queue-cursor.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/queue-cursor-2027-01-02/paired.json
 ```
 
+## Reading short transcripts
+
+The [earlier first-reply comparison](#when-the-transcript-reply-arrives) motivated a separate measurement of short transcript input. A is `4ab60b0`. B recognizes unescaped objects in the public codec and Studio layouts and the earlier six-field form before allocating a JSON tree. The check is limited to 512 UTF-16 units on the existing string path. It consumes the complete object and the normal `Frame.Transcript` constructor still validates the result. Other field orders, escapes, envelopes, extra fields, wide numbers and trailing content go through the public codec. The tests check every truncated prefix of three inputs, 15000 deterministic mutations, typed equality, buffer ownership and rejection of malformed documents.
+
+Both runs use Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and a fixed 512 MiB heap. Each row uses 12 fresh JVMs in ABBA, BAAB, ABBA order. A and B show means and ranges of six process means per side. Ratios summarize three paired blocks. Arrows show mean A → B.
+
+The [decoder matrix](../reports/performance-audit/transcript-read-2027-01-02/paired.json) uses JMH 1.37, one caller, a direct buffer at offset 7 and the same probe JAR on both sides. Each process warms up for 3 × 500 ms and measures 5 × 500 ms with the GC profiler. The sixth observation including teardown is archived separately. Setup and teardown verify the returned value and unchanged index.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `transcript` | 737.79 [718.05–763.85] | 231.76 [226.70–234.50] | 3.18× [3.15–3.23] | 3504.01 → 1496.00 |
+| `transcript-short` | 710.23 [693.67–725.59] | 155.78 [153.91–158.08] | 4.56× [4.49–4.65] | 2800.01 → 760.00 |
+| `transcript-studio` | 743.15 [719.34–763.33] | 238.63 [228.84–247.01] | 3.12× [3.02–3.27] | 3376.01 → 1480.00 |
+| `transcript-legacy` | 514.82 [505.52–523.43] | 111.98 [109.22–114.90] | 4.60× [4.49–4.65] | 2256.01 → 528.00 |
+| `transcript-caption` | 862.62 [814.41–886.91] | 246.42 [241.57–250.13] | 3.50× [3.44–3.54] | 3592.01 → 1584.00 |
+| `transcript-escape` | 719.97 [703.61–736.86] | 732.56 [700.03–746.26] | 0.98× [0.96–0.99] | 2728.01 → 2728.01 |
+| `transcript-extra` | 738.21 [713.76–758.73] | 763.58 [750.72–778.02] | 0.97× [0.95–0.99] | 2776.01 → 2776.01 |
+| `transcript-large` | 45394.62 [44984.93–45740.00] | 45269.17 [44550.12–45878.92] | 1.00× [1.00–1.01] | 133618.91 → 133618.92 |
+| `transcript-envelope` | 1280.89 [1243.76–1312.35] | 1302.96 [1293.95–1311.52] | 0.98× [0.97–1.00] | 4600.02 → 4600.02 |
+| `text` | 65.96 [63.74–69.66] | 64.57 [63.78–65.20] | 1.02× [1.00–1.04] | 104.00 → 104.00 |
+| `audio-640` | 761.39 [738.80–785.94] | 762.05 [741.72–779.28] | 1.00× [0.98–1.01] | 4496.01 → 4496.01 |
+| `turn-end` | 15.72 [15.55–15.81] | 15.73 [15.63–15.82] | 1.00× [1.00–1.00] | 16.00 → 16.00 |
+
+The [WebSocket comparison](../reports/performance-audit/turn-decoding-2027-01-02/paired.json) uses these same two server JARs and the client orders and CPU counters defined [above](#when-the-transcript-reply-arrives). `together` and `wait` use 4096 warmups and 8192 measured exchanges. The `-long` schedules use 16384 and 32768. Across 983040 measured exchanges the client checks the first transcript, complete evaluation and turn boundary. P99 is the average of six process quantiles per side. Compilation is the accumulated time in the measured window per JVM, separate from CPU.
+
+| Schedule | First A µs | First B µs | First A/B | First P99 µs | Full µs | Full A/B | Full P99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 58.27 [56.99–59.76] | 55.92 [54.95–59.02] | 1.04 [1.02–1.07] | 100.57 → 94.40 | 68.63 → 67.88 | 1.01 [1.00–1.03] | 123.10 → 117.79 |
+| `wait` | 42.60 [42.01–43.13] | 42.12 [41.37–42.84] | 1.01 [1.01–1.02] | 80.93 → 81.58 | 93.61 → 93.37 | 1.00 [1.00–1.01] | 154.29 → 156.41 |
+| `together-long` | 51.50 [51.02–51.81] | 50.87 [50.15–52.91] | 1.01 [0.99–1.02] | 78.47 → 80.06 | 60.77 → 61.61 | 0.99 [0.97–1.00] | 95.09 → 97.60 |
+| `wait-long` | 39.88 [39.62–40.12] | 39.59 [39.44–39.93] | 1.01 [1.00–1.01] | 70.27 → 76.23 | 88.09 → 87.82 | 1.00 [1.00–1.01] | 140.88 → 142.03 |
+
+| Schedule | Client µs | Network µs | Session µs | Process µs | Compilation ms/JVM | KiB/exchange |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 33.18 → 33.85 | 34.05 → 32.80 | 16.51 → 16.94 | 223.41 → 212.11 | 1248.50 → 1163.83 | 18.07 → 16.05 |
+| `wait` | 32.31 → 32.80 | 33.49 → 31.92 | 17.57 → 18.17 | 191.11 → 170.51 | 943.50 → 795.50 | 18.01 → 15.97 |
+| `together-long` | 31.89 → 32.94 | 28.14 → 28.23 | 13.44 → 14.41 | 75.29 → 77.53 | 46.50 → 53.33 | 18.05 → 16.06 |
+| `wait-long` | 32.07 → 32.45 | 29.81 → 28.62 | 16.21 → 16.70 | 80.25 → 80.18 | 58.83 → 64.00 | 18.07 → 16.06 |
+
+The [first implementation](../reports/performance-audit/transcript-read-2027-01-02/initial.json) built strings before discovering an extra final field. That case rose from 739.07 to 907.91 ns and allocated another 320 bytes per frame. The [first socket run](../reports/performance-audit/turn-decoding-2027-01-02/initial.json) showed 60.68 → 59.95 µs for the complete `together-long` exchange. Apply the [trial patch](../reports/performance-audit/transcript-read-2027-01-02/initial.patch) to this candidate before building to reproduce both runs. B now checks the final field name early. It also converts decimals with up to nine fractional digits by one division of exactly representable integers. The test compares 9000 values with the public decoder and checks the double bits through 18 decimal places. Embedded extra fields can still require a second parse.
+
+Across the five recognized layouts decoding was 3.12–4.60× faster. The standard case saved 2008 bytes per frame. The extra field still cost 3.4% more time, with identical allocation. Escapes and envelopes each cost about 2% more. Over the socket the saving was about 2 KiB per exchange. Shorter runs show more compilation and a larger apparent CPU saving. In `together-long` process CPU rose 75.29 → 77.53 µs and complete latency rose 60.77 → 61.61 µs. In `wait-long` first P99 rose 70.27 → 76.23 µs. The comparison supports a reduction in allocation and shows little change in complete turn time.
+
+Separate JFR recordings cover startup, two 1 s warmups and three 1 s measurements of `transcript`, or the full `together-long` process including expected report generation. Rows show leading CPU leaf and count, highest weighted allocation class, collections and total pauses.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `transcript` | A | `ObjectNode.replace` (52) | `byte[]` | 72 | 59.93 |
+| `transcript` | B | `PlainTranscript.string` (75) | `byte[]` | 98 | 72.75 |
+| `together-long` | A | `WriterBasedJsonGenerator._writeString2` (13) | `byte[]` | 13 | 43.01 |
+| `together-long` | B | `WriterBasedJsonGenerator._writeString2` (17) | `LinkedHashMap$Entry` | 12 | 39.36 |
+
+```sh
+git worktree add --detach reports/local/transcript-base 4ab60b04cb963cae25337b18f797e53da5dc0f64
+(cd reports/local/transcript-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/short.json --collect transcript-read --base reports/local/transcript-base
+python3 scripts/paired_transport.py reports/local/turns.json --collect turn-decoding --base reports/local/transcript-base
+python3 scripts/paired_workload.py reports/performance-audit/transcript-read-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/turn-decoding-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

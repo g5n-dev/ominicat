@@ -445,6 +445,14 @@ WORKLOADS['control-read'] = dict(
     fixture='WireDecodeProbe', method='read', parameter='scenario', scenarios=[*CONTROL_CASES, 'spaced'],
     variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InboundFrames.java',
     shared=[*CONTROL_SOURCES, TRANSPORT + 'InlineMedia.java'], extra=TRANSPORT + 'ControlFrames.java')
+WORKLOADS['transcript-read'] = dict(
+    fixture='WireDecodeProbe', method='read', parameter='scenario',
+    scenarios=['transcript', 'transcript-short', 'transcript-studio', 'transcript-legacy', 'transcript-caption',
+               'transcript-escape', 'transcript-extra', 'transcript-large', 'transcript-envelope',
+               'text', 'audio-640', 'turn-end'],
+    variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InboundFrames.java',
+    shared=[*CONTROL_SOURCES, TRANSPORT + 'InlineMedia.java', TRANSPORT + 'ControlFrames.java',
+            TRANSPORT + 'JsonBytes.java'], extra=TRANSPORT + 'PlainTranscript.java')
 WORKLOADS['control-write'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario', scenarios=[*CONTROL_CASES, 'speech-started'],
     variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',

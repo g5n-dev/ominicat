@@ -5478,6 +5478,68 @@ python3 scripts/paired_workload.py reports/local/queue-cursor.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/queue-cursor-2027-01-02/paired.json
 ```
 
+## 短转写读取
+
+[首条转写回显对照](#转写回显何时到达)之后，单独测量短转写输入。A 为 `4ab60b0`。B 在分配 JSON 树前识别公共编码器、Studio 和早期六字段格式的无转义对象。仅检查已走字符串路径且不超过 512 个 UTF-16 代码单元的输入。必须耗尽整个对象，仍由 `Frame.Transcript` 构造方法校验结果。其他字段顺序、转义、信封、额外字段、较宽数字和尾随内容交给公共解码器。测试检查三种输入的所有截断前缀、15000 次确定性变异、类型和值、缓冲区归属和非法文档拒绝。
+
+两项对照均使用 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1，固定堆 512 MiB。每行按 ABBA、BAAB、ABBA 启动 12 个独立 JVM。A 和 B 显示各侧六个进程均值的平均与范围，比值汇总三个配对区组，箭头表示均值 A → B。
+
+[解码对照](../../reports/performance-audit/transcript-read-2027-01-02/paired.json)采用 JMH 1.37、单调用线程、起始偏移 7 的直接缓冲区，两侧使用相同的探针 JAR。各进程预热 3 × 500 毫秒，使用 GC 分析器测量 5 × 500 毫秒。含清理的第六次观测另存。准备和清理时核对返回值及读取位置。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `transcript` | 737.79 [718.05–763.85] | 231.76 [226.70–234.50] | 3.18× [3.15–3.23] | 3504.01 → 1496.00 |
+| `transcript-short` | 710.23 [693.67–725.59] | 155.78 [153.91–158.08] | 4.56× [4.49–4.65] | 2800.01 → 760.00 |
+| `transcript-studio` | 743.15 [719.34–763.33] | 238.63 [228.84–247.01] | 3.12× [3.02–3.27] | 3376.01 → 1480.00 |
+| `transcript-legacy` | 514.82 [505.52–523.43] | 111.98 [109.22–114.90] | 4.60× [4.49–4.65] | 2256.01 → 528.00 |
+| `transcript-caption` | 862.62 [814.41–886.91] | 246.42 [241.57–250.13] | 3.50× [3.44–3.54] | 3592.01 → 1584.00 |
+| `transcript-escape` | 719.97 [703.61–736.86] | 732.56 [700.03–746.26] | 0.98× [0.96–0.99] | 2728.01 → 2728.01 |
+| `transcript-extra` | 738.21 [713.76–758.73] | 763.58 [750.72–778.02] | 0.97× [0.95–0.99] | 2776.01 → 2776.01 |
+| `transcript-large` | 45394.62 [44984.93–45740.00] | 45269.17 [44550.12–45878.92] | 1.00× [1.00–1.01] | 133618.91 → 133618.92 |
+| `transcript-envelope` | 1280.89 [1243.76–1312.35] | 1302.96 [1293.95–1311.52] | 0.98× [0.97–1.00] | 4600.02 → 4600.02 |
+| `text` | 65.96 [63.74–69.66] | 64.57 [63.78–65.20] | 1.02× [1.00–1.04] | 104.00 → 104.00 |
+| `audio-640` | 761.39 [738.80–785.94] | 762.05 [741.72–779.28] | 1.00× [0.98–1.01] | 4496.01 → 4496.01 |
+| `turn-end` | 15.72 [15.55–15.81] | 15.73 [15.63–15.82] | 1.00× [1.00–1.00] | 16.00 → 16.00 |
+
+[WebSocket 对照](../../reports/performance-audit/turn-decoding-2027-01-02/paired.json)使用同一对服务端 JAR，采用[前述](#转写回显何时到达)客户端顺序和 CPU 计数。`together` 与 `wait` 各预热 4096 次、测量 8192 次。`-long` 组分别为 16384 和 32768 次。共测量 983040 次交互，核对首条转写、完整评估和轮次边界。P99 取各侧六个进程分位数的平均值。编译列为每个 JVM 在测量窗口内的累计编译时间，与 CPU 分开统计。
+
+| 顺序 | 首条 A 微秒 | 首条 B 微秒 | 首条 A/B | 首条 P99 微秒 | 完整微秒 | 完整 A/B | 完整 P99 微秒 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 58.27 [56.99–59.76] | 55.92 [54.95–59.02] | 1.04 [1.02–1.07] | 100.57 → 94.40 | 68.63 → 67.88 | 1.01 [1.00–1.03] | 123.10 → 117.79 |
+| `wait` | 42.60 [42.01–43.13] | 42.12 [41.37–42.84] | 1.01 [1.01–1.02] | 80.93 → 81.58 | 93.61 → 93.37 | 1.00 [1.00–1.01] | 154.29 → 156.41 |
+| `together-long` | 51.50 [51.02–51.81] | 50.87 [50.15–52.91] | 1.01 [0.99–1.02] | 78.47 → 80.06 | 60.77 → 61.61 | 0.99 [0.97–1.00] | 95.09 → 97.60 |
+| `wait-long` | 39.88 [39.62–40.12] | 39.59 [39.44–39.93] | 1.01 [1.00–1.01] | 70.27 → 76.23 | 88.09 → 87.82 | 1.00 [1.00–1.01] | 140.88 → 142.03 |
+
+| 顺序 | 客户端微秒 | 网络微秒 | 会话微秒 | 进程微秒 | 编译毫秒/JVM | KiB/交互 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `together` | 33.18 → 33.85 | 34.05 → 32.80 | 16.51 → 16.94 | 223.41 → 212.11 | 1248.50 → 1163.83 | 18.07 → 16.05 |
+| `wait` | 32.31 → 32.80 | 33.49 → 31.92 | 17.57 → 18.17 | 191.11 → 170.51 | 943.50 → 795.50 | 18.01 → 15.97 |
+| `together-long` | 31.89 → 32.94 | 28.14 → 28.23 | 13.44 → 14.41 | 75.29 → 77.53 | 46.50 → 53.33 | 18.05 → 16.06 |
+| `wait-long` | 32.07 → 32.45 | 29.81 → 28.62 | 16.21 → 16.70 | 80.25 → 80.18 | 58.83 → 64.00 | 18.07 → 16.06 |
+
+[第一版](../../reports/performance-audit/transcript-read-2027-01-02/initial.json)先构建字符串才发现末尾的额外字段。该场景从 739.07 纳秒增加到 907.91 纳秒，每帧多分配 320 字节。[首轮套接字对照](../../reports/performance-audit/turn-decoding-2027-01-02/initial.json)中，`together-long` 完整交互从 60.68 微秒降到 59.95 微秒。复跑这两项时，先在本次候选版本上应用[试验补丁](../../reports/performance-audit/transcript-read-2027-01-02/initial.patch)，再构建。B 提前检查末尾字段名，小数位数不超过九位时用可精确表示的整数做一次除法。测试对照公共解码器检查 9000 个值，逐位核对双精度结果，覆盖最多 18 位小数。夹在中间的额外字段仍可能导致重复解析。
+
+五种可识别布局的解码提速 3.12–4.60 倍，标准样本每帧少分配 2008 字节。末尾额外字段的分配量与原来相同，耗时仍增加 3.4%。转义和信封场景各慢约 2%。套接字上每次交互少分配约 2 KiB。短组中编译时间较多，进程 CPU 降幅也更大。`together-long` 的进程 CPU 从 75.29 升至 77.53 微秒，完整延迟从 60.77 升至 61.61 微秒。`wait-long` 的首条 P99 从 70.27 升至 76.23 微秒。对照显示分配量下降，整轮耗时变化很小。
+
+独立 JFR 录制包含启动。`transcript` 预热两轮 1 秒、测量三轮 1 秒，`together-long` 则录制含预期报告生成的整个进程。各行列出 CPU 采样最多的叶帧和样本数、权重最高的分配类型、GC 次数及总暂停。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `transcript` | A | `ObjectNode.replace` (52) | `byte[]` | 72 | 59.93 |
+| `transcript` | B | `PlainTranscript.string` (75) | `byte[]` | 98 | 72.75 |
+| `together-long` | A | `WriterBasedJsonGenerator._writeString2` (13) | `byte[]` | 13 | 43.01 |
+| `together-long` | B | `WriterBasedJsonGenerator._writeString2` (17) | `LinkedHashMap$Entry` | 12 | 39.36 |
+
+```sh
+git worktree add --detach reports/local/transcript-base 4ab60b04cb963cae25337b18f797e53da5dc0f64
+(cd reports/local/transcript-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/short.json --collect transcript-read --base reports/local/transcript-base
+python3 scripts/paired_transport.py reports/local/turns.json --collect turn-decoding --base reports/local/transcript-base
+python3 scripts/paired_workload.py reports/performance-audit/transcript-read-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/turn-decoding-2027-01-02/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

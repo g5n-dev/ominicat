@@ -26,7 +26,9 @@ import org.openjdk.jmh.annotations.TearDown;
 public class WireDecodeProbe {
     @Param({"text", "bilingual", "escaped", "transcript", "audio-640", "audio-3840", "audio-48k", "image-64k", "image-512k", "text-64k", "utf8-64k",
             "image-envelope", "image-studio", "image-escaped", "escape-64k", "many-values",
-            "start", "turn-end", "end", "interrupt", "interrupt-envelope", "spaced"})
+            "start", "turn-end", "end", "interrupt", "interrupt-envelope", "spaced",
+            "transcript-short", "transcript-studio", "transcript-legacy", "transcript-caption",
+            "transcript-escape", "transcript-large", "transcript-extra", "transcript-envelope"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
     private Object wire, content;
@@ -62,6 +64,16 @@ public class WireDecodeProbe {
             case "bilingual" -> new Frame.Text("Ready 准备好了 🌏");
             case "text" -> new Frame.Text("short message");
             case "transcript" -> new Frame.Transcript("你好，测试", "agent", 0, 1, true, 0.75);
+            case "transcript-short" -> new Frame.Transcript("Order 123 was received.", "agent",
+                    400, 990, true, 1, "seg-821", 3, "assistant");
+            case "transcript-studio" -> new Frame.Transcript("收到，请稍等。", "customer",
+                    10, 45, true, -1, "s1", 0, "user");
+            case "transcript-legacy", "transcript-extra" -> new Frame.Transcript("short", "user", 2, 4, false, 0.5);
+            case "transcript-caption" -> new Frame.Transcript("text 17 ".repeat(38), "agent", 0, 1, true, 0.75);
+            case "transcript-large" -> new Frame.Transcript("text 17 ".repeat(8192), "agent", 0, 1, true, 0.75);
+            case "transcript-escape" -> new Frame.Transcript("note:\n\"test\"", "agent", 0, 1, true, 0.75);
+            case "transcript-envelope" -> new FrameEnvelope(new Frame.Transcript("hi", "agent", 2, 5, true, 0.5),
+                    "a", "s", "t", "c", "", 1, 2, 3);
             case "start" -> new Frame.Control(Frame.Signal.START);
             case "turn-end" -> new Frame.Control(Frame.Signal.TURN_END);
             case "end" -> new Frame.Control(Frame.Signal.END);
@@ -82,6 +94,13 @@ public class WireDecodeProbe {
             default -> throw new IllegalArgumentException("unknown scenario");
         };
         String json = (String) codec.getMethod("encode", Frame.class).invoke(instance, expected);
+        if ("transcript-studio".equals(scenario)) {
+            json = "{\"type\":\"transcript\",\"text\":\"收到，请稍等。\",\"speaker\":\"customer\",\"role\":\"user\","
+                    + "\"startMillis\":10,\"endMillis\":45,\"finalResult\":true,\"confidence\":-1,"
+                    + "\"segmentId\":\"s1\",\"revision\":0}";
+        }
+        if ("transcript-legacy".equals(scenario)) json = json.substring(0, json.indexOf(",\"segmentId\"")) + "}";
+        if ("transcript-extra".equals(scenario)) json = json.substring(0, json.length() - 1) + ",\"extra\":null}";
         if ("spaced".equals(scenario)) json = "{ \"type\": \"interrupt\" }";
         if ("image-studio".equals(scenario)) {
             var image = (Frame.Image) expected;
