@@ -541,8 +541,11 @@ public final class PipelineSession implements AutoCloseable {
             if (observed != Outcome.ACTIVE) return observed == Outcome.CANCELLED;
             PipelineSession session = owner.get();
             if (session == null) return outcome == Outcome.CANCELLED;
-            // Synchronize with invalidation in progress. Every live handle is
-            // retired before the generation change releases the lock.
+            // Invalidation advances the volatile generation before retiring
+            // any handle. A matching generation still permits a live read.
+            if (session.queue.generation() == frameGeneration) return false;
+            // If invalidation raced this read, wait for its outcome. A handle
+            // completed before that reset must still report false.
             session.lock.lock();
             try { return outcome == Outcome.CANCELLED; }
             finally { session.lock.unlock(); }

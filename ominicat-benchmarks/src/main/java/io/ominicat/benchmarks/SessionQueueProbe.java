@@ -25,14 +25,16 @@ import org.openjdk.jmh.annotations.TearDown;
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
 public class SessionQueueProbe {
     @Param({"input-1", "input-512", "worker-1", "worker-16", "worker-512", "worker-1024",
-            "callback-1", "callback-512", "mixed-512"})
+            "callback-1", "callback-512", "mixed-512",
+            "checked-worker-1", "checked-worker-16", "checked-worker-512",
+            "checked-callback-1", "checked-callback-512"})
     public String scenario;
 
     private final Frame start = new Frame.Text("start");
     private final Semaphore ready = new Semaphore(0);
     private final Semaphore delivered = new Semaphore(0);
     private Frame[] frames;
-    private boolean input, worker, mixed;
+    private boolean input, worker, mixed, checked;
     private PipelineSession session;
     private AsyncEmitter callback;
     private int index;
@@ -40,10 +42,12 @@ public class SessionQueueProbe {
 
     @Setup(Level.Trial) public void open() throws Exception {
         DeploymentProbe.verify(SessionQueueProbe.class, PipelineSession.class);
-        frames = new Frame[Integer.parseInt(scenario.split("-")[1])];
+        checked = scenario.startsWith("checked-");
+        String path = checked ? scenario.substring("checked-".length()) : scenario;
+        frames = new Frame[Integer.parseInt(path.split("-")[1])];
         for (int i = 0; i < frames.length; i++) frames[i] = new Frame.Text("frame-" + i);
         input = scenario.startsWith("input-");
-        worker = scenario.startsWith("worker-");
+        worker = path.startsWith("worker-");
         mixed = scenario.startsWith("mixed-");
         var builder = Pipeline.builder();
         if (input) {
@@ -83,6 +87,8 @@ public class SessionQueueProbe {
 
     private void send(AsyncEmitter emitter) {
         for (int i = 0; i < frames.length; i++) {
+            // A streaming producer may check cancellation before every frame.
+            if (checked && emitter.isCancelled()) throw new IllegalStateException("premature cancellation");
             if (mixed && (i & 1) == 0) submit(frames[i]);
             else if (!emitter.tryEmit(frames[i])) throw new IllegalStateException("rejected continuation");
         }

@@ -5540,6 +5540,41 @@ python3 scripts/paired_workload.py reports/performance-audit/transcript-read-202
 python3 scripts/paired_transport.py reports/performance-audit/turn-decoding-2027-01-02/paired.json
 ```
 
+## Checking a live callback for cancellation
+
+An interrupt, failure or close advances the volatile generation before detaching the live handles. After reading an active outcome, `isCancelled()` can therefore return false if the generation still matches. A mismatch takes the lock to observe the settled outcome. Already completed operations remain complete. Each emission still checks under the session lock. The previous implementation could not answer a live query while an unrelated caller held that lock. `AsyncOwnershipTest` checks live, cancelled and normally completed operations with the lock held.
+
+`SessionQueueProbe` uses one outstanding burst per session. Each burst enters a real async stage once, then submits the indicated number of continuations on the session worker or on the external benchmark caller. The `checked-` cases query cancellation before each emission. The two controls emit the same 512 frames without querying. Every case checks the frame identity, stage, order, completions and final session counters. A check authorizes no future side effect. An interrupt can always follow the check.
+
+Baseline `ef42e4f` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/live-cancellation-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `checked-worker-1` | 6310.61 [6230.92–6398.96] | 6255.42 [6187.01–6409.63] | 1.01× [1.00–1.03] | 100.08 → 84.08 |
+| `checked-worker-16` | 6947.31 [6690.28–7042.00] | 6389.31 [6320.33–6443.92] | 1.09× [1.07–1.11] | 96.09 → 104.08 |
+| `checked-worker-512` | 37427.10 [37238.05–37821.50] | 31712.16 [31475.09–32110.57] | 1.18× [1.17–1.19] | 104.44 → 104.38 |
+| `checked-callback-1` | 12840.69 [12303.71–13848.04] | 12658.11 [11948.41–12887.62] | 1.01× [0.97–1.05] | 112.16 → 120.16 |
+| `checked-callback-512` | 69236.72 [63716.45–85564.74] | 46212.39 [44343.65–47942.12] | 1.50× [1.40–1.66] | 3390.59 → 1028.52 |
+| `worker-512` | 31723.34 [31278.95–32589.64] | 31505.61 [31305.62–31775.25] | 1.01× [1.00–1.01] | 104.38 → 104.38 |
+| `callback-512` | 45595.44 [44227.83–47499.71] | 45763.27 [44479.33–47196.31] | 1.00× [0.99–1.00] | 1236.97 → 1134.61 |
+
+On the session worker, one, 16 and 512 checked frames measured 1.01× [1.00–1.03], 1.09× [1.07–1.11] and 1.18× [1.17–1.19]. On the external thread, one and 512 measured 1.01× [0.97–1.05] and 1.50× [1.40–1.66]. The latter allocated 3391 → 1029 B/op. The 512-frame controls measured 1.01× [1.00–1.01] and 1.00× [0.99–1.00], respectively. These ratios apply to complete bursts with no actual cancellation inside the measured loop. The largest increase in mean time was 0.4% for callback-512.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `checked-worker-512` | A | `SessionQueue.add` (42) | `ConcurrentHashMap$Node[]` | 1 | 1.55 |
+| `checked-worker-512` | B | `PipelineSession$Handle.tryEmit` (37) | `ConcurrentHashMap$Node[]` | 1 | 1.49 |
+
+```sh
+git worktree add --detach reports/local/live-cancellation-base ef42e4fb3e523e193d1cdbd2ee9efb6ced749bb5
+(cd reports/local/live-cancellation-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/live-cancellation.json --base reports/local/live-cancellation-base --collect live-cancellation
+python3 scripts/paired_workload.py reports/performance-audit/live-cancellation-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

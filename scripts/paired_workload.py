@@ -354,6 +354,13 @@ WORKLOADS['inbox'] = dict(WORKLOADS['routing'], scenarios=WORKLOADS['routing']['
                           source=CORE + 'PipelineSession.java', added=[CORE + 'SessionQueue.java'],
                           shared=[CORE + name + '.java' for name in (
                               'Pipeline', 'EnvelopeProcessor', 'Frame', 'WorkerThreads', 'SynchronousSink')])
+WORKLOADS['live-cancellation'] = dict(
+    fixture='SessionQueueProbe', method='burst', parameter='scenario', worker_teardown=True,
+    scenarios=['checked-worker-1', 'checked-worker-16', 'checked-worker-512', 'checked-callback-1',
+               'checked-callback-512', 'worker-512', 'callback-512'],
+    variants={'A': None, 'B': None}, source=CORE + 'PipelineSession.java',
+    shared=[CORE + name + '.java' for name in (
+        'SessionQueue', 'SessionOptions', 'Pipeline', 'Frame', 'AsyncEmitter', 'SynchronousSink')])
 WORKLOADS['queue-cursor'] = dict(
     fixture='SessionQueueProbe', method='burst', parameter='scenario', worker_teardown=True,
     scenarios=['input-1', 'input-512', 'worker-1', 'worker-16', 'worker-512', 'worker-1024',
