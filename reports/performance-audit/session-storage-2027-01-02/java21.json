@@ -1,0 +1,209 @@
+{
+  "baseCommit": "e429741e3a820f1329c478c0f6be251bccea36ba",
+  "probeSha256": "88b41932b0d4f9432f961ee3689fad852590c9af51a92a4da27ee9ed3c5332bf",
+  "fixtures": {
+    "ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/SessionStorageProbe.java": "10a4f9c6aa953effdf404eb095d0d714676db7b4745f007353a072af29a7549b",
+    "ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/DirectStateProbe.java": "ccd0d89985798f9f62d8962d7ae39d4a3eb4d6d219828119ebbfaac61a3f53a0",
+    "scripts/session_storage.py": "7711839c90bfbc242361f129b7f7e74f18f5d0ddb05e4906bb5430a6322f7ab2",
+    "scripts/session_admission.py": "60d5a777c7c50fd63d00c6a3dc0a8147d0aed2cf7c1f51144dbab4d169915427"
+  },
+  "variants": {
+    "A": {
+      "coreJarSha256": "ff0a2890888e22b8d9e93cbceb165fc2baa998682c4da47f29c94bb792b8a2c1",
+      "sources": {
+        "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "2509b4ff98a37ee327e630084252127cb4f59057bed6201c9a955a153eb31108",
+        "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "8f019be6ff73924f3c4ea89af2e7609bd830b531bbf111de54f0839c3892d94e",
+        "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "98bff0f3d06b0155b1c8a561604ebd2e2f22dcc75048bea40440a9214cae857a",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java": "108c1aee66e5d369d6a2611f915630757b276a5c435302f0df888486067597bd",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionOptions.java": "5bed3b1247e246166192f6ba66c421099dcba5dbe77741c09e4fdd002634c414",
+        "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+        "ominicat-core/src/main/java/io/ominicat/core/AsyncEmitter.java": "44f9efb11ea681c9757f6b8775071da3a34f437877d5ed1cbb0b15c8bd381154"
+      }
+    },
+    "B": {
+      "coreJarSha256": "6620d2848485e9c51b8ee34985ffedb900e5c48aebeb1f8fb329b2a888117538",
+      "sources": {
+        "ominicat-core/src/main/java/io/ominicat/core/Frame.java": "2509b4ff98a37ee327e630084252127cb4f59057bed6201c9a955a153eb31108",
+        "ominicat-core/src/main/java/io/ominicat/core/Pipeline.java": "8f019be6ff73924f3c4ea89af2e7609bd830b531bbf111de54f0839c3892d94e",
+        "ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java": "ee9fce2f209ccf07356c20a2bc8cfb494dc10929e9b6b1c3c0f50e2a5a1b950c",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java": "815e837d3e5b55904893af2781da5214ef8f76b7e350fa6e03074c7df9dab99c",
+        "ominicat-core/src/main/java/io/ominicat/core/SessionOptions.java": "5bed3b1247e246166192f6ba66c421099dcba5dbe77741c09e4fdd002634c414",
+        "ominicat-core/src/main/java/io/ominicat/core/WorkerThreads.java": "83db5b6ec46ac5756d5c59085d5114b7e9307b34668ec7fe762dd774dcb03c5a",
+        "ominicat-core/src/main/java/io/ominicat/core/AsyncEmitter.java": "44f9efb11ea681c9757f6b8775071da3a34f437877d5ed1cbb0b15c8bd381154"
+      }
+    }
+  },
+  "host": {
+    "cpu": "Apple M2 Pro",
+    "processors": 10,
+    "os": "macOS-26.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "jvm": [
+      "openjdk version \"21.0.13.1\" 2026-11-17",
+      "OpenJDK Runtime Environment Homebrew (build 21.0.13.1)",
+      "OpenJDK 64-Bit Server VM Homebrew (build 21.0.13.1, mixed mode, sharing)"
+    ]
+  },
+  "settings": [
+    "-Xms512m",
+    "-Xmx512m",
+    "-Dominicat.admission.java=21"
+  ],
+  "entry": "io.ominicat.benchmarks.SessionStorageProbe",
+  "columns": [
+    "stop",
+    "capacity",
+    "warmup",
+    "count"
+  ],
+  "scenarios": [
+    [
+      "DRAIN",
+      16,
+      512,
+      1024
+    ],
+    [
+      "DRAIN",
+      256,
+      512,
+      1024
+    ],
+    [
+      "DRAIN",
+      8192,
+      128,
+      512
+    ],
+    [
+      "DRAIN",
+      65536,
+      64,
+      256
+    ],
+    [
+      "DRAIN",
+      1000000,
+      8,
+      48
+    ],
+    [
+      "CLOSE",
+      8192,
+      128,
+      512
+    ],
+    [
+      "FAIL",
+      8192,
+      128,
+      512
+    ],
+    [
+      "CLOSE",
+      65536,
+      64,
+      256
+    ]
+  ],
+  "blocks": 3,
+  "forkOrder": "ABBA per scenario, reverse scenario order in block 2",
+  "rows": [
+    {"block": 1, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 16, "stageSlots": 16, "operations": true, "cycleNs": 51708, "cycleP99Ns": 96500, "cpuNs": 183737000, "allocatedBytes": 6761960},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 45000, "cycleP99Ns": 98750, "cpuNs": 178929000, "allocatedBytes": 6688920},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 47500, "cycleP99Ns": 103459, "cpuNs": 176063000, "allocatedBytes": 6688424},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 16, "stageSlots": 16, "operations": true, "cycleNs": 57042, "cycleP99Ns": 97542, "cpuNs": 189360000, "allocatedBytes": 6739408},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 256, "stageSlots": 256, "operations": true, "cycleNs": 65209, "cycleP99Ns": 133417, "cpuNs": 228134000, "allocatedBytes": 10222464},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 62458, "cycleP99Ns": 129750, "cpuNs": 241717000, "allocatedBytes": 10256552},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 64750, "cycleP99Ns": 121167, "cpuNs": 222793000, "allocatedBytes": 10006416},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 256, "stageSlots": 256, "operations": true, "cycleNs": 64042, "cycleP99Ns": 122375, "cpuNs": 206838000, "allocatedBytes": 10059432},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 426042, "cycleP99Ns": 531750, "cpuNs": 294906000, "allocatedBytes": 70418296},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 425750, "cycleP99Ns": 566791, "cpuNs": 301132000, "allocatedBytes": 70508432},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 424750, "cycleP99Ns": 576375, "cpuNs": 292986000, "allocatedBytes": 70413064},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 425541, "cycleP99Ns": 543292, "cpuNs": 290502000, "allocatedBytes": 70477912},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 65536, "stageSlots": 65536, "operations": true, "cycleNs": 2938291, "cycleP99Ns": 3198792, "cpuNs": 802349000, "allocatedBytes": 270115912},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 2933708, "cycleP99Ns": 3089375, "cpuNs": 798545000, "allocatedBytes": 270070864},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 2934750, "cycleP99Ns": 3116208, "cpuNs": 797975000, "allocatedBytes": 270050096},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 65536, "stageSlots": 65536, "operations": true, "cycleNs": 2945250, "cycleP99Ns": 3397792, "cpuNs": 800946000, "allocatedBytes": 270047384},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 1000000, "stageSlots": 1000000, "operations": true, "cycleNs": 41710375, "cycleP99Ns": 44559208, "cpuNs": 2025629000, "allocatedBytes": 409627632},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 42684459, "cycleP99Ns": 44756916, "cpuNs": 2069104000, "allocatedBytes": 409498272},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 42091250, "cycleP99Ns": 43294875, "cpuNs": 2038418000, "allocatedBytes": 409498568},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 1000000, "stageSlots": 1000000, "operations": true, "cycleNs": 43141250, "cycleP99Ns": 46289042, "cpuNs": 2096552000, "allocatedBytes": 409628328},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 164500, "cycleP99Ns": 263375, "cpuNs": 173829000, "allocatedBytes": 72453960},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 167167, "cycleP99Ns": 275125, "cpuNs": 167921000, "allocatedBytes": 72451112},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 168917, "cycleP99Ns": 257042, "cpuNs": 168507000, "allocatedBytes": 72187952},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 167375, "cycleP99Ns": 283541, "cpuNs": 175445000, "allocatedBytes": 72474560},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 158000, "cycleP99Ns": 306417, "cpuNs": 170682000, "allocatedBytes": 72507080},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 160750, "cycleP99Ns": 248458, "cpuNs": 170512000, "allocatedBytes": 72391936},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 165291, "cycleP99Ns": 248084, "cpuNs": 169446000, "allocatedBytes": 72296056},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 163417, "cycleP99Ns": 250167, "cpuNs": 164911000, "allocatedBytes": 72425640},
+    {"block": 1, "fork": 1, "variant": "A", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": true, "cycleNs": 736375, "cycleP99Ns": 900959, "cpuNs": 239819000, "allocatedBytes": 270935376},
+    {"block": 1, "fork": 2, "variant": "B", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 726750, "cycleP99Ns": 855209, "cpuNs": 235366000, "allocatedBytes": 270939800},
+    {"block": 1, "fork": 3, "variant": "B", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 730083, "cycleP99Ns": 873750, "cpuNs": 240998000, "allocatedBytes": 270975016},
+    {"block": 1, "fork": 4, "variant": "A", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": true, "cycleNs": 730709, "cycleP99Ns": 851750, "cpuNs": 235013000, "allocatedBytes": 270970160},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": true, "cycleNs": 749125, "cycleP99Ns": 1261500, "cpuNs": 247248000, "allocatedBytes": 271008952},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 749417, "cycleP99Ns": 1318042, "cpuNs": 246270000, "allocatedBytes": 271034408},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 740708, "cycleP99Ns": 960875, "cpuNs": 246883000, "allocatedBytes": 271046896},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": true, "cycleNs": 732583, "cycleP99Ns": 915875, "cpuNs": 236303000, "allocatedBytes": 270962904},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 158458, "cycleP99Ns": 259708, "cpuNs": 162349000, "allocatedBytes": 72389280},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 172375, "cycleP99Ns": 316750, "cpuNs": 179075000, "allocatedBytes": 72496472},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 163834, "cycleP99Ns": 252041, "cpuNs": 170909000, "allocatedBytes": 72409088},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 154167, "cycleP99Ns": 320292, "cpuNs": 163454000, "allocatedBytes": 72480832},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 163667, "cycleP99Ns": 256875, "cpuNs": 167313000, "allocatedBytes": 72361048},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 158375, "cycleP99Ns": 262250, "cpuNs": 169559000, "allocatedBytes": 72323416},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 165875, "cycleP99Ns": 243291, "cpuNs": 167177000, "allocatedBytes": 72367920},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 163334, "cycleP99Ns": 235834, "cpuNs": 157701000, "allocatedBytes": 72284728},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 1000000, "stageSlots": 1000000, "operations": true, "cycleNs": 41494208, "cycleP99Ns": 46457833, "cpuNs": 2026246000, "allocatedBytes": 409632016},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 41920625, "cycleP99Ns": 43582458, "cpuNs": 2031875000, "allocatedBytes": 409498544},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 41613125, "cycleP99Ns": 44672625, "cpuNs": 2019153000, "allocatedBytes": 409498648},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 1000000, "stageSlots": 1000000, "operations": true, "cycleNs": 43322417, "cycleP99Ns": 44160083, "cpuNs": 2102791000, "allocatedBytes": 409627824},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 65536, "stageSlots": 65536, "operations": true, "cycleNs": 2934834, "cycleP99Ns": 3086791, "cpuNs": 796525000, "allocatedBytes": 270070064},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 2946708, "cycleP99Ns": 3137166, "cpuNs": 802457000, "allocatedBytes": 270067784},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 2938666, "cycleP99Ns": 3198208, "cpuNs": 800656000, "allocatedBytes": 270054016},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 65536, "stageSlots": 65536, "operations": true, "cycleNs": 2936042, "cycleP99Ns": 3116625, "cpuNs": 799557000, "allocatedBytes": 270068840},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 426000, "cycleP99Ns": 537042, "cpuNs": 297741000, "allocatedBytes": 70493928},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 424166, "cycleP99Ns": 565250, "cpuNs": 293791000, "allocatedBytes": 70479192},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 424833, "cycleP99Ns": 546208, "cpuNs": 291977000, "allocatedBytes": 70498088},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 422750, "cycleP99Ns": 531875, "cpuNs": 293643000, "allocatedBytes": 70467720},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 256, "stageSlots": 256, "operations": true, "cycleNs": 67000, "cycleP99Ns": 128833, "cpuNs": 220765000, "allocatedBytes": 10004712},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 64209, "cycleP99Ns": 141917, "cpuNs": 233952000, "allocatedBytes": 10160824},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 61416, "cycleP99Ns": 122917, "cpuNs": 221673000, "allocatedBytes": 10038296},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 256, "stageSlots": 256, "operations": true, "cycleNs": 62291, "cycleP99Ns": 132291, "cpuNs": 238271000, "allocatedBytes": 10446288},
+    {"block": 2, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 16, "stageSlots": 16, "operations": true, "cycleNs": 51166, "cycleP99Ns": 97167, "cpuNs": 178919000, "allocatedBytes": 6600936},
+    {"block": 2, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 49083, "cycleP99Ns": 98334, "cpuNs": 174532000, "allocatedBytes": 6737136},
+    {"block": 2, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 53209, "cycleP99Ns": 102125, "cpuNs": 185958000, "allocatedBytes": 6688424},
+    {"block": 2, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 16, "stageSlots": 16, "operations": true, "cycleNs": 49958, "cycleP99Ns": 102833, "cpuNs": 186088000, "allocatedBytes": 6794840},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 16, "stageSlots": 16, "operations": true, "cycleNs": 57875, "cycleP99Ns": 101458, "cpuNs": 204129000, "allocatedBytes": 6703328},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 56375, "cycleP99Ns": 105416, "cpuNs": 189697000, "allocatedBytes": 6966488},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 60750, "cycleP99Ns": 110791, "cpuNs": 184058000, "allocatedBytes": 6576824},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 16, "warmup": 512, "count": 1024, "frameSlots": 16, "stageSlots": 16, "operations": true, "cycleNs": 52792, "cycleP99Ns": 98083, "cpuNs": 181657000, "allocatedBytes": 6987776},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 256, "stageSlots": 256, "operations": true, "cycleNs": 58667, "cycleP99Ns": 122375, "cpuNs": 218624000, "allocatedBytes": 10354544},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 64750, "cycleP99Ns": 139542, "cpuNs": 232462000, "allocatedBytes": 10244944},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 65334, "cycleP99Ns": 123625, "cpuNs": 239215000, "allocatedBytes": 10152976},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 256, "warmup": 512, "count": 1024, "frameSlots": 256, "stageSlots": 256, "operations": true, "cycleNs": 70666, "cycleP99Ns": 126167, "cpuNs": 227997000, "allocatedBytes": 9951440},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 424291, "cycleP99Ns": 528750, "cpuNs": 298640000, "allocatedBytes": 70535912},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 425375, "cycleP99Ns": 541000, "cpuNs": 300371000, "allocatedBytes": 70425280},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 425792, "cycleP99Ns": 529375, "cpuNs": 292664000, "allocatedBytes": 70402112},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 425208, "cycleP99Ns": 567917, "cpuNs": 293525000, "allocatedBytes": 70512352},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 65536, "stageSlots": 65536, "operations": true, "cycleNs": 2944834, "cycleP99Ns": 3226417, "cpuNs": 801405000, "allocatedBytes": 269958208},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 2930250, "cycleP99Ns": 3073083, "cpuNs": 796889000, "allocatedBytes": 270038072},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 2952208, "cycleP99Ns": 3130750, "cpuNs": 803018000, "allocatedBytes": 270069384},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 65536, "stageSlots": 65536, "operations": true, "cycleNs": 2942458, "cycleP99Ns": 3098791, "cpuNs": 798915000, "allocatedBytes": 270044232},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 1000000, "stageSlots": 1000000, "operations": true, "cycleNs": 42250542, "cycleP99Ns": 44609042, "cpuNs": 2060256000, "allocatedBytes": 409628248},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 41970792, "cycleP99Ns": 45476500, "cpuNs": 2046197000, "allocatedBytes": 409498544},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 42010208, "cycleP99Ns": 44478625, "cpuNs": 2040114000, "allocatedBytes": 409499808},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "DRAIN", "capacity": 1000000, "warmup": 8, "count": 48, "frameSlots": 1000000, "stageSlots": 1000000, "operations": true, "cycleNs": 42030625, "cycleP99Ns": 45266625, "cpuNs": 2058431000, "allocatedBytes": 409624704},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 165250, "cycleP99Ns": 289042, "cpuNs": 169781000, "allocatedBytes": 72271224},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 180875, "cycleP99Ns": 318875, "cpuNs": 185737000, "allocatedBytes": 72539480},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 164875, "cycleP99Ns": 255917, "cpuNs": 172925000, "allocatedBytes": 72406408},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "CLOSE", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 170125, "cycleP99Ns": 279709, "cpuNs": 176383000, "allocatedBytes": 72287432},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 166500, "cycleP99Ns": 288250, "cpuNs": 171526000, "allocatedBytes": 72342544},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 167000, "cycleP99Ns": 307834, "cpuNs": 174863000, "allocatedBytes": 72330960},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 159959, "cycleP99Ns": 246667, "cpuNs": 163303000, "allocatedBytes": 72161792},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "FAIL", "capacity": 8192, "warmup": 128, "count": 512, "frameSlots": 8192, "stageSlots": 8192, "operations": true, "cycleNs": 174166, "cycleP99Ns": 274375, "cpuNs": 175197000, "allocatedBytes": 72366152},
+    {"block": 3, "fork": 1, "variant": "A", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": true, "cycleNs": 762708, "cycleP99Ns": 863167, "cpuNs": 248446000, "allocatedBytes": 270935184},
+    {"block": 3, "fork": 2, "variant": "B", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 729500, "cycleP99Ns": 863375, "cpuNs": 235124000, "allocatedBytes": 270962312},
+    {"block": 3, "fork": 3, "variant": "B", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": false, "cycleNs": 735958, "cycleP99Ns": 863958, "cpuNs": 241244000, "allocatedBytes": 270922544},
+    {"block": 3, "fork": 4, "variant": "A", "stop": "CLOSE", "capacity": 65536, "warmup": 64, "count": 256, "frameSlots": 0, "stageSlots": 0, "operations": true, "cycleNs": 731042, "cycleP99Ns": 836917, "cpuNs": 237210000, "allocatedBytes": 271053288}
+  ]
+}

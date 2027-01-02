@@ -665,8 +665,15 @@ public final class PipelineSession implements AutoCloseable {
             }
             Throwable result;
             lock.lock();
-            try { state = State.TERMINATED; result = terminalFailure; wakeAll(); }
-            finally { lock.unlock(); }
+            try {
+                // A caller may keep the session to read metrics. All handles
+                // have final outcomes and no queue storage is needed now.
+                queue.releaseStorage();
+                operations = null;
+                state = State.TERMINATED;
+                result = terminalFailure;
+                wakeAll();
+            } finally { lock.unlock(); }
             if (result == null) completion.complete(null);
             else completion.completeExceptionally(result);
         }

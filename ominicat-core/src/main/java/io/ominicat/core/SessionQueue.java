@@ -49,18 +49,24 @@ final class SessionQueue {
         if (frames.length > RETAINED_SLOTS) {
             // No frame from this generation can be reused. Bound the work
             // under the session lock and release peak storage even if idle.
-            overflow = null;
-            limit = 0;
-            frames = EMPTY;
-            stages = null;
+            releaseStorage();
         } else {
             int right = Math.min(size, frames.length - head);
             Arrays.fill(frames, head, head + right, null);
             if (right < size) Arrays.fill(frames, 0, size - right, null);
             // Every subsequent add overwrites its stage.
+            head = tail = size = 0;
         }
-        head = tail = size = 0;
         return discarded;
+    }
+
+    /** Drop the backing arrays after invalidation or final worker cleanup. */
+    void releaseStorage() {
+        overflow = null;
+        limit = 0;
+        frames = EMPTY;
+        stages = null;
+        head = tail = size = 0;
     }
 
     void add(Frame frame, int stage) {
@@ -93,8 +99,8 @@ final class SessionQueue {
     private void grow() {
         if (size >= capacity) throw new IllegalStateException("queue full");
         if (size == 0) {
-            // Only a discarded large ring has zero slots.
-            frames = new Frame[INITIAL_SLOTS];
+            // Restart at ordinary capacity after releasing the arrays.
+            frames = new Frame[Math.min(INITIAL_SLOTS, capacity)];
             limit = frames.length;
             return;
         }
