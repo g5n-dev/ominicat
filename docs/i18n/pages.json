@@ -54,12 +54,12 @@
     {
       "source": "docs/architecture.md",
       "translation": "docs/zh-CN/architecture.md",
-      "source_sha256": "6d054327d2f02b4de9a748c271e796cc3343d022c298a7beb98c8bfe2669af08"
+      "source_sha256": "202f912288900067809ec57b5aae5397bdada95386a5636c5b36098775276bca"
     },
     {
       "source": "docs/configuration.md",
       "translation": "docs/zh-CN/configuration.md",
-      "source_sha256": "23309b54eff588dc9526d9de0961742f4b7a0a70af805d6cb08fe2cea22d033b"
+      "source_sha256": "a29e00062645eb95fdeee7de08b9c82fdc7013662b938c1854ae4ea9e2a8f4d3"
     },
     {
       "source": "docs/i18n/README.md",
@@ -74,7 +74,7 @@
     {
       "source": "docs/iteration-plan.md",
       "translation": "docs/zh-CN/iteration-plan.md",
-      "source_sha256": "c26738698cbac2ad97310dd33ff49f5b59d4d489cf7afb92cfc49e4508fe8c26"
+      "source_sha256": "fef1476406677bb80b92515aef63cf91e6744f6974ab030db91166f639cea052"
     },
     {
       "source": "docs/java-compatibility.md",
@@ -89,7 +89,7 @@
     {
       "source": "docs/performance-audit.md",
       "translation": "docs/zh-CN/performance-audit.md",
-      "source_sha256": "33337267e9f86c041a50a0c21665431779adcf32d06599e082e133519fc17739"
+      "source_sha256": "8d8a6202357cd720eac47382570133cb331277e7dde92a9463be8e6956d255a5"
     },
     {
       "source": "docs/performance.md",
@@ -114,7 +114,7 @@
     {
       "source": "docs/scenario-coverage.md",
       "translation": "docs/zh-CN/scenario-coverage.md",
-      "source_sha256": "5c1d2beb3cf146cddc765daf882009ef82b3fc5e86666f357b017c463156cb75"
+      "source_sha256": "439d740d129698b618fc0d833ed37beb2c22a7d792fad09cc1d5b492b9e07a76"
     },
     {
       "source": "docs/studio.md",
@@ -154,7 +154,7 @@
     {
       "source": "ominicat-providers/README.md",
       "translation": "docs/zh-CN/ominicat-providers/README.md",
-      "source_sha256": "4615b96a1fa9b2df42b340dd10dc1d28694d8af14ed9ff06112b26a29e30b34b"
+      "source_sha256": "afa65845a95bc81201ef56196f3e211ee00bebf4c3817c1d64396a6bcfcf8d37"
     },
     {
       "source": "ominicat-server/DEEP_VERIFICATION.md",
@@ -584,7 +584,7 @@
     {
       "source": "validation/README.md",
       "translation": "docs/zh-CN/validation/README.md",
-      "source_sha256": "bb8591dafff92bcddc9ec7439efe339618746e02f72628ed08d239190a541bb3"
+      "source_sha256": "a82df884ae9eb8a9b43816a6bf7f2d6ca7d635605042cd7284500dd9819c1c95"
     }
   ]
 }

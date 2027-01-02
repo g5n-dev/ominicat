@@ -55,7 +55,7 @@ class QueuedProviderTest {
             started.countDown();
             try { new CountDownLatch(1).await(); }
             catch (InterruptedException stop) { interrupted.countDown(); throw stop; }
-        }, 1);
+        }, 1, 0);
         try (var session = session(task, 8, ignored -> fail("no emission"))) {
             assertTrue(session.trySubmit(FIRST));
             assertTrue(started.await(3, SECONDS));
@@ -75,7 +75,7 @@ class QueuedProviderTest {
             assertTrue(firstDelivered.await(3, SECONDS));
             output.accept(SECOND);
             output.accept(THIRD);
-        }, 1);
+        }, 1, 0);
         var delivered = new CopyOnWriteArrayList<Frame>();
         try (var session = session(task, 1, frame -> {
             delivered.add(frame);
@@ -121,7 +121,7 @@ class QueuedProviderTest {
             }
         };
         var delivered = new CopyOnWriteArrayList<Frame>();
-        try (var session = session(new QueuedProvider(stage, 4), 8, delivered::add)) {
+        try (var session = session(new QueuedProvider(stage, 4, 0), 8, delivered::add)) {
             assertTrue(session.trySubmit(FIRST));
             assertTrue(started.await(3, SECONDS));
             session.interrupt();
@@ -152,7 +152,7 @@ class QueuedProviderTest {
         };
         var delivered = new CopyOnWriteArrayList<Frame>();
         var end = new Frame.Control(Frame.Signal.END);
-        try (var session = session(new QueuedProvider(stage, 4), 8, delivered::add)) {
+        try (var session = session(new QueuedProvider(stage, 4, 0), 8, delivered::add)) {
             assertTrue(session.trySubmit(FIRST));
             assertTrue(started.await(3, SECONDS));
             assertTrue(session.trySubmit(SECOND));

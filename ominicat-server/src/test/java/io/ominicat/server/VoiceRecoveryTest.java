@@ -162,6 +162,32 @@ class VoiceRecoveryTest {
         expire(path, Stage.SPEECH, true, false);
     }
 
+    @ParameterizedTest @MethodSource("examples")
+    void queuedBoundaryCannotWaitForTheWholeSpeechBodyTimeout(Path path) throws Exception {
+        try (var peer = new Peer(Stage.SPEECH, true);
+             var server = new OminiCatServer(peer.config(path, false, true, 650), new PluginRegistry()).start()) {
+            try (var first = new RawWebSocketClient(server.port())) {
+                first.socket.setSoTimeout(3500);
+                long sent = System.nanoTime();
+                // Chat and transcription each forward a boundary. The second
+                // waits in the speech queue while the first streams PCM.
+                peer.startHeldTurn(first);
+                var close = first.read();
+                assertEquals(8, close.opcode());
+                assertEquals(1011, close.closeCode());
+                assertTrue(System.nanoTime() - sent >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(650));
+            }
+            awaitEmpty(server);
+            try (var second = new RawWebSocketClient(server.port())) {
+                sendTurn(second, NEW, 0);
+                verifyReplacement(second, true, 0);
+            }
+            awaitEmpty(server);
+            TimeoutMetrics.assertTotals(server, 1);
+            peer.verifyRequests();
+        }
+    }
+
     private static void expire(Path path, Stage stalled, boolean chunks, boolean queued) throws Exception {
         try (var peer = new Peer(stalled, chunks);
              var server = new OminiCatServer(peer.config(path, true, queued), new PluginRegistry()).start()) {
@@ -257,6 +283,10 @@ class VoiceRecoveryTest {
         }
 
         RuntimeConfig config(Path path, boolean expire, boolean queued) throws IOException {
+            return config(path, expire, queued, 0);
+        }
+
+        RuntimeConfig config(Path path, boolean expire, boolean queued, int speechWait) throws IOException {
             var example = RuntimeConfig.load(path);
             assertEquals(120, example.idleTimeoutSeconds());
             assertEquals(10, example.initializationTimeoutSeconds());
@@ -274,6 +304,7 @@ class VoiceRecoveryTest {
                 if (type.equals("openai-speech")) {
                     if (chunks) options.put("pcmChunkMillis", "10");
                     if (queued) options.put("providerQueueCapacity", "16");
+                    if (speechWait > 0) options.put("providerQueueTimeoutMillis", Integer.toString(speechWait));
                 }
                 if (expire && !EXAMPLE_TIMEOUT) options.put("bodyIdleTimeoutMillis", Integer.toString(IDLE_MILLIS));
             });

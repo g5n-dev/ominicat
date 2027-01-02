@@ -107,6 +107,13 @@ The [voice example](../config/voice.yaml) sets separate 10 s session initializat
 | `bodyIdleTimeoutMillis: "10000"` | Each unsatisfied read gets a fresh budget after byte progress | Empty batches, wakeups and WebSocket pings |
 | `drainTimeoutSeconds: 90` | Once when `end` is accepted | Pings, later input and interruption during drain |
 
+Two further [provider options](../ominicat-providers/README.md#ordered-provider-queues) are off in this example. Both accept `0` (disabled) or `1`–`300000` ms.
+
+| Optional limit | Starts or resets | What cannot extend it |
+| --- | --- | --- |
+| `providerQueueTimeoutMillis` | Per frame dispatched to an enabled provider queue, until that worker starts the frame | More frames, heartbeat traffic or an earlier response making progress |
+| `contentIdleTimeoutMillis` on `openai-chat` | Response headers, then after each nonempty text delta returns from the sink, until the next delta or `[DONE]` | SSE comments, partial lines, role changes or empty deltas |
+
 In this chain a user `interrupt` clears in-progress audio, prompt history and pending speech text. Send the replacement on the same connection. An unhandled provider timeout fails the session and requests a `1011` close. Reconnect for a new turn. No request or partially delivered output is replayed automatically.
 
 ## Authentication and browser origins

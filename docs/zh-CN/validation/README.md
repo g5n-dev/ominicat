@@ -77,6 +77,10 @@ python validation/summarize.py reports/local/deep/soak reports/local/deep/analys
 
 [交付检查](../performance-audit.md#下一轮上游请求期间的音频交付)使用 `--collect upstream-off` 进行跨版本对照，并用 `--collect upstream-wait` 比较同一构建的两组设置。`gap-` 组的 `first` 截至第一轮第二包 PCM 校验通过，`complete` 包含两轮完整回复。
 
+## 提供方排队等待
+
+[排队计时](../performance-audit.md#等待提供方工作线程)用 `--collect queue-deadline-off` 比较默认设置，用 `--collect queue-deadline` 比较 5000 毫秒限制。`QueueDeadlineTest` 和 `VoiceRecoveryTest` 单独测试真实超时。
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。

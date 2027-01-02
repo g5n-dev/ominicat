@@ -25,6 +25,8 @@ ARCHIVES = {
     'speech-overlap': 'speech-overlap-2027-01-01',
     'upstream-off': 'upstream-off-2027-01-01',
     'upstream-wait': 'upstream-wait-2027-01-01',
+    'queue-deadline-off': 'queue-deadline-off-2027-01-01',
+    'queue-deadline': 'queue-deadline-2027-01-01',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -492,3 +494,13 @@ class TransportEvidenceTest(unittest.TestCase):
                 break
         with self.assertRaisesRegex(ValueError, 'workload'):
             trial.summarize(broken)
+
+    def test_queue_deadlines_leave_queue_sizes_and_body_budgets_fixed(self):
+        before = self.matrix_metadata('queue-deadline-off')
+        after = self.matrix_metadata('queue-deadline')
+        self.assertEqual(before['hashes']['B'], after['hashes']['runtime'])
+        self.assertEqual(before['hashes']['fixture'], after['hashes']['fixture'])
+        self.assertEqual(before['compiled'], after['compiled'])
+        a, b = (before['hashes'][side] for side in 'AB')
+        self.assertEqual(set(trial.TIMER_FILES), set(b) - set(a))
+        self.assertEqual({trial.SERVER, *trial.QUEUE_TIMING}, {name for name in a if a[name] != b[name]})

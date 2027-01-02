@@ -4721,6 +4721,49 @@ python3 scripts/paired_transport.py reports/performance-audit/upstream-off-2027-
 python3 scripts/paired_transport.py reports/performance-audit/upstream-wait-2027-01-01/paired.json
 ```
 
+## Waiting for a provider worker
+
+The [ordered HTTP queues](#audio-delivery-during-the-next-provider-request) can leave a frame waiting before its own HTTP timeout starts. In both voice examples the second boundary waited behind ongoing speech for the entire 3.5 s test window. With `providerQueueTimeoutMillis` set to 650 on speech, the same fixture receives its initial audio and a `1011` close. The only slot admits a new session and returns all expected samples before the held peer reaches EOF. The original 10 s body idle and 30 s HTTP timeouts remain in force. A separate test holds the shared timer past expiration to check the worker clock.
+
+The [revision controls](../reports/performance-audit/queue-deadline-off-2027-01-01/paired.json) compare `e4c64b1` with the candidate when only the HTTP deadlines apply, first with synchronous stages and whole responses, then with all queues and 20 ms audio. The [settings comparison](../reports/performance-audit/queue-deadline-2027-01-01/paired.json) uses the same candidate, with queue waits unlimited in A and 5000 ms per frame in B. Queue capacities are 64 for recognition and chat, 16 for synthesis. The burst cases time delivery of the first verified audio message and all responses for one utterance. The other cases use two one-second replies with the next recognition or chat delaying by 0 or 500 ms. Their milestone covers the **second** audio message, as in the [delivery check](#audio-delivery-during-the-next-provider-request). All timed comparisons check exact responses, boundaries, peer calls and resource release on success. These tests quantify the cost of a limit that never fires during the measurements.
+
+Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 and fixed 512 MiB heap. Each row has 12 fresh JVMs in ABBA, BAAB and ABBA order. Each process warms up 48 immediate exchanges and measures 128, or warms up 2 paced pairs and measures 5. Times show means and ranges of six process means per side. Ratios use three paired blocks. Cold measures the entire first exchange on an established socket. CPU and allocation include the local peers. Separate JFR runs for `wait-burst` recorded 5 → 5 collections with 10.46 → 11.34 ms of pauses.
+
+| Case | Milestone A ms | Milestone B ms | Milestone A/B | Full A ms | Full B ms | Full A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| revision-burst | 2.53 [2.51–2.56] | 2.54 [2.48–2.56] | 1.00× [0.99–1.01] | 2.54 [2.52–2.57] | 2.55 [2.49–2.57] | 1.00× [0.99–1.01] |
+| revision-wait-burst | 2.30 [2.27–2.37] | 2.28 [2.25–2.30] | 1.01× [1.00–1.02] | 2.65 [2.61–2.72] | 2.62 [2.57–2.64] | 1.01× [1.00–1.03] |
+| wait-burst | 2.25 [2.21–2.30] | 2.28 [2.22–2.32] | 0.99× [0.98–0.99] | 2.59 [2.55–2.64] | 2.61 [2.56–2.65] | 0.99× [0.98–1.00] |
+| wait-0-asr | 70.92 [65.72–73.55] | 71.68 [69.11–73.37] | 0.99× [0.98–1.00] | 2038.75 [2035.51–2040.83] | 2040.10 [2038.48–2041.44] | 1.00× [1.00–1.00] |
+| wait-500-chat | 71.98 [68.23–75.55] | 73.94 [70.75–77.83] | 0.97× [0.92–1.05] | 2040.28 [2036.45–2043.82] | 2040.23 [2038.67–2041.35] | 1.00× [1.00–1.00] |
+
+| Case | Process CPU µs | KiB/op | Cold ms |
+| --- | ---: | ---: | ---: |
+| revision-burst | 10482.77 → 10878.96 | 1044.68 → 1045.14 | 63.40 → 63.00 |
+| revision-wait-burst | 13154.18 → 12975.24 | 1127.68 → 1127.61 | 66.85 → 65.96 |
+| wait-burst | 12909.46 → 13151.62 | 1127.65 → 1132.99 | 66.66 → 66.71 |
+| wait-0-asr | 298611.87 → 309958.60 | 2440.53 → 2448.92 | 2083.01 → 2083.35 |
+| wait-500-chat | 309261.30 → 306987.93 | 2435.59 → 2444.08 | 2083.82 → 2090.19 |
+
+Enabling the per-frame wait limit moved the successful burst mean from 2.59 to 2.61 ms, CPU from 12.91 to 13.15 ms and allocation from 1127.65 to 1132.99 KiB. With the delayed chat response, the previous reply’s second packet took 71.98 and 73.94 ms with overlapping ranges. The two complete replies still took 2.04 s. No paired speedup is claimed. A positive limit buys a bound on waiting before the provider starts work. An alarm can claim a request before reporting failure. The serial worker skips later requests across that gap until it is joined for reset, so an expired turn cannot be overtaken.
+
+Separate JFR recordings cover startup, 48 warmups and 128 measurements per process. CPU gives the leading leaf and sample count. Allocation gives the highest weighted class. Short recordings can have ties.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `wait-burst` | A | `ExchangeImpl.<init>` (5) | `byte[]` | 5 | 10.46 |
+| `wait-burst` | B | `Random.nextBytes` (2) | `byte[]` | 5 | 11.34 |
+
+```sh
+git worktree add --detach reports/local/queue-wait-base e4c64b1b83c829989dd00dbbbe237678c85efa59
+(cd reports/local/queue-wait-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+python3 scripts/paired_transport.py reports/local/queue-deadline-off.json --base reports/local/queue-wait-base --collect queue-deadline-off
+python3 scripts/paired_transport.py reports/local/queue-deadline.json --collect queue-deadline
+python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-off-2027-01-01/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-2027-01-01/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

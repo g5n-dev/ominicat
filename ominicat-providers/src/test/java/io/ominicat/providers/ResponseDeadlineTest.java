@@ -28,9 +28,7 @@ class ResponseDeadlineTest extends ProviderHttpTestSupport {
     private ScheduledThreadPoolExecutor scheduler;
 
     @BeforeEach void holdTimer() throws Exception {
-        var field = CompatibleClient.class.getDeclaredField("DEADLINES");
-        assertTrue(field.trySetAccessible());
-        scheduler = (ScheduledThreadPoolExecutor) field.get(null);
+        scheduler = scheduler();
         var started = new CountDownLatch(1);
         scheduler.execute(() -> {
             started.countDown();

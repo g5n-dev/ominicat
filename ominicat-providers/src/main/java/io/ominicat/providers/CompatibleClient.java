@@ -1,7 +1,6 @@
 package io.ominicat.providers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.ominicat.core.WorkerThreads;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.FilterInputStream;
@@ -17,8 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Flow;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Shared connection pool, finite response budget and body deadline for compatible HTTP APIs. */
@@ -27,9 +24,6 @@ final class CompatibleClient {
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER).build();
-    private static final ScheduledThreadPoolExecutor DEADLINES = new ScheduledThreadPoolExecutor(1,
-            WorkerThreads.platformFactory("ominicat-http-deadlines"));
-    static { DEADLINES.setRemoveOnCancelPolicy(true); }
     final String model;
     final int maxBytes;
     private final URI base;
@@ -89,9 +83,9 @@ final class CompatibleClient {
         }
         // The scheduled close also releases the HTTP exchange while downstream
         // is busy. Readers enforce the same clock even if this task runs late.
-        ScheduledFuture<?> deadline = DEADLINES.schedule(() -> {
+        ScheduledFuture<?> deadline = ProviderTimers.schedule(() -> {
             try { stream.expire(); } catch (IOException ignored) { /* best effort deadline */ }
-        }, budget.hardRemaining(System.nanoTime()), TimeUnit.NANOSECONDS);
+        }, budget.hardRemaining(System.nanoTime()));
         return new Response(stream, deadline, maxBytes, budget, lengthHint(response));
     }
 

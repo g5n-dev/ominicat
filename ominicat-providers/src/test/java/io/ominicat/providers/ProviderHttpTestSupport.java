@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,12 @@ abstract class ProviderHttpTestSupport {
     private HttpServer server;
     private ExecutorService executor;
     private final AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
+
+    static ScheduledThreadPoolExecutor scheduler() throws ReflectiveOperationException {
+        var field = ProviderTimers.class.getDeclaredField("DEADLINES");
+        field.setAccessible(true);
+        return (ScheduledThreadPoolExecutor) field.get(null);
+    }
 
     @BeforeEach
     void startServer() throws IOException {

@@ -747,6 +747,10 @@ With [ordered speech](performance-audit.md#processing-the-next-utterance-during-
 
 [Audio delivery during the next provider request](performance-audit.md#audio-delivery-during-the-next-provider-request) adds separate optional queues for recognition and chat. Four timeout reproductions cover both voice configurations. A delayed drain check also prevents the next queued HTTP request after expiry. In 96 fresh JVMs a delayed second request moved the previous reply’s second audio packet from roughly 5.06 s to 69–72 ms. Both replies still took 6.07 s. Immediate replies averaged 2.63 ms with either queue choice. Java 17 coverage and SBOM passed 892 tests with 512 stress seeds. Java 21 and 25 passed 191 and 65 targeted tests.
 
+## Waiting for a provider worker
+
+[Waiting for a provider worker](performance-audit.md#waiting-for-a-provider-worker) adds optional `providerQueueTimeoutMillis` for ordered HTTP queues. In both voice examples the blocked boundary can expire and the session slot can be reused while the old peer is still held. Delayed timers, the failure notification race, cancellation and rejection are covered. In 60 JVMs a successful burst went from 2.59 to 2.61 ms with the clock enabled. Java 17 coverage and SBOM passed 902 tests with 512 stress seeds. Java 21 passed 180 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
