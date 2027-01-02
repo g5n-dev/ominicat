@@ -149,7 +149,7 @@ class StreamingVoiceTest {
         awaitEmpty(server);
         assertEquals(1, release.getCount());
         assertFalse(List.copyOf(prompts).get(1).contains("question 0"));
-        TimeoutMetrics.assertTotals(server, 1);
+        TimeoutMetrics.assertProviders(server, 1, mode == Mode.CHAT ? "content_idle" : "queue");
     }
 
     private static void expectBurst(RawWebSocketClient client) throws Exception {

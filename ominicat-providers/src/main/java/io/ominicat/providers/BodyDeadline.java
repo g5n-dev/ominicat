@@ -1,7 +1,6 @@
 package io.ominicat.providers;
 
 import java.io.IOException;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
@@ -35,7 +34,7 @@ final class BodyDeadline implements ResponseBudget {
     @Override public IOException timeoutFailure() {
         // Classify by the earlier expiry, even if the reader resumed after both.
         if (progressNanos != 0 && progressNanos < hardRemaining(lastProgress)) {
-            return new HttpTimeoutException("provider response progress timeout");
+            return ProviderTimeout.content();
         }
         return ResponseBudget.super.timeoutFailure();
     }

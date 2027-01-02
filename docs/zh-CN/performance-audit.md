@@ -4869,6 +4869,42 @@ python3 scripts/paired_transport.py reports/local/streaming-example.json --colle
 python3 scripts/paired_transport.py reports/performance-audit/streaming-example-2027-01-02/paired.json
 ```
 
+## 区分提供方超时
+
+固定时限定时器在两次读取之间关闭订阅时，下一次读取曾只报告流已关闭。`TimerRaceTest` 等到真正的定时器执行后校验原始原因，包括更早到期的聊天内容时限。正常关闭保持独立。最先关闭会话的故障只计一次失败，还可归入 WebSocket 或提供方超时指标的其中一组。合成对端覆盖全部五个提供方阶段及单个名额上的重连。HTTP `504`、手动中断及相同错误文本的无关异常均不算提供方超时。
+
+下表测量成功路径。`ProviderDeadlineProbe` 使用本地回环 HTTP 校验聊天增量、PCM 与边界。聊天的内容时限为 5 秒，空闲场景另设 5 秒读取时限。计入本地合成 HTTP 对端，排除 WebSocket、抓取指标及真实模型。包含收尾工作的第六轮单独归档。
+
+基线 `e8d929e`（A）和候选版本（B）共用一个 JMH 1.37 夹具，分别加载各自的服务端 JAR。在同一台 Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1 上测量。单调用线程、固定 512 MiB 堆、启用 GC 分析，每个独立 JVM 预热 3 × 500 ms、测量 5 × 500 ms。[观测数据与 SHA-256 指纹](../../reports/performance-audit/timeout-phases-2027-01-02/paired.json)包含各轮数值及源码和制品指纹。耗时为每侧 6 个 JVM 均值的平均值及范围，加速比为 3 个区组（ABBA、BAAB、ABBA）比值的平均值及范围。
+
+| 场景 | A ns/op | B ns/op | A/B | B/op（A → B） |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 128480.22 [123667.07–133555.22] | 128745.39 [126450.52–136233.79] | 1.00× [0.97–1.02] | 80723.64 → 80937.98 |
+| `chat-128` | 174343.49 [172118.58–175377.76] | 175116.07 [170345.79–180594.15] | 1.00× [0.98–1.02] | 191505.52 → 191341.05 |
+| `chat-128-idle` | 179486.40 [175250.95–194267.57] | 177409.52 [172745.96–191743.24] | 1.01× [0.97–1.06] | 191361.69 → 191319.51 |
+| `chat-128-comments` | 222771.79 [217374.36–228073.14] | 220981.65 [216708.92–223441.39] | 1.01× [1.00–1.02] | 292691.38 → 292618.93 |
+| `chat-1024` | 573572.25 [562708.94–580829.70] | 591050.16 [571821.21–670861.07] | 0.97× [0.92–1.00] | 979888.32 → 980204.52 |
+| `speech-640` | 126249.70 [121554.81–129535.66] | 127173.13 [123623.03–131772.68] | 0.99× [0.97–1.02] | 51004.01 → 51156.77 |
+| `speech-48000` | 138289.87 [134972.05–140126.22] | 140551.39 [135296.33–144107.72] | 0.98× [0.98–0.98] | 194255.97 → 194313.65 |
+| `speech-48000-idle` | 140087.24 [136993.09–148091.68] | 138809.38 [135757.22–143380.00] | 1.01× [0.99–1.04] | 194045.31 → 194042.56 |
+
+1、128 和 1024 个增量的比值分别为 1.00× [0.97–1.02]、1.00× [0.98–1.02] 和 0.97× [0.92–1.00]。在 128 个有效增量前各加一次心跳和一个空增量，测得 1.01× [1.00–1.02]，分配量为 286 → 286 KiB/op。640 字节的语音和开启读取空闲计时的 48000 字节语音分别为 0.99× [0.97–1.02] 和 1.01× [0.99–1.04]。耗时均值增幅最大的是 `chat-1024`，上升 3.0%。
+
+另行采集的 JFR 覆盖进程启动、两轮 1 秒预热和三轮 1 秒测量。各行列出 CPU 叶帧采样首位和样本数、权重最高的分配类型、GC 次数及累计暂停。归一化分配量请对照 JMH 表。
+
+| 场景 | 版本 | CPU | 分配 | GC 次数 | 暂停毫秒 |
+| --- | --- | --- | --- | ---: | ---: |
+| `chat-128-comments` | A | `UTF_8$Decoder.decodeArrayLoop` (9) | `JsonReadContext` | 20 | 40.56 |
+| `chat-128-comments` | B | `UTF_8$Decoder.decodeArrayLoop` (8) | `JsonReadContext` | 20 | 40.30 |
+
+```sh
+git worktree add --detach reports/local/timeout-phases-base e8d929ea7cd44e671e58d6c93b6aebb01ef8a177
+(cd reports/local/timeout-phases-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/timeout-phases.json --base reports/local/timeout-phases-base --collect timeout-phases
+python3 scripts/paired_workload.py reports/performance-audit/timeout-phases-2027-01-02/paired.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

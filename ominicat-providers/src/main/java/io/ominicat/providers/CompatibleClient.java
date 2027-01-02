@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -69,7 +70,12 @@ final class CompatibleClient {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout)
                 .header("Content-Type", contentType).POST(body);
         if (key != null && !key.isBlank()) request.header("Authorization", "Bearer " + key);
-        HttpResponse<Flow.Publisher<List<ByteBuffer>>> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofPublisher());
+        HttpResponse<Flow.Publisher<List<ByteBuffer>>> response;
+        try {
+            response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofPublisher());
+        } catch (HttpTimeoutException failure) {
+            throw ProviderTimeout.request(failure);
+        }
         var budget = new BodyDeadline(timeout, progressMillis);
         PublisherInputStream stream = new PublisherInputStream(bodyIdleTimeoutMillis, budget);
         try { response.body().subscribe(stream); }

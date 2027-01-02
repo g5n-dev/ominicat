@@ -10,6 +10,6 @@ interface ResponseBudget {
     default void progress() { }
 
     default IOException timeoutFailure() {
-        return new IOException("provider response deadline exceeded");
+        return ProviderTimeout.body();
     }
 }
