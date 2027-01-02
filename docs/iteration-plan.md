@@ -751,6 +751,10 @@ With [ordered speech](performance-audit.md#processing-the-next-utterance-during-
 
 [Waiting for a provider worker](performance-audit.md#waiting-for-a-provider-worker) adds optional `providerQueueTimeoutMillis` for ordered HTTP queues. In both voice examples the blocked boundary can expire and the session slot can be reused while the old peer is still held. Delayed timers, the failure notification race, cancellation and rejection are covered. In 60 JVMs a successful burst went from 2.59 to 2.61 ms with the clock enabled. Java 17 coverage and SBOM passed 902 tests with 512 stress seeds. Java 21 passed 180 targeted tests.
 
+## Playing the last reply after END
+
+[Final reply playback](performance-audit.md#playing-the-last-reply-after-end) fixes four early stops. All 12 Chrome checks on Java 17, 21 and 25 verified the last 120000 samples and bounded cleanup. Normal completion, lost events, reconnect and explicit cancellation are covered by the 97 page tests. Java 17 coverage and SBOM passed 902 tests with 512 stress seeds. Java 21 passed 129 targeted tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -4764,6 +4764,20 @@ python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-off
 python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-2027-01-01/paired.json
 ```
 
+## 结束后播完最后一句
+
+在 `20ef637` 上，无论在上传后还是播放刚开始时点击结束，整段和 20 毫秒分包两种模式均提前停止最后的音源，四种组合全部复现。旧版在发送 `end` 和关闭连接时都会清空播放器。现已将输入取消独立出来。主动请求的正常关闭会释放连接及其定时器，允许正在运行的播放器播完。即使 `ended` 事件丢失，也有单独的一次性定时器负责清理。
+
+[观测结果及 SHA-256 指纹](../../reports/performance-audit/complete-playback-2027-01-02/results.json)来自 Apple M2 Pro、macOS 26.3 arm64 上静音的 `Google Chrome 159.0.8154.113`。每个场景均启动新浏览器和固定 512 MiB 堆的新 JVM。四个基线复现使用 Java 17，再在 Java 17.0.21.1, 21.0.13.1, 25.0.5.1 上各运行四种场景一次。每次先完成两段 100 毫秒和一段五秒回复，再突发交付最后五秒。页面使用麦克风音频线程采集合成信号，本机 HTTP 对端核对 WAV 上传、提示词和合成输入。Studio 使用 `config/voice.yaml`，替换为本机对端并选择上述 PCM 设置。
+
+12 次检查中，从停止录音到连接关闭为 23.1–153.1 毫秒，最后一个音源在 5019.5–5034.3 毫秒结束。每次都逐一核对最后 120000 个采样、1 或 250 帧、音源自然结束、未强制停播、收到 `end`、正常 `1000` 关闭和播放器释放。这是每种组合一次的生命周期检查，未测量扬声器实际输出、吞吐比、CPU 或分配量。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_voice_completion.py "$BROWSER"
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

@@ -81,6 +81,10 @@ The [overlap checks](../docs/performance-audit.md#processing-the-next-utterance-
 
 [Queue timing](../docs/performance-audit.md#waiting-for-a-provider-worker) uses `--collect queue-deadline-off` for the defaults and `--collect queue-deadline` for the 5000 ms limit. `QueueDeadlineTest` and `VoiceRecoveryTest` exercise expiration separately.
 
+## Playing the last reply after END
+
+From the repository root after packaging the server, `python3 scripts/verify_voice_completion.py "$BROWSER"` runs [four final playback checks](../docs/performance-audit.md#playing-the-last-reply-after-end) in a muted local Chromium executable. Use a synthetic microphone, the actual Studio worklet and loopback HTTP services. The probe does not record device input.
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

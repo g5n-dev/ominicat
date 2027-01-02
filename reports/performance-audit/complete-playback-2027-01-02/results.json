@@ -1,0 +1,165 @@
+{
+  "host": "Apple M2 Pro, macOS 26.3 arm64",
+  "browser": "Google Chrome 159.0.8154.113",
+  "heapMiB": 512,
+  "warmupSamples": [
+    2400,
+    2400,
+    120000
+  ],
+  "replySamples": 120000,
+  "sampleRate": 24000,
+  "baseline": "20ef6375191e0b8c7cfcf8adaaf062ee7861d3ec",
+  "earlyStops": 4,
+  "sha256": {
+    "base": {
+      "ominicat-server/target/ominicat-server.jar": "288c7a4645607186558de33d42e9dbc490a82d471a40b1de35dcc3a8a482b6fb",
+      "ominicat-server/src/main/resources/web/console.js": "0345d0577a7ad7323dcedf6d429402e503816e14fe5cba8053351557308cc8e4"
+    },
+    "candidate": {
+      "ominicat-server/target/ominicat-server.jar": "f7c96c792d0b1114ef35cd52d7f54ae61d1a560105b42a4e302eb5eff47c50b0",
+      "ominicat-server/src/main/resources/web/console.js": "c9c563e5b592edfcc3b7a0bc037acf8b565adbcb1d7dba56483e5d93866da42e",
+      "scripts/studio_voice.py": "011b180842d45578ca3f028d4b4a06aaf8f9bd70e0378b2b68439d5907815126",
+      "scripts/studio_browser.py": "eb2e43ed429a69da65c4ca25aaf36fe2a4eea946f76d30ff0b384e3995726b2a",
+      "scripts/verify_voice_completion.py": "5640880e238661b5de5d06f065b5cde4a54ebbd80ab8af8fbf45a218da48042d",
+      "validation/studio/voice.js": "b37ba1e4a3063f02c09aed51e78587b6849bf4ca70afe02a3fcc9e5e2328a3d0",
+      "config/voice.yaml": "ad1953a9adb1acfa14246eb9011ae519412f83950fedc1a302c4a64424632a3a",
+      "scripts/paired_studio.py": "08ada33c7246fed7a840634348b0da087655bbc248cacfe0ccf2ea831577416a",
+      "scripts/paired_workload.py": "497cd9f28f90835d329b99f5b71e4683d075445cba4a4809f7b3fd8d0ebed1b7"
+    }
+  },
+  "observations": [
+    {
+      "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+      "chunks": false,
+      "finish": "upload",
+      "frames": 1,
+      "buffers": 1,
+      "ended": 120000,
+      "firstMs": 26.600000023841858,
+      "closeMs": 31.799999952316284,
+      "endedMs": 5030.600000023842
+    },
+    {
+      "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+      "chunks": false,
+      "finish": "playing",
+      "frames": 1,
+      "buffers": 1,
+      "ended": 120000,
+      "firstMs": 30.200000047683716,
+      "closeMs": 39.200000047683716,
+      "endedMs": 5034.300000071526
+    },
+    {
+      "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+      "chunks": true,
+      "finish": "upload",
+      "frames": 250,
+      "buffers": 22,
+      "ended": 120000,
+      "firstMs": 23.5,
+      "closeMs": 152.10000002384186,
+      "endedMs": 5025.600000023842
+    },
+    {
+      "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+      "chunks": true,
+      "finish": "playing",
+      "frames": 250,
+      "buffers": 22,
+      "ended": 120000,
+      "firstMs": 18.799999952316284,
+      "closeMs": 146.79999995231628,
+      "endedMs": 5019.5
+    },
+    {
+      "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+      "chunks": false,
+      "finish": "upload",
+      "frames": 1,
+      "buffers": 1,
+      "ended": 120000,
+      "firstMs": 19.300000071525574,
+      "closeMs": 23.100000023841858,
+      "endedMs": 5019.600000023842
+    },
+    {
+      "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+      "chunks": false,
+      "finish": "playing",
+      "frames": 1,
+      "buffers": 1,
+      "ended": 120000,
+      "firstMs": 20.90000009536743,
+      "closeMs": 29.5,
+      "endedMs": 5019.700000047684
+    },
+    {
+      "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+      "chunks": true,
+      "finish": "upload",
+      "frames": 250,
+      "buffers": 22,
+      "ended": 120000,
+      "firstMs": 24.299999952316284,
+      "closeMs": 152.20000004768372,
+      "endedMs": 5025
+    },
+    {
+      "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+      "chunks": true,
+      "finish": "playing",
+      "frames": 250,
+      "buffers": 23,
+      "ended": 120000,
+      "firstMs": 18.399999976158142,
+      "closeMs": 153.10000002384186,
+      "endedMs": 5022.299999952316
+    },
+    {
+      "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS",
+      "chunks": false,
+      "finish": "upload",
+      "frames": 1,
+      "buffers": 1,
+      "ended": 120000,
+      "firstMs": 30.799999952316284,
+      "closeMs": 35.5,
+      "endedMs": 5030
+    },
+    {
+      "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS",
+      "chunks": false,
+      "finish": "playing",
+      "frames": 1,
+      "buffers": 1,
+      "ended": 120000,
+      "firstMs": 28.299999952316284,
+      "closeMs": 37.89999997615814,
+      "endedMs": 5030.5
+    },
+    {
+      "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS",
+      "chunks": true,
+      "finish": "upload",
+      "frames": 250,
+      "buffers": 23,
+      "ended": 120000,
+      "firstMs": 20.600000023841858,
+      "closeMs": 145.29999995231628,
+      "endedMs": 5023.5
+    },
+    {
+      "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS",
+      "chunks": true,
+      "finish": "playing",
+      "frames": 250,
+      "buffers": 22,
+      "ended": 120000,
+      "firstMs": 20.100000023841858,
+      "closeMs": 146.80000007152557,
+      "endedMs": 5019.5
+    }
+  ]
+}

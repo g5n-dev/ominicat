@@ -4764,6 +4764,20 @@ python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-off
 python3 scripts/paired_transport.py reports/performance-audit/queue-deadline-2027-01-01/paired.json
 ```
 
+## Playing the last reply after END
+
+On `20ef637`, clicking Finish just after upload or just after playback started stopped the last source early in all four combinations of those actions and whole or 20 ms speech delivery. The browser previously cleared the player on both `end` submission and socket close. Input cancellation is now separate. A requested clean close lets a running player finish while the socket and its timers are released. A separate one-shot timer bounds cleanup even if an `ended` event is lost.
+
+[The observations and SHA-256 fingerprints](../reports/performance-audit/complete-playback-2027-01-02/results.json) cover a muted `Google Chrome 159.0.8154.113` on Apple M2 Pro, macOS 26.3 arm64. Each case started a fresh browser and JVM with a fixed 512 MiB heap. The four baseline reproductions used Java 17. All four cases then ran once on each of Java 17.0.21.1, 21.0.13.1, 25.0.5.1. Each used two 100 ms replies, one five-second reply, then a final five-second burst. The page captured a synthetic stream through its microphone worklet. Local HTTP peers checked the WAV upload, prompt and synthesis input. Studio used `config/voice.yaml` with loopback peers and the indicated PCM setting.
+
+Across 12 checks, the socket closed 23.1–153.1 ms after stopping capture. The final source ended at 5019.5–5034.3 ms. Each run checked all 120000 final samples, one or 250 frames, natural source completion, absence of forced stops, the `end` message, clean `1000` and player closure. This is a lifecycle check with one observation per combination. It measures neither physical speaker output nor a throughput ratio. CPU and allocation were not sampled for this check.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_voice_completion.py "$BROWSER"
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
