@@ -5186,6 +5186,48 @@ for p in paced burst; do
 done
 ```
 
+## From recording stop to playback
+
+The [Chrome runs](../reports/performance-audit/studio-examples-2027-01-02/browser.json) use the same server JAR, Studio assets and local peers for both [voice examples](#choosing-a-voice-example). A loads `config/voice.yaml`. B loads `config/voice-streaming.yaml`. Only the port, provider URLs, credentials and model names are rebound to the local fixture. A real AudioWorklet captures a synthetic signal for about 240 ms before the stop click starts the clock. Each measured turn checks the WAV upload, prompt, SSE text, two boundaries, all 120000 playback samples and the final ended event. The peer sends 960 bytes every 20 ms. Both modes play five seconds of muted audio. No external service, physical microphone or acoustic latency was measured.
+
+Google Chrome 159.0.8154.113, Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, 512 MiB fixed heap. ABBA, BAAB, ABBA with 12 separate browser and JVM launches. Each launch has two 100 ms warmup replies followed by two 5 s replies. The table gives mean and range over six process means per side. Ratios summarize three paired blocks. Every time except `gapMs` starts at the stop click. `plannedMs` adds the remaining AudioContext delay to the native scheduling time. `gapMs` sums positive scheduling gaps between adjacent buffers. Delivery timing, CPU and allocation for the server and peers have a [separate comparison](#choosing-a-voice-example).
+
+| Metric | A ms | B ms | A/B |
+| --- | ---: | ---: | ---: |
+| `sentMs` | 1.29 [0.90–1.60] | 1.03 [0.75–1.30] | — |
+| `textMs` | 12.80 [10.00–14.50] | 11.55 [10.50–12.30] | — |
+| `audioMs` | 5026.63 [5019.15–5031.75] | 41.05 [39.65–43.60] | — |
+| `firstMs` | 5028.41 [5020.20–5033.55] | 41.22 [39.75–43.75] | 122.09 [117.43–125.34]× |
+| `plannedMs` | 5028.41 [5020.20–5033.55] | 49.22 [47.75–51.75] | 102.22 [98.95–104.51]× |
+| `wireMs` | 5035.15 [5024.10–5040.00] | 5019.43 [5017.50–5022.70] | — |
+| `feedMs` | 5038.14 [5028.30–5047.60] | 5030.51 [5025.30–5035.75] | — |
+| `endedMs` | 10029.40 [10021.15–10035.40] | 5047.01 [5045.60–5049.35] | 1.99 [1.99–1.99]× |
+| `gapMs` | 0.00 [0.00–0.00] | 0.11 [0.00–0.67] | — |
+
+On one Studio build from `7aedcfd`, the first native scheduling call moved from 5028.41 to 41.22 ms. Estimated first playback including the scheduled lead moved from 5028.41 to 49.22 ms. The last buffer ended after 10029.40 and 5047.01 ms. In the interactive example 1 of 12 measured turns had a positive gap in the scheduled timeline.
+
+For the [delayed PCM control](../reports/performance-audit/studio-examples-2027-01-02/held.json) the same peer sends HTTP headers, holds the entire measured reply for five seconds and then writes all 240,000 bytes at once. Another 12 launches use the same schedule, warmups and validation. Both configurations must wait for the upstream audio.
+
+| Metric | A ms | B ms | A/B |
+| --- | ---: | ---: | ---: |
+| `audioMs` | 5035.42 [5032.80–5037.65] | 5024.75 [5018.80–5027.80] | — |
+| `firstMs` | 5037.25 [5034.60–5039.55] | 5025.27 [5019.50–5028.20] | 1.00 [1.00–1.00]× |
+| `plannedMs` | 5037.25 [5034.60–5039.55] | 5033.27 [5027.50–5036.20] | 1.00 [1.00–1.00]× |
+| `wireMs` | 5044.27 [5041.35–5048.80] | 5074.26 [5067.55–5081.50] | — |
+| `endedMs` | 10037.98 [10033.45–10040.70] | 10030.78 [10025.30–10035.30] | 1.00 [1.00–1.00]× |
+| `gapMs` | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | — |
+
+When the peer produced PCM progressively, the paired mean for planned start reached 102.22×. Blocks ranged from 98.95 to 104.51×. One interactive reply contained a 1.33 ms gap in the requested schedule. Completion improved by 1.99× because playback overlapped delivery. The estimated start already includes the 8 ms lead. Keep the whole-response configuration if the peer withholds PCM. In that control both configurations took about five seconds to start and ten to finish. Dividing the delayed body into 250 WebSocket messages also pushed the final boundary back by 29.98 ms on average.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+PYTHONPATH=scripts python3 -m unittest test_paired_studio_voice
+python3 scripts/paired_studio_voice.py reports/local/voice-examples.json --profile examples --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/local/voice-held.json --profile held --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/browser.json
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/held.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

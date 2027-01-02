@@ -100,6 +100,19 @@ python3 scripts/paired_transport.py reports/local/streaming-example.json --colle
 python3 scripts/paired_transport.py reports/performance-audit/streaming-example-2027-01-02/paired.json
 ```
 
+## From recording stop to playback
+
+The `examples` browser profile holds the built server constant and times both YAML files. The `held` control waits five seconds before sending all measured PCM at once. Use the same browser and machine for all launches.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+PYTHONPATH=scripts python3 -m unittest test_paired_studio_voice
+python3 scripts/paired_studio_voice.py reports/local/voice-examples.json --profile examples --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/local/voice-held.json --profile held --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/browser.json
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/held.json
+```
+
 ## Check the checker
 
 `NegativeControl.java` provides deliberately wrong `corrupt` and `drop` fixtures on caller-selected loopback ports. Compile it with the other drivers, run a fixture with an observer port, then point a short `Soak` run at it. The corruption fixture must fail payload checks; the drop fixture must fail per-client progress checks even if errors arrive after the measurement stops. Its observer values are explicitly dummy values, so these controls are not resource measurements. [Recorded negative controls](../reports/deep/harness-controls.json) retain both expected rejections.

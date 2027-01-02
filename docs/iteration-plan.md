@@ -803,6 +803,10 @@ Java 17 coverage and SBOM passed 936 tests and 512 stress seeds. Java 21 passed 
 
 The [playback decoder](performance-audit.md#decoding-pcm-for-studio-playback) retains decoded parts within the existing bounds and writes each sample once. Paired Chromium trials measured 2.27× for one 20 ms packet and 2.24× for a five-second burst. With native decoding hidden, the same cases measured 1.44× and 1.34×. The full paced trial showed little start time difference. The previous version failed two checks for native decoding. All 107 Node tests and the browser playback, capture, interrupt and send checks passed. Java 17 coverage and SBOM verification passed 936 tests and 512 stress seeds. Java 21 passed 114 targeted checks.
 
+## From recording stop to playback
+
+[Chrome playback timing](performance-audit.md#from-recording-stop-to-playback) compares both examples end to end with synthetic HTTP peers and a muted browser. On one Studio build from `7aedcfd`, the first native scheduling call moved from 5028.41 to 41.22 ms. Estimated first playback including the scheduled lead moved from 5028.41 to 49.22 ms. The last buffer ended after 10029.40 and 5047.01 ms. In the interactive example 1 of 12 measured turns had a positive gap in the scheduled timeline. With the five-second wait before any PCM, estimated starts were 5037.25 and 5033.27 ms. Five Python checks for the voice fixture passed with 107 Studio tests. Saved comparisons were validated again.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

@@ -5186,6 +5186,48 @@ for p in paced burst; do
 done
 ```
 
+## 从停止录音到播放
+
+[Chrome 实测](../../reports/performance-audit/studio-examples-2027-01-02/browser.json)在相同服务端 JAR、Studio 资源和本机对端下运行[两份语音示例](#选择语音示例)。A 加载 `config/voice.yaml`，B 加载 `config/voice-streaming.yaml`。只替换端口、提供方地址、认证和模型名称以连接本机夹具。真实 AudioWorklet 采集合成信号约 240 毫秒后，点击停止开始计时。每轮测量核对上传 WAV、提示词、SSE 文本、两个轮次边界、播放的全部 120000 个采样以及最后一个播放结束事件。对端每 20 毫秒发送 960 字节，两组都静音播放五秒音频。没有调用外部服务、使用物理麦克风或测量声学延迟。
+
+Google Chrome 159.0.8154.113、Apple M2 Pro、macOS 26.3 arm64、Homebrew Java 17.0.21.1、固定 512 MiB 堆。按 ABBA、BAAB、ABBA 顺序启动 12 对独立浏览器和 JVM 进程。每次启动先预热两轮 100 毫秒回复，再测两轮 5 秒回复。表格给出每侧六个进程均值的平均与范围。比值汇总三个配对区组。除 `gapMs` 外，均从点击停止开始计时。`plannedMs` 为原生调度时刻加上 AudioContext 的剩余等待。`gapMs` 是相邻缓冲区正调度间隙的总和。另有[服务端和对端的交付时间、CPU 与分配对照](#选择语音示例)。
+
+| 指标 | A 毫秒 | B 毫秒 | A/B |
+| --- | ---: | ---: | ---: |
+| `sentMs` | 1.29 [0.90–1.60] | 1.03 [0.75–1.30] | — |
+| `textMs` | 12.80 [10.00–14.50] | 11.55 [10.50–12.30] | — |
+| `audioMs` | 5026.63 [5019.15–5031.75] | 41.05 [39.65–43.60] | — |
+| `firstMs` | 5028.41 [5020.20–5033.55] | 41.22 [39.75–43.75] | 122.09 [117.43–125.34]× |
+| `plannedMs` | 5028.41 [5020.20–5033.55] | 49.22 [47.75–51.75] | 102.22 [98.95–104.51]× |
+| `wireMs` | 5035.15 [5024.10–5040.00] | 5019.43 [5017.50–5022.70] | — |
+| `feedMs` | 5038.14 [5028.30–5047.60] | 5030.51 [5025.30–5035.75] | — |
+| `endedMs` | 10029.40 [10021.15–10035.40] | 5047.01 [5045.60–5049.35] | 1.99 [1.99–1.99]× |
+| `gapMs` | 0.00 [0.00–0.00] | 0.11 [0.00–0.67] | — |
+
+使用同一份 `7aedcfd` Studio 构建，首次原生调度调用从 5028.41 降至 41.22 毫秒。计入预留播放时间后的预计开播从 5028.41 降至 49.22 毫秒。最后一个缓冲区结束时为 10029.40 和 5047.01 毫秒。交互示例中 12 轮正式测量有 1 轮的调度时间线出现间隙。
+
+[延迟整段发送对照](../../reports/performance-audit/studio-examples-2027-01-02/held.json)沿用同一对端，先发 HTTP 头，计时轮等满五秒再一次写出全部 240,000 字节。另起 12 组进程，沿用上述顺序、预热和校验。两种配置都必须等上游交付音频。
+
+| 指标 | A 毫秒 | B 毫秒 | A/B |
+| --- | ---: | ---: | ---: |
+| `audioMs` | 5035.42 [5032.80–5037.65] | 5024.75 [5018.80–5027.80] | — |
+| `firstMs` | 5037.25 [5034.60–5039.55] | 5025.27 [5019.50–5028.20] | 1.00 [1.00–1.00]× |
+| `plannedMs` | 5037.25 [5034.60–5039.55] | 5033.27 [5027.50–5036.20] | 1.00 [1.00–1.00]× |
+| `wireMs` | 5044.27 [5041.35–5048.80] | 5074.26 [5067.55–5081.50] | — |
+| `endedMs` | 10037.98 [10033.45–10040.70] | 10030.78 [10025.30–10035.30] | 1.00 [1.00–1.00]× |
+| `gapMs` | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | — |
+
+对端持续提供 PCM 时，计划起播时间的配对倍数平均为 102.22×，区组范围为 98.95–104.51×。交互组有一轮计划调度出现了 1.33 毫秒间隙。接收与播放重叠，播放完成时间改善 1.99×。预计起播已计入 8 毫秒提前量。如果对端到最后才返回 PCM，可以保留整段配置。该对照下两种配置都约五秒开始、十秒播完。整段响应延迟到达后再拆成 250 条 WebSocket 消息，最后的轮次边界平均晚到 29.98 毫秒。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+PYTHONPATH=scripts python3 -m unittest test_paired_studio_voice
+python3 scripts/paired_studio_voice.py reports/local/voice-examples.json --profile examples --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/local/voice-held.json --profile held --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/browser.json
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/held.json
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。
