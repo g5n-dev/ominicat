@@ -6519,6 +6519,77 @@ python3 scripts/paired_workload.py reports/local/media-scan.json --base reports/
 python3 scripts/paired_workload.py reports/performance-audit/media-scan-2027-01-02/paired.json
 ```
 
+## Repeated evidence in one report
+
+A [previous comparison](#capped-result-frames) recorded a regression for a large Chinese report one byte over the cap. The old fixture reused the same evidence objects in 129 rules. Only `BundledFrames` opts the immutable `RuleResult.evidence` list into reuse. The writer remembers one nonempty list and its byte range in the current message. It copies the bytes only after full value equality and a check of remaining capacity. Jackson supplies field separators and brackets. Reusing the character and byte views across flushes avoids two allocations per write. Growth refreshes the byte view. A message without nonempty evidence never creates this state. The public `FrameCodec` and generic plugin path keep their existing encoding.
+
+`WireEncodeProbe` compares complete messages with the public codec and releases every accepted buffer. The original 16 cases now have five controls. `result-equal` uses freshly constructed but equal records, `result-pairs` changes the list after two rules, `result-near` changes only its final record, and `result-distinct` changes every item. `result-tight-distinct` rejects the last layout by one byte. Tests also cover null fields, matching hash codes, surrogate boundaries and buffer growth.
+
+Baseline `cf56897` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/evidence-wire-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `result-step` | 223.51 [216.03–231.93] | 225.75 [215.52–234.35] | 0.99× [0.96–1.03] | 849.34 → 848.00 |
+| `result-small` | 3360.96 [3273.56–3415.45] | 2352.52 [2325.31–2380.87] | 1.43× [1.42–1.44] | 4448.04 → 4609.36 |
+| `result-sparse` | 8733.28 [8513.66–8899.71] | 8554.16 [8374.55–9234.88] | 1.02× [0.99–1.05] | 10504.10 → 10530.77 |
+| `result-wide` | 11306.47 [11004.43–12045.38] | 10196.17 [9972.38–10300.41] | 1.11× [1.09–1.12] | 13210.80 → 13374.79 |
+| `result-wrapped` | 11632.44 [11328.27–11791.12] | 10509.22 [10261.82–10692.94] | 1.11× [1.10–1.13] | 13304.14 → 13500.12 |
+| `result-chinese` | 20996.08 [20564.72–21190.27] | 14576.54 [14366.47–14852.88] | 1.44× [1.41–1.47] | 20888.25 → 20734.84 |
+| `result-emoji` | 27034.32 [23361.46–28872.84] | 15881.78 [14854.10–16882.07] | 1.70× [1.64–1.81] | 21008.32 → 20868.19 |
+| `result-dense` | 208708.73 [206338.82–213622.08] | 53074.76 [52653.69–53435.36] | 3.93× [3.91–3.96] | 196778.45 → 196912.62 |
+| `result-dense-zh` | 675708.75 [670658.12–682153.76] | 150576.88 [149862.80–152464.54] | 4.49× [4.47–4.50] | 679853.41 → 671634.92 |
+| `result-reject` | 47.26 [46.42–48.47] | 47.15 [47.02–47.32] | 1.00× [0.99–1.02] | 0.00 → 0.00 |
+| `result-reject-zh` | 16.55 [16.42–16.71] | 16.60 [16.40–16.75] | 1.00× [0.99–1.00] | 0.00 → 0.00 |
+| `result-tight-zh` | 580430.48 [552888.74–593576.32] | 53550.95 [53004.18–54696.71] | 10.84× [10.57–10.99] | 647548.05 → 639344.63 |
+| `result-mixed` | 656673.11 [641379.00–665087.58] | 110614.04 [109853.63–111000.73] | 5.94× [5.89–5.97] | 859491.01 → 851329.30 |
+| `result-foreign` | 330.13 [325.68–335.13] | 334.41 [326.17–342.55] | 0.99× [0.96–1.00] | 2032.00 → 2032.00 |
+| `result-text` | 52.58 [48.61–55.00] | 52.21 [51.68–53.86] | 1.01× [1.00–1.02] | 120.00 → 120.00 |
+| `result-speech` | 644.10 [639.44–651.20] | 646.39 [643.70–650.85] | 1.00× [0.99–1.00] | 2288.01 → 2288.01 |
+| `result-equal` | 697033.47 [690578.01–700839.77] | 182610.52 [181044.69–185183.51] | 3.82× [3.80–3.83] | 686037.64 → 677857.67 |
+| `result-pairs` | 705555.29 [693387.07–712370.74] | 439131.47 [438162.13–440983.13] | 1.61× [1.59–1.62] | 737406.96 → 704996.39 |
+| `result-near` | 697918.36 [695847.65–701319.45] | 708135.13 [697183.36–713771.86] | 0.99× [0.98–0.99] | 692620.36 → 684541.26 |
+| `result-distinct` | 709583.47 [695989.04–738720.28] | 692952.17 [682897.22–705794.26] | 1.02× [1.02–1.03] | 738847.34 → 730540.02 |
+| `result-tight-distinct` | 612123.42 [603521.58–627052.25] | 595014.73 [590962.07–603070.22] | 1.03× [1.03–1.03] | 707956.38 → 699650.43 |
+
+The one-byte rejection fell from 580.43 to 53.55 µs, 10.84× [10.57–10.99]. Fresh equal values measured 3.82× and pairs 1.61×. The final-item mismatch cost 697.92 → 708.14 µs, 1.5% slower, while saving 8079 B/op. Different lists measured 1.02×. The small report was 1.43× faster with 161 B/op more allocation. The step timing changed direction across blocks and allocation was 849 → 848 B/op. The exact byte limit still requires a large destination for the late rejection. The fixed-duration JFR recorded more collections and pause time as the candidate attempted more messages.
+
+The [WebSocket trial](../reports/performance-audit/evidence-reports-2027-01-02/paired.json) sends `turn_end` to the bundled evaluator with a fixed window of eight Chinese turns. 3, 8 or 64 required phrases match the same eight excerpts. The absent case has 64 prohibited phrases with no matches. The separate control uses 512 turns with eight different matches for each of 64 rules. The first boundary builds the report. Later boundaries reuse the immutable report while each reply is encoded again. Timing includes the client checking the report bytes, then the returned boundary. The final `end` checks another report, a normal close and release of server resources.
+
+The two distributions and the host match JMH. Each of 60 fresh Java 17 JVMs uses one loopback client and a fixed 512 MiB heap. Overlap and separate run 256 warmups and 1024 samples per process, the others 512 and 4096, with 172032 measured exchanges in all. Values average six processes per side including the per-process P99. Boundary ratios show the mean and range of ABBA, BAAB, ABBA. CPU and allocation cover both peers.
+
+| Case | Report µs | Boundary µs | Boundary P99 µs | CPU µs | KiB | Boundary A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| three | 81.65 → 74.28 | 85.46 → 78.19 | 162.17 → 154.48 | 327.71 → 310.49 | 46.79 → 46.72 | 1.09× [1.09, 1.10] |
+| eight | 114.20 → 87.76 | 118.00 → 91.72 | 201.39 → 196.40 | 413.21 → 363.94 | 119.87 → 119.45 | 1.29× [1.25, 1.32] |
+| absent | 77.64 → 78.58 | 81.40 → 82.49 | 159.42 → 168.01 | 309.66 → 312.73 | 33.66 → 33.66 | 0.99× [0.95, 1.01] |
+| overlap | 553.71 → 252.77 | 559.96 → 257.53 | 769.10 → 458.06 | 989.26 → 717.86 | 939.49 → 935.65 | 2.17× [2.17, 2.19] |
+| separate | 570.70 → 556.14 | 577.38 → 562.51 | 826.11 → 726.71 | 1080.06 → 1093.81 | 982.60 → 978.55 | 1.03× [0.97, 1.09] |
+
+For 64 overlapping rules the complete response fell from 559.96 to 257.53 µs, 2.17× [2.17–2.19]. Boundary P99 fell from 769.10 to 458.06 µs. With separate excerpts the ratio was 1.03× [0.97–1.09] and CPU increased from 1080.06 to 1093.81 µs. With no matches P99 rose from 159.42 to 168.01 µs. These trials isolate repeated reporting on fixed data. They exclude the cost of adding a new turn.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `result-tight-zh` | A | `UTF_8$Encoder.encodeArrayLoopSlow` (236) | `byte[]` | 145 | 62.94 |
+| `result-tight-zh` | B | `AccessibleObject.checkAccess` (45) | `byte[]` | 1941 | 594.52 |
+
+After building the distributions below, repeat the first command on Java 17, 21 and 25. Run the socket comparison on Java 17.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -Dsurefire.failIfNoSpecifiedTests=false -Dominicat.results.cases=32768 -Dtest=DirectResultEncodingTest test
+python3 scripts/paired_transport.py reports/local/evidence-reports.json --base reports/local/evidence-wire-base --collect evidence-reports
+python3 scripts/paired_transport.py reports/performance-audit/evidence-reports-2027-01-02/paired.json
+```
+
+```sh
+git worktree add --detach reports/local/evidence-wire-base cf5689728abedf7d10188e36d17d5623d2563cc5
+(cd reports/local/evidence-wire-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/evidence-wire.json --base reports/local/evidence-wire-base --collect evidence-wire
+python3 scripts/paired_workload.py reports/performance-audit/evidence-wire-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -1,8 +1,12 @@
 package io.ominicat.server;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.ominicat.conversation.EvaluationFrame;
+import io.ominicat.conversation.Evidence;
+import io.ominicat.conversation.RuleResult;
 import io.ominicat.conversation.flow.StepFlowProcessor;
 import io.ominicat.core.Frame;
+import java.util.List;
 import java.util.Map;
 
 /** The application binds only the bundled results tested for byte-equivalent encoding. */
@@ -12,7 +16,14 @@ final class BundledFrames {
     static FrameCodec codec() {
         return new FrameCodec(Map.of(
                 EvaluationFrame.class, BundledFrames::reportCapacity,
-                StepFlowProcessor.StepEvent.class, (step, limit) -> Math.min(limit, 128)));
+                StepFlowProcessor.StepEvent.class, (step, limit) -> Math.min(limit, 128)),
+                Map.of(RuleResult.class, EvidenceArrays.class));
+    }
+
+    // Opt this immutable list into reuse. Equal evidence records have identical wire bytes.
+    private interface EvidenceArrays {
+        @JsonSerialize(using = ResultOutput.RepeatedItems.class)
+        List<Evidence> evidence();
     }
 
     private static int reportCapacity(Frame frame, int limit) {

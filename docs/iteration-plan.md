@@ -877,6 +877,10 @@ Java 17 passed 991 tests under coverage and SBOM with 512 seeds. Java 21 and 25 
 
 [Inline media](performance-audit.md#locating-the-end-of-inline-media) checks escapes and the closing quote together on contiguous buffers. Across 204 JVMs both 640-byte PCM layouts reached 1.15× and 64 KiB images reached 1.30×. Two runs with 786432 verified WebSocket exchanges put images at 1.03× on average and short audio near parity. Watch the extra 32–41 B on small packets before adding more per-frame state. Java 17 passed 995 coverage and SBOM tests with 512 stress seeds. Java 21 and 25 passed 185 and 185 focused checks. Each runtime also ran 65536 seeded codec comparisons.
 
+## Repeated evidence in one report
+
+[Repeated evidence](performance-audit.md#repeated-evidence-in-one-report) is scoped to one output message. The one-byte Chinese overrun measured 10.84×. Across 172032 WebSocket exchanges, 64 overlapping rules measured 2.17× through the returned boundary. Separate matches measured 1.03× [0.97–1.09]. A final-item mismatch was 1.5% slower to encode. Late rejection still reserves the destination buffer. Java 17 passed 998 tests under coverage and SBOM with 512 seeds. Java 21 and 25 passed 202 and 202 targeted tests. Each JDK checked 32768 seeded reports at the exact byte limit and one byte below.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
