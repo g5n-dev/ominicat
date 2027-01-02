@@ -5109,6 +5109,40 @@ for p in burst paced; do
 done
 ```
 
+## Initial playback lead for timed turns
+
+Studio schedules the first positioned buffer immediately but requests a playback time 8 ms ahead of the audio clock on an idle track. A buffer already scheduled at a turn boundary takes precedence. Within a turn, late packets cannot add another lead. Untimed audio keeps immediate playback. The extra time is silence and the existing 15 s budget still counts PCM only.
+
+A uses `9ff9b69` and B changes the page. Both enable 20 ms chunks in the [Studio voice fixture](#studio-voice-through-the-browser). Each five-second synthetic reply has 250 audio messages. The HTTP peer sends [one burst](../reports/performance-audit/studio-lead-2027-01-02/burst.json) or [one chunk every 20 ms](../reports/performance-audit/studio-lead-2027-01-02/paced.json). A fresh Google Chrome 159.0.8154.113 process drives the real page, worklet, WebSocket, five-stage Java server and local provider fixtures. The muted player schedules all 120,000 samples and the probe checks the log tail at the next rendering callback after the last turn boundary. This check includes layout on the page. It excludes physical display and speaker latency.
+
+Each file pins scripts, sources and JARs on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 with a 512 MiB fixed heap. Each profile uses 12 fresh browser and server pairs in ABBA, BAAB, ABBA order. Two immediate 100 ms warmup replies precede two measured turns. Cells give mean and range across six process means in ms from clicking stop, except the sum of requested gaps in ms and the number of log height reads. No browser allocation, user microphone or live provider measurement.
+
+| Observation | Burst A | Burst B | Paced A | Paced B |
+| --- | ---: | ---: | ---: | ---: |
+| First scheduled | 15.99 [14.85–16.85] | 14.89 [12.60–16.60] | 40.69 [38.45–44.35] | 41.17 [37.30–47.25] |
+| First planned | 15.99 [14.85–16.85] | 22.89 [20.60–24.60] | 40.69 [38.45–44.35] | 49.17 [45.30–55.25] |
+| Last boundary arrived | 56.33 [53.30–60.00] | 53.88 [49.85–56.60] | 5017.21 [5014.80–5019.85] | 5018.69 [5016.00–5025.80] |
+| Log tail verified | 58.62 [55.65–61.95] | 57.14 [53.20–60.85] | 5026.77 [5020.85–5032.40] | 5027.88 [5021.50–5036.80] |
+| Final ended event | 5016.42 [5015.10–5018.05] | 5019.92 [5015.90–5021.40] | 5044.24 [5041.20–5045.40] | 5047.59 [5045.25–5053.05] |
+| Gaps in schedule | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | 2.89 [0.67–5.33] | 0.44 [0.00–2.00] |
+| Height reads | 3.92 [3.00–4.50] | 3.75 [3.50–4.00] | 245.83 [243.50–248.00] | 246.58 [244.50–249.50] |
+
+With paced delivery, scheduling gaps affected 10/12 baseline turns and 2/12 after adding the lead. The mean total gap per turn fell from 2.89 to 0.44 ms. The two remaining gaps lasted 4.00 and 1.33 ms. The first scheduling call took place at 40.69 and 41.17 ms. Planned start moved to 49.17 ms and the last buffer ended 3.35 ms later on average. Bursts showed no gaps even without the lead. The 8 ms setting limits the initial wait while leaving room for variation between packets. Longer stalls can still interrupt playback.
+
+The preceding 10 ms trial used the same method with `playbackLeadMs` set to 10. In its [paced runs](../reports/performance-audit/studio-lead-2027-01-02/ten-paced.json), 9/12 turns had a scheduling gap at baseline and 1/12 with the lead. The remaining gap lasted 7.33 ms. Planned start rose from 41.25 to 51.59 ms. Its [burst runs](../reports/performance-audit/studio-lead-2027-01-02/ten-burst.json) had no gaps on either side. Each trial compares against its own baseline. There are too few observations here to rank 8 and 10 ms by reliability.
+
+```sh
+git worktree add --detach reports/local/lead-base 9ff9b6947041b6b6ff92b64bb50b8b8d65f926ed
+(cd reports/local/lead-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+for p in burst paced; do
+  python3 scripts/paired_studio_voice.py "reports/local/lead-$p.json" --profile "$p" --base reports/local/lead-base --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-lead-2027-01-02/$p.json"
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-lead-2027-01-02/ten-$p.json"
+done
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -42,7 +42,7 @@
       const source = this.native.createBufferSource();
       const start = source.start.bind(source);
       source.start = when => {
-        check(Math.abs(when * rate - this.frames) < 1e-6, 'schedule gap');
+        check(Math.abs((when - 0.008) * rate - this.frames) < 1e-6, 'schedule gap');
         const buffer = source.buffer;
         check(buffer.sampleRate === rate && buffer.numberOfChannels === 2, 'format');
         for (let c = 0; c < 2; c++) {
