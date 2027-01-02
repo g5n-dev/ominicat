@@ -769,6 +769,12 @@ Added an optional interactive voice example and exercised backlog, interrupt, ti
 
 Java 17 coverage and SBOM passed 921 tests with 512 stress seeds. Java 21 passed 138 targeted tests, including interrupted requests, ordinary close, status codes, stalled peers and readmission.
 
+## One alarm per provider queue
+
+[One alarm per provider queue](performance-audit.md#one-alarm-per-provider-queue) reduces 512 pending timers to one in a held session while preserving independent start deadlines. Across 108 JMH forks, delivery of 1024 queued frames measured 1.79× [1.77–1.82], allocating 305 → 177 KiB/op.
+
+Java 17 coverage and SBOM passed 925 tests with 512 stress seeds. Java 21 passed 128 focused tests. All four streaming scenarios also passed on Java 17 with the example timeouts.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

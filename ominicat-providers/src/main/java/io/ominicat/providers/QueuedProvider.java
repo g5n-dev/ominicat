@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 final class QueuedProvider implements AsyncProcessor {
     private final Processor provider;
     private final int capacity;
-    private final long waitNanos;
+    private final QueueDeadline waiting;
     // Only the session worker creates or retires the queue. A reset joins
     // the old worker before touching provider state or starting another.
     private WorkerThreads.TaskExecutor requests;
@@ -35,7 +35,7 @@ final class QueuedProvider implements AsyncProcessor {
     }
 
     QueuedProvider(Processor provider, int capacity, int waitMillis) {
-        waitNanos = TimeUnit.MILLISECONDS.toNanos(waitMillis);
+        waiting = waitMillis == 0 ? null : new QueueDeadline(TimeUnit.MILLISECONDS.toNanos(waitMillis));
         this.provider = provider;
         this.capacity = capacity;
     }
@@ -43,7 +43,7 @@ final class QueuedProvider implements AsyncProcessor {
     @Override public void processAsync(Frame frame, AsyncEmitter output) {
         if (closed) throw new IllegalStateException("provider processor is closed");
         if (requests == null) requests = WorkerThreads.executor("ominicat-provider-", 1, capacity);
-        var deadline = waitNanos == 0 ? null : new QueueDeadline(output, waitNanos);
+        var deadline = waiting == null ? null : waiting.register(output);
         boolean submitted = false;
         try {
             var task = new FutureTask<Void>(() -> {

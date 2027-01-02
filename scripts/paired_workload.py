@@ -498,6 +498,13 @@ WORKLOADS['timeout-phases'] = dict(WORKLOADS['content-timeout'],
     shared=[*WORKLOADS['content-timeout']['shared'], TRANSPORT + 'ServerMetrics.java',
             TRANSPORT + 'WebSocketEndpoint.java', TRANSPORT + 'WebSocketWrites.java', TRANSPORT + 'DeadlineStage.java', *[BODY + filename + '.java' for filename in (
                 'ResponseBudget', 'QueueDeadline', 'QueuedProvider', 'ProviderTimers', 'SpeechTurn')]])
+WORKLOADS['queue-alarms'] = dict(
+    fixture='QueueAlarmProbe', method='submit', parameter='scenario', worker_teardown=True,
+    scenarios=['live-1', 'live-16', 'live-256', 'live-1024', 'held-1', 'held-16', 'held-256', 'held-1024',
+               'disabled-256'],
+    variants={'A': None, 'B': None}, source=BODY + 'QueueDeadline.java',
+    shared=[CORE + 'WorkerThreads.java', *[BODY + name + '.java' for name in (
+        'QueuedProvider', 'ProviderTimers', 'ProviderTimeout', 'SpeechFactory', 'SpeechTurn', 'Options')]])
 WORKLOADS['events'] = dict(WORKLOADS['sse'], extra=BODY + 'ChatDelta.java',
                            shared=[BODY + name + '.java' for name in ('SseLines', 'CompatibleClient', 'BodyDeadline')])
 # Repeat the original HTTP comparison from before independent deadline enforcement.
