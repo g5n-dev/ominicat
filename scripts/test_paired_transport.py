@@ -456,6 +456,24 @@ class TransportEvidenceTest(unittest.TestCase):
             self.assertEqual(audio['hashes'][side][trial.SERVER], isolated['hashes'][side][trial.SERVER])
         self.assertEqual(combined['hashes']['fixture'], isolated['hashes']['fixture'])
 
+    def test_media_repeat_preserves_the_artifacts_and_transport_settings(self):
+        self.assertEqual(self.matrix_metadata('media-delivery', 'media-delivery-2027-01-02'),
+                         self.matrix_metadata('media-delivery', 'media-repeat-2027-01-02'))
+
+    def test_large_payload_and_control_messages_use_the_same_builds_in_both_trials(self):
+        timing = self.matrix_metadata('media-delivery', 'media-delivery-2027-01-02')
+        archive = trial.ROOT / 'reports/performance-audit/media-scan-2027-01-02/paired.json'
+        decode = trial.parse_json('decode', trial.privacy_check('decode', archive.read_bytes()))
+        for side in 'AB':
+            cost = decode['hashes']['variants'][side]
+            server = timing['hashes'][side]
+            self.assertEqual(cost['jar'], server[trial.SERVER])
+            self.assertTrue(cost['sources'].items() <= server.items())
+        old, new = (timing['hashes'][s] for s in 'AB')
+        self.assertEqual(set(old), set(new))
+        self.assertEqual({trial.SERVER, trial.TRANSPORT + 'InlineMedia.java', trial.TRANSPORT + 'InboundFrames.java'},
+                         {name for name in old if old[name] != new[name]})
+
     def test_microphone_metadata_uses_the_same_builds_on_the_wire(self):
         timing = self.matrix_metadata('audio-socket')
         repeat = self.matrix_metadata('audio-socket', 'audio-repeat-2027-01-02')

@@ -6445,6 +6445,80 @@ python3 scripts/session_cancellations.py "reports/performance-audit/action-order
 python3 scripts/session_cancellations.py "reports/performance-audit/action-order-2027-01-02/initial-small$v.json" --java "$v" --initial --small
 ```
 
+## Locating the end of inline media
+
+The transport searched for JSON escapes across the whole message, then searched the Base64 again for its closing quote. `InlineMedia` now owns both checks over contiguous media. It examines eight bytes per word and checks a possible quote or backslash in wire order. Folding ASCII case places every Base64 byte, including padding, between `+` and `z`. A quote is lower and a folded backslash is higher. The range test skips ordinary bytes only. The strict decoder still validates the entire field. Composite messages locate the span before requesting a contiguous copy. The view is local to the read and the immutable frame owns its bytes.
+
+`InboundFrames` checks the suffix once the unescaped span is known, even for metadata above the 4096-byte shortcut limit. A prototype that guessed the closing quote near the end of the message could select a later string and allocate a second decode buffer before falling back. The shipped scan locates the first delimiter. `WireDecodeProbe` checks a direct WebSocket buffer starting at index seven. It compares the returned frame and reader index before and after each trial and checks final release. `image-unicode` escapes a Base64 character. `image-extra` and `image-moved` put a long field after or before the MIME field. `image-studio-extra` and `image-studio-note` append 5000 or 5001 characters after the Studio payload. The tests compare 524288 adjacent byte pairs and offsets against a scalar scan. Full codec comparisons include heap, direct and composite messages, invalid sequences, repeated keys and escaped metadata.
+
+Baseline `6af474d` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/media-scan-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `audio-640` | 364.95 [354.53–383.08] | 316.30 [308.12–331.96] | 1.15× [1.13–1.20] | 2654.67 → 2696.00 |
+| `audio-positioned` | 368.32 [362.30–370.86] | 321.12 [316.72–326.39] | 1.15× [1.14–1.16] | 2656.00 → 2688.00 |
+| `audio-3840` | 1580.63 [1559.54–1590.92] | 1291.22 [1280.11–1304.09] | 1.22× [1.22–1.23] | 13312.03 → 13376.02 |
+| `audio-48k` | 18899.16 [18801.99–19012.63] | 15237.64 [15043.27–15429.18] | 1.24× [1.23–1.25] | 160566.75 → 160577.15 |
+| `image-64k` | 25664.44 [25447.19–25818.93] | 19807.42 [19620.51–20026.45] | 1.30× [1.29–1.30] | 220458.54 → 220468.63 |
+| `image-512k` | 248805.30 [244272.26–251435.03] | 185578.86 [169967.54–214379.68] | 1.34× [1.29–1.45] | 1749792.09 → 1749759.77 |
+| `image-studio` | 25742.15 [25364.56–25939.59] | 19791.81 [19556.80–19978.78] | 1.30× [1.29–1.31] | 220458.53 → 220480.63 |
+| `image-escaped` | 110134.21 [109105.89–111023.12] | 110718.22 [109482.83–112831.99] | 0.99× [0.99–1.00] | 526144.12 → 526290.92 |
+| `image-unicode` | 104638.38 [102659.51–107271.57] | 104647.81 [102530.55–106975.76] | 1.00× [0.96–1.04] | 526161.66 → 526225.49 |
+| `image-extra` | 84016.63 [83282.63–84697.53] | 78130.32 [77538.03–79188.73] | 1.08× [1.07–1.08] | 400230.29 → 400338.58 |
+| `image-moved` | 82839.35 [82265.98–83331.73] | 77331.40 [75785.14–77963.32] | 1.07× [1.06–1.08] | 400238.07 → 400321.10 |
+| `image-studio-extra` | 83855.29 [82415.60–84438.38] | 78074.20 [77422.43–78515.49] | 1.07× [1.07–1.08] | 400230.20 → 400345.20 |
+| `image-studio-note` | 83599.26 [83062.43–84122.71] | 77793.31 [77040.93–78722.62] | 1.07× [1.07–1.08] | 400230.21 → 400343.91 |
+| `image-envelope` | 75190.72 [74304.29–76056.93] | 75191.35 [74380.33–76320.94] | 1.00× [1.00–1.00] | 396652.65 → 396652.69 |
+| `text-64k` | 21762.22 [21558.08–21960.19] | 21755.12 [21433.35–22034.68] | 1.00× [1.00–1.01] | 131145.37 → 131145.38 |
+| `transcript` | 234.54 [232.23–236.49] | 235.35 [233.96–238.00] | 1.00× [0.99–1.00] | 1496.00 → 1496.00 |
+| `turn-end` | 15.75 [15.66–15.96] | 15.74 [15.70–15.80] | 1.00× [1.00–1.01] | 16.00 → 16.00 |
+
+Both 640-byte PCM cases reached 1.15×, with an extra 32–41 B per operation. The 3840-byte case used another 64 B. Both common 64 KiB images reached 1.30×. At 512 KiB the block ratios ranged from 1.29× to 1.45×. The four long-field controls showed A/B time ratios of 1.07–1.08, with an extra 83–115 B. Escaped MIME input took 0.5% longer and allocated another 147 B on average. Escaped Base64, envelopes, plain text and control messages stayed near parity.
+
+The [WebSocket observations](../reports/performance-audit/media-delivery-2027-01-02/paired.json) use the same two distributions, host and JVM with fixed 512 MiB heaps and one loopback connection per process. Each scenario uses ABBA, BAAB and ABBA with 4096 warmups including the cold exchange and 8192 measurements per process. All 393216 timed exchanges check output. Studio echoes quiet or active 640-byte PCM or a 65536-byte image. Conversation checks the transcript, evaluation and turn boundary. Arrows compare the mean of six process values per side. P99 is the mean of process quantiles. The mean ratio and range use three blocks. CPU and allocation cover both peers.
+
+| Case | Mean µs | P99 µs | CPU µs | KiB | A/B mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| quiet | 46.80 → 46.53 | 91.47 → 88.18 | 138.87 → 148.02 | 8.86 → 8.91 | 1.01× [0.99, 1.02] |
+| voice | 46.07 → 46.38 | 88.19 → 90.51 | 143.71 → 147.41 | 8.87 → 8.90 | 0.99× [0.99, 1.00] |
+| image | 228.53 → 222.88 | 324.87 → 316.94 | 313.84 → 319.05 | 730.62 → 730.65 | 1.03× [0.97, 1.06] |
+| conversation | 67.09 → 67.34 | 117.22 → 116.60 | 202.04 → 196.93 | 16.04 → 16.04 | 1.00× [0.96, 1.02] |
+
+A [second run](../reports/performance-audit/media-repeat-2027-01-02/paired.json) repeated all 393216 exchanges on the same artifacts to check small CPU and response time differences.
+
+| Case | Mean µs | P99 µs | CPU µs | KiB | A/B mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| quiet | 46.40 → 45.84 | 92.31 → 87.45 | 141.23 → 139.23 | 8.86 → 8.90 | 1.01× [1.01, 1.01] |
+| voice | 46.28 → 46.14 | 90.17 → 90.48 | 145.66 → 136.76 | 8.88 → 8.90 | 1.00× [0.99, 1.01] |
+| image | 230.60 → 224.14 | 316.44 → 310.94 | 314.71 → 318.71 | 730.61 → 730.63 | 1.03× [1.03, 1.03] |
+| conversation | 67.12 → 67.50 | 116.64 → 119.47 | 203.92 → 206.49 | 16.05 → 16.05 | 0.99× [0.96, 1.03] |
+
+Both image exchanges averaged 1.03× by block, with one initial block below parity. Image CPU rose by 1–2% in both runs. The small voice latency increase and the higher quiet CPU reversed in the repeat. Conversation latency remained within 1% on average. These measurements support faster decoding with a much smaller change on the wire. In the fixed-duration profiles `ByteBufUtil.firstIndexOf` led A with 59 samples. B recorded 18 in `InlineMedia.closingQuote` and 24 in `Base64$Decoder.decodeBlock`. Both profiles were dominated by byte arrays. B completed more work during profiling, so the collection and pause totals cover different numbers of operations.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `image-64k` | A | `ByteBufUtil.firstIndexOf` (59) | `byte[]` | 118 | 88.08 |
+| `image-64k` | B | `Base64$Decoder.decodeBlock` (24) | `byte[]` | 151 | 110.67 |
+
+Run the following after building both distributions below. Repeat the first command on Java 17, 21 and 25. Use Java 17 for transport measurements.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=InlineMediaTest -Dominicat.inline.cases=65536 test
+python3 scripts/paired_transport.py reports/local/media-delivery.json --collect media-delivery --base reports/local/media-scan-base
+python3 scripts/paired_transport.py reports/performance-audit/media-delivery-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/media-repeat-2027-01-02/paired.json
+```
+
+```sh
+git worktree add --detach reports/local/media-scan-base 6af474d69cb8b9ba14763e5f77360eec647d078b
+(cd reports/local/media-scan-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/media-scan.json --base reports/local/media-scan-base --collect media-scan
+python3 scripts/paired_workload.py reports/performance-audit/media-scan-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

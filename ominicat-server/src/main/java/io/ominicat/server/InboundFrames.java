@@ -19,16 +19,15 @@ final class InboundFrames {
         ByteBuf bytes = message.content();
         Frame.Control control = ControlFrames.decode(bytes);
         if (control != null) return control;
-        // Share the large-document escape check with the Jackson string path.
         boolean large = bytes.readableBytes() >= LARGE;
-        boolean escaped = large && hasEscape(bytes);
+        InlineMedia media = bytes.readableBytes() >= 512 ? InlineMedia.locate(bytes) : null;
+        // A located payload has already ruled out escapes through its closing
+        // quote, including when long metadata requires the full JSON parser.
+        boolean escaped = (large || media != null)
+                && hasEscape(bytes, media == null ? bytes.readerIndex() : media.end());
         if (!escaped) {
-            Frame.Text plain = PlainText.decode(bytes);
-            if (plain != null) return plain;
-            if (bytes.readableBytes() >= 512 && (large || !hasEscape(bytes))) {
-                Frame media = InlineMedia.decode(codec, bytes);
-                if (media != null) return media;
-            }
+            Frame frame = media == null ? PlainText.decode(bytes) : media.decode(codec, bytes);
+            if (frame != null) return frame;
         }
         // Keep small controls and Netty's established UTF-8 replacement semantics.
         if (bytes.readableBytes() < 512
@@ -47,8 +46,8 @@ final class InboundFrames {
         }
     }
 
-    private static boolean hasEscape(ByteBuf input) {
-        return input.indexOf(input.readerIndex(), input.writerIndex(), (byte) '\\') >= 0;
+    private static boolean hasEscape(ByteBuf input, int start) {
+        return input.indexOf(start, input.writerIndex(), (byte) '\\') >= 0;
     }
 
     // Below this size Jackson already reuses its character segments efficiently.
