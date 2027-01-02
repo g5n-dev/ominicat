@@ -348,22 +348,38 @@ public final class PipelineSession implements AutoCloseable {
     }
 
     private void drainCancellations() throws Throwable {
-        Throwable failure = null;
-        while (true) {
-            AutoCloseable action;
+        ArrayDeque<AutoCloseable> batch;
+        lock.lock();
+        try {
+            Thread.interrupted();
+            batch = operations == null ? null : operations.takeReleases();
+            if (batch == null) return;
+            runningCancellation = true;
+        } finally { lock.unlock(); }
+        try { releaseAll(batch); }
+        finally {
             lock.lock();
             try {
-                action = operations == null ? null : operations.pollRelease();
-                runningCancellation = action != null;
-                // Isolate the next action or reset from a stale interrupt.
+                operations.recycle(batch);
+                runningCancellation = false;
                 Thread.interrupted();
             } finally { lock.unlock(); }
-            if (action == null) break;
+        }
+    }
+
+    // Invalidation retired every handle. Only this worker can register
+    // another action, and no new processor runs until the whole batch ends.
+    private static void releaseAll(ArrayDeque<AutoCloseable> batch) throws Throwable {
+        Throwable failure = null;
+        AutoCloseable action;
+        while ((action = batch.pollFirst()) != null) {
             try { action.close(); }
             catch (Throwable error) {
                 if (failure == null) failure = error;
                 else if (failure != error) failure.addSuppressed(error);
             }
+            // Do not pass an interrupt raised by one action to the next.
+            Thread.interrupted();
         }
         if (failure != null) throw failure;
     }
@@ -384,7 +400,7 @@ public final class PipelineSession implements AutoCloseable {
     private static final class AsyncHandles {
         private final WeakReference<PipelineSession> owner;
         private final int capacity;
-        private final ArrayDeque<AutoCloseable> releases = new ArrayDeque<>();
+        private ArrayDeque<AutoCloseable> releases;
         private Handle first;
         private Handle last;
         private int size;
@@ -409,9 +425,21 @@ public final class PipelineSession implements AutoCloseable {
 
         boolean isEmpty() { return first == null; }
 
-        AutoCloseable pollRelease() { return releases.pollFirst(); }
+        void deferRelease(AutoCloseable action) {
+            if (releases == null) releases = new ArrayDeque<>();
+            releases.addLast(action);
+        }
 
-        void deferRelease(AutoCloseable action) { releases.addLast(action); }
+        ArrayDeque<AutoCloseable> takeReleases() {
+            if (releases == null || releases.isEmpty()) return null;
+            var batch = releases;
+            releases = null;
+            return batch;
+        }
+
+        void recycle(ArrayDeque<AutoCloseable> batch) {
+            if (releases == null && batch.isEmpty()) releases = batch;
+        }
 
         void retire(Handle handle, Outcome outcome) {
             handle.cancellation = null;
