@@ -248,17 +248,36 @@
     return true;
   }
 
+  // Native decoding provides a byte view. In older browsers read the binary
+  // string directly so a queued packet never needs an intermediate byte copy.
+  function copyPcmChannel(parts, channel, channels, output) {
+    let sample = 0;
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        for (let i = channel * 2; i < part.length; i += channels * 2) {
+          const word = part.charCodeAt(i) | (part.charCodeAt(i + 1) << 8);
+          output[sample++] = (word << 16 >> 16) / 32768; // Sign-extend PCM16LE.
+        }
+      } else {
+        for (let i = channel * 2; i < part.byteLength; i += channels * 2) {
+          output[sample++] = part.getInt16(i, true) / 32768;
+        }
+      }
+    }
+  }
+
   // Keep audio in its original order. Only unscheduled, contiguous PCM on the
   // same track can share a buffer. Missing timing never implies continuity.
   function appendPcm(tail, chunk) {
     if (!tail || !chunk.streamId || tail.streamId !== chunk.streamId || tail.end !== chunk.start
-      || tail.rate !== chunk.rate || tail.channels !== chunk.channels || tail.parts >= LIMIT.playbackParts
-      || tail.decoded.length + chunk.decoded.length > Math.min(LIMIT.frameBytes, 2 * tail.channels * tail.rate))
+      || tail.rate !== chunk.rate || tail.channels !== chunk.channels || tail.parts.length >= LIMIT.playbackParts
+      || chunk.end - tail.start > tail.rate || (chunk.end - tail.start) * 2 * tail.channels > LIMIT.frameBytes)
       return false;
-    tail.decoded += chunk.decoded;
+    // Keep each part until playback. Concatenating bytes here would copy the
+    // entire pending buffer every time its last packet is extended.
+    tail.parts.push(chunk.parts[0]);
     tail.end = chunk.end;
     tail.duration = (tail.end - tail.start) / tail.rate;
-    tail.parts++;
     return true;
   }
 
@@ -293,14 +312,10 @@
       }
     }
     function start(chunk) {
-      const {decoded, channels, rate, duration} = chunk;
-      const samples = decoded.length / (2 * channels);
-      const data = new Uint8Array(decoded.length);
-      for (let i = 0; i < decoded.length; i++) data[i] = decoded.charCodeAt(i);
-      const view = new DataView(data.buffer), buffer = context.createBuffer(channels, samples, rate);
+      const {parts, channels, rate, duration} = chunk;
+      const buffer = context.createBuffer(channels, chunk.end - chunk.start, rate);
       for (let channel = 0; channel < channels; channel++) {
-        const output = buffer.getChannelData(channel);
-        for (let i = 0; i < samples; i++) output[i] = view.getInt16((i * channels + channel) * 2, true) / 32768;
+        copyPcmChannel(parts, channel, channels, buffer.getChannelData(channel));
       }
       const source = context.createBufferSource(); source.buffer = buffer;
       source.onended = () => {
@@ -393,14 +408,16 @@
       open();
       if (!context) return;
       const {channels, sampleRate: rate, startSample: start, streamId} = frame;
+      const pcm = typeof decoded === 'string' ? decoded
+        : new DataView(decoded.buffer, decoded.byteOffset, decoded.byteLength);
       const samples = decoded.length / (2 * channels);
       const duration = samples / rate;
       // Account for media duration only. The initial lead contains no PCM.
       const ahead = Math.max(0, playhead - Math.max(mediaStart, context.currentTime));
       const timed = typeof streamId === 'string' && streamId.length <= 128 && streamId.trim().length > 0
         && Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(start + samples);
-      const chunk = {decoded, channels, rate, duration, firstTimed: first && timed, parts: 1, streamId: timed ? streamId : null,
-        start: timed ? start : 0, end: timed ? start + samples : 0};
+      const chunk = {parts: [pcm], channels, rate, duration, firstTimed: first && timed, streamId: timed ? streamId : null,
+        start: timed ? start : 0, end: timed ? start + samples : samples};
       // Allow sub-sample rounding when summing up to 3200 small durations.
       if (ahead + queuedSeconds + duration > LIMIT.playbackSeconds + 1e-9) overflow();
       if (!appendPcm(queue[queue.length - 1], chunk)) {
@@ -424,7 +441,8 @@
     if (typeof frame.data !== 'string' || frame.data.length > 1500000
       || !Number.isInteger(frame.channels) || frame.channels < 1 || frame.channels > 32
       || !Number.isInteger(frame.sampleRate) || frame.sampleRate < 1 || frame.sampleRate > 384000) throw new Error('收到不支持的 PCM 格式');
-    const decoded = atob(frame.data);
+    const decoded = typeof Uint8Array.fromBase64 === 'function'
+      ? Uint8Array.fromBase64(frame.data) : atob(frame.data);
     if (!decoded.length || decoded.length % (frame.channels * 2)) throw new Error('PCM 采样边界无效');
     playback.push(decoded, frame);
   }

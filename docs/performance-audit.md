@@ -5143,6 +5143,49 @@ for p in burst paced; do
 done
 ```
 
+## Decoding PCM for Studio playback
+
+A is `7c05b5a`. B reads signed little-endian samples through views of decoded packets. Where supported, `Uint8Array.fromBase64` supplies the bytes directly. The fallback still converts the binary string returned by `atob`. A pending run retains up to 100 views and writes them to one audio buffer without repeatedly concatenating the input. Track continuity, the one-second and 1 MiB run limits, the 15 s total and the 32 source limit still apply.
+
+[Decoding measurements](../reports/performance-audit/studio-decoding-2027-01-02/browser.json) call the page function after JSON parsing in Google Chrome 159.0.8154.113 on an Apple M2 Pro running macOS 26.3 arm64. A test clock and audio sink retain each output channel for exact sample checks outside timing. Each operation decodes and schedules a 20 ms packet, a single five-second packet or a burst of 250 packets at 24 kHz. The fallback runs hide native decoding. The probe includes typed array creation. It excludes log rendering, real audio devices, network transport and JVM execution. Browser allocation was not measured.
+
+The probe warms up with 3 batches and measures 7. Each comparison uses 12 fresh processes in ABBA, BAAB, ABBA order. Time cells show the mean and range of six process averages. Speedups show the mean and range over the three paired blocks. The files include code and browser fingerprints.
+
+| Input | Operations/batch | A µs/op | B µs/op | A/B |
+| --- | ---: | ---: | ---: | ---: |
+| mono-20ms | 4096 | 4.12 [4.04–4.22] | 1.81 [1.74–1.88] | 2.27 [2.26–2.30] |
+| mono-5s | 24 | 742.96 [732.74–751.79] | 172.22 [169.64–174.40] | 4.31 [4.29–4.35] |
+| stereo-5s | 12 | 1476.39 [1463.10–1491.67] | 337.10 [325.00–351.19] | 4.38 [4.34–4.44] |
+| burst-5s | 12 | 724.40 [719.05–739.29] | 324.01 [310.71–333.33] | 2.24 [2.18–2.30] |
+| legacy-20ms | 4096 | 3.65 [3.49–3.73] | 2.53 [2.42–2.65] | 1.44 [1.42–1.48] |
+| legacy-burst | 12 | 705.95 [695.24–715.48] | 525.00 [507.14–540.48] | 1.34 [1.34–1.35] |
+
+In separate [burst](../reports/performance-audit/studio-decoding-2027-01-02/burst.json) and [paced](../reports/performance-audit/studio-decoding-2027-01-02/paced.json) trials, the [full Studio fixture](#studio-voice-through-the-browser) runs 12 fresh browser and server pairs per profile on the same host, using local synthetic HTTP peers and Homebrew Java 17.0.21.1 with a fixed 512 MiB heap. Both use 20 ms PCM and the 8 ms lead. Two 100 ms warmups precede two five-second replies. Each checks all 120000 samples. The table uses ms from the stop click except for summed scheduling gaps. Each file pins both server JARs.
+
+| Observation | Burst A | Burst B | Paced A | Paced B |
+| --- | ---: | ---: | ---: | ---: |
+| First PCM | 16.50 [14.60–18.70] | 14.33 [12.70–17.00] | 41.23 [37.05–45.00] | 41.03 [38.40–44.50] |
+| First scheduled | 16.63 [14.65–18.80] | 14.48 [12.90–17.15] | 41.39 [37.15–45.20] | 41.23 [38.60–44.80] |
+| Planned start | 24.63 [22.65–26.80] | 22.48 [20.90–25.15] | 49.39 [45.15–53.20] | 49.23 [46.60–52.80] |
+| Gaps | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | 0.56 [0.00–2.00] | 0.00 [0.00–0.00] |
+| Final ended event | 5022.22 [5019.50–5024.10] | 5019.43 [5016.60–5021.30] | 5048.45 [5045.15–5051.30] | 5047.13 [5044.60–5051.30] |
+
+Processing a single 20 ms packet measured 2.27× with native decoding. Reading samples directly from the binary string improved fallback packet and burst processing by 1.44× and 1.34× in the same browser. A whole five-second stereo packet saved about 1.14 ms. These savings are local to the tested operation. In the full burst test the first packet already arrived 2.17 ms earlier. With paced responses the interval from first receipt to first scheduling changed from 0.17 to 0.20 ms. The browser timings overlap substantially, so these trials give little evidence for a change to perceived latency.
+
+```sh
+git worktree add --detach reports/local/decode-base 7c05b5afb672d0e2c4be56b5d77374e327fe0cf4
+(cd reports/local/decode-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_playback.py /path/to/chromium
+python3 scripts/paired_media.py reports/local/decode.json --base reports/local/decode-base --browser /path/to/chromium --profile decoding
+python3 scripts/paired_media.py reports/performance-audit/studio-decoding-2027-01-02/browser.json
+for p in paced burst; do
+  python3 scripts/paired_studio_voice.py "reports/local/decode-$p.json" --profile "$p" --base reports/local/decode-base --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-decoding-2027-01-02/$p.json"
+done
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -35,9 +35,21 @@ CAPTURE = dict(flags=FLAGS, warmup=6, samples=15, cases={
 })
 
 
+DECODING = dict(flags=FLAGS, warmup=3, samples=7, cases={
+    'mono-20ms': dict(channels=1, samples=480, packets=1, operations=4096, fallback=False),
+    'mono-5s': dict(channels=1, samples=120000, packets=1, operations=24, fallback=False),
+    'stereo-5s': dict(channels=2, samples=120000, packets=1, operations=12, fallback=False),
+    'burst-5s': dict(channels=1, samples=480, packets=250, operations=12, fallback=False),
+    'legacy-20ms': dict(channels=1, samples=480, packets=1, operations=4096, fallback=True),
+    'legacy-burst': dict(channels=1, samples=480, packets=250, operations=12, fallback=True),
+})
+
+
 def profile(name):
     if name == 'encoding':
         return DRIVER, SETTINGS
+    if name == 'decoding':
+        return 'validation/studio/decoding.js', DECODING
     if name == 'capture':
         return 'validation/studio/capture.js', CAPTURE
     raise ValueError('unknown media profile')
@@ -66,6 +78,11 @@ def run(browser, source, name='encoding'):
             if code.count(marker) != 1:
                 raise ValueError('unknown Studio encoder')
             code = code.replace(marker, '  window.mediaEncode = base64;\n' + marker)
+        elif name == 'decoding':
+            marker = '  function playAudio(frame) {'
+            if code.count(marker) != 1:
+                raise ValueError('unknown Studio playback API')
+            code = code.replace(marker, '  window.mediaPlay = playAudio; window.mediaBoundary = playback.boundary;\n' + marker)
         (root / 'console.js').write_text(code)
         (root / 'media.js').write_text('window.mediaSettings = ' + json.dumps(settings) + ';\n'
                                        + (ROOT / driver).read_text())
@@ -153,11 +170,11 @@ def summarize(data):
                 check_capture(row['side'], spec, result)
             elif (any(result[k] != v for k, v in spec.items())
                   or result['checked'] != spec['operations'] * (settings['samples'] + settings['warmup'])):
-                raise ValueError('incomplete encoding check')
+                raise ValueError('incomplete media check')
     summary = {}
     for name, spec in settings['cases'].items():
         for key in (['ms', 'stopMs'] if mode == 'capture' else ['ms']):
-            scale = 1000 / spec['operations'] if mode == 'encoding' else 1
+            scale = 1 if mode == 'capture' else 1000 / spec['operations']
             a, b = [[scale * statistics.mean(r['results'][name][key]) for r in data['rows'] if r['side'] == side]
                     for side in 'AB']
             ratios = [sum(a[i:i+2]) / sum(b[i:i+2]) for i in range(0, 6, 2)]
@@ -172,7 +189,7 @@ if __name__ == '__main__':
     parser.add_argument('file', type=Path)
     parser.add_argument('--base', type=Path, help='unaltered baseline checkout')
     parser.add_argument('--browser', type=Path, help='Chrome or Chromium executable')
-    parser.add_argument('--profile', choices=['encoding', 'capture'], help='collection only')
+    parser.add_argument('--profile', choices=['encoding', 'capture', 'decoding'], help='collection only')
     args = parser.parse_args()
     if (args.profile and not args.base) or bool(args.base) != bool(args.browser) or (args.base and args.file.exists()):
         parser.error('collect with both --base and --browser and a new file, or verify an existing file')

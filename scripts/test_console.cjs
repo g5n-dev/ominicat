@@ -2514,3 +2514,67 @@ test('untimed PCM is immediate and interrupt clears a lead before the next gener
   await socket.message(timedPcm(480, 480));
   assert.equal(h.contexts[2].nodes[0].when, 0.012);
 });
+
+for (const native of [true, false]) {
+  test('incoming PCM decodes each packet once and respects byte offsets, native=' + native, async t => {
+    const resume = deferred();
+    const h = await harness({resume}); t.after(() => h.dispose());
+    const socket = await connect(h);
+    let encoded = 0, strings = 0;
+    class Bytes extends Uint8Array {}
+    Bytes.fromBase64 = native ? text => {
+      encoded++;
+      const bytes = Buffer.from(text, 'base64');
+      const padded = new Uint8Array(bytes.length + 3).fill(42);
+      padded.set(bytes, 1);
+      return padded.subarray(1, 1 + bytes.length);
+    } : undefined;
+    h.sandbox.Uint8Array = Bytes;
+    h.sandbox.atob = text => {
+      strings++;
+      return Buffer.from(text, 'base64').toString('binary');
+    };
+    const values = [-32768, -256, -1, 0, 1, 255, 256, 32767];
+    for (let i = 0; i < 101; i++) {
+      const data = Buffer.alloc(6);
+      for (let c = 0; c < 3; c++) data.writeInt16LE(values[(3 * i + c) % values.length], 2 * c);
+      await socket.message({...timedPcm(i, 1, {channels: 3}), data: data.toString('base64')});
+    }
+    const context = h.contexts[0];
+    context.state = 'running'; resume.resolve(); await settle();
+    assert.equal(context.nodes.length, 2);
+    let pos = 0;
+    for (const node of context.nodes) {
+      const b = node.buffer;
+      for (let i = 0; i < b.getChannelData(0).length; i++, pos++) {
+        for (let c = 0; c < 3; c++) {
+          assert.equal(b.getChannelData(c)[i], values[(3 * pos + c) % values.length] / 32768);
+        }
+      }
+    }
+    assert.equal(pos, 101);
+    assert.equal(encoded, native ? 101 : 0);
+    assert.equal(strings, native ? 0 : 101);
+  });
+}
+
+test('PCM decoder rejects invalid or incomplete packets before playback and recovers', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  let calls = 0;
+  class Bytes extends Uint8Array {
+    static fromBase64(text) {
+      calls++;
+      if (text === 'invalid') throw new SyntaxError('bad packet');
+      return Uint8Array.from(Buffer.from(text, 'base64'));
+    }
+  }
+  h.sandbox.Uint8Array = Bytes;
+  for (const data of ['invalid', '', 'AQ==', 'AQI=', 'AQID']) {
+    await socket.message({...timedPcm(0, 1, {channels: 2}), data});
+  }
+  assert.equal(h.contexts.length, 0);
+  await socket.message(timedPcm(0, 1, {channels: 2}));
+  assert.equal(calls, 6);
+  assert.equal(h.contexts[0].nodes.length, 1);
+});

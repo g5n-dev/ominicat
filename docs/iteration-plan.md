@@ -799,6 +799,10 @@ Java 17 coverage and SBOM passed 936 tests and 512 stress seeds. Java 21 passed 
 
 [Timed playback](performance-audit.md#initial-playback-lead-for-timed-turns) traded a fixed 8 ms of initial lead for fewer scheduling gaps in paced local trials. Turns with a gap changed from 10/12 to 2/12. See the planned starts and completion times alongside this result. The browser checks cover the 15 s boundary, interruption, suspended contexts, unpositioned input and already queued turns. All 104 Node checks and the Chromium playback, interrupt, capture and paired-send checks passed. Java 17 coverage and SBOM verification ran 936 tests. Java 21 ran 114 targeted checks.
 
+## Decoding PCM for Studio playback
+
+The [playback decoder](performance-audit.md#decoding-pcm-for-studio-playback) retains decoded parts within the existing bounds and writes each sample once. Paired Chromium trials measured 2.27× for one 20 ms packet and 2.24× for a five-second burst. With native decoding hidden, the same cases measured 1.44× and 1.34×. The full paced trial showed little start time difference. The previous version failed two checks for native decoding. All 107 Node tests and the browser playback, capture, interrupt and send checks passed. Java 17 coverage and SBOM verification passed 936 tests and 512 stress seeds. Java 21 passed 114 targeted checks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics
