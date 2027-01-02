@@ -15,7 +15,7 @@ def main():
         for finish in ('upload', 'playing'):
             # Deliver the final five seconds in a burst so the socket can
             # drain while almost all of that audio remains in Web Audio.
-            result = exercise(args.browser, ROOT, chunks, paced=False, finish=finish)
+            result = exercise(args.browser, ROOT, chunks, pacing='burst', published=True, finish=finish)
             print(json.dumps(dict(chunks=chunks, finish=finish, **result)), flush=True)
 
 

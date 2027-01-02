@@ -100,6 +100,19 @@ python3 scripts/paired_transport.py reports/local/streaming-example.json --colle
 python3 scripts/paired_transport.py reports/performance-audit/streaming-example-2027-01-02/paired.json
 ```
 
+## 从停止录音到播放
+
+`examples` 浏览器场景固定同一构建的服务端，分别计时两份 YAML。`held` 对照让计时轮的 PCM 先等五秒再一次发送。全程使用相同浏览器和机器。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+PYTHONPATH=scripts python3 -m unittest test_paired_studio_voice
+python3 scripts/paired_studio_voice.py reports/local/voice-examples.json --profile examples --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/local/voice-held.json --profile held --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/browser.json
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/held.json
+```
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。

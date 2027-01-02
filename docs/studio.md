@@ -59,6 +59,10 @@ Studio tracks up to 64 unanswered correlated requests. One timer follows the old
 
 Runtime counters cover all connections, while the local frame stream describes this browser. The runtime snapshot is a collection of concurrent aggregate gauges, not an atomic checkpoint. HTTP observation requests themselves count as TCP connections. Zero pending output is not by itself proof that every session has drained; admission and pipeline-worker gauges remain relevant.
 
+### Playing interactive voice
+
+Start the server with the [interactive voice configuration](configuration.md#interactive-voice) to let Studio play earlier chunks while later PCM is still arriving. Use the normal recording controls. Studio submits one utterance when you stop recording. Playback can start once synthesis has delivered a complete chunk. The audio service must send PCM progressively for this to help. See the [browser measurements](performance-audit.md#from-recording-stop-to-playback) for scheduled starts and observed gaps.
+
 ## Resource meanings
 
 | View | Meaning |

@@ -10,10 +10,12 @@ import time
 from studio_browser import run
 
 WARMUP, SAMPLES = 2, 2
+STREAMING = 'config/voice-streaming.yaml'
 
 
-def fixture(root, port, chunks):
-    text = (root / 'config/voice.yaml').read_text()
+def fixture(root, port, chunks, published=False):
+    config = STREAMING if published and chunks else 'config/voice.yaml'
+    text = (root / config).read_text()
     if (text.count('apiKeyEnv: OPENAI_API_KEY') != 3 or 'baseUrl:' in text or 'tokenEnv:' in text
             or re.findall(r'^  - type: (.+)$', text, re.M) != [
                 'openai-transcribe', 'transcript-gate', 'prompt-template', 'openai-chat', 'openai-speech']):
@@ -25,12 +27,23 @@ def fixture(root, port, chunks):
     text = re.sub(r'^      model: .+$', '      model: synthetic', text, flags=re.M)
     if text.count('model: synthetic') != 3:
         raise ValueError('synthetic models required')
-    if chunks:
+    if published:
+        expected = ['64', '64', '320'] if chunks else []
+        if (re.findall(r'^      providerQueueCapacity: "(\d+)"$', text, re.M) != expected
+                or text.count('\n      providerQueueTimeoutMillis: "30000"') != len(expected)
+                or text.count('\n      contentIdleTimeoutMillis: "10000"') != int(chunks)
+                or text.count('\n      contentIdleTimeoutMillis: "12000"') != int(chunks)
+                or text.count('\n      pcmChunkMillis: "20"') != int(chunks)
+                or 'firstSpeechDelimiter:' in text):
+            raise ValueError('unexpected voice provider settings')
+    elif chunks:
         text = text.replace('voice: alloy', 'voice: alloy\n      pcmChunkMillis: "20"')
     return text
 
 
-def exercise(browser, root, chunks, paced, finish=None):
+def exercise(browser, root, chunks, pacing, *, published=False, finish=None):
+    if pacing not in ('paced', 'burst', 'held'):
+        raise ValueError('unknown PCM delivery')
     uploads, requests = [], []
     audio = [b''.join(struct.pack('<h', ((i * 37 + turn * 41) % 509) - 254)
                       for i in range(2400 if turn < WARMUP else 120000)) for turn in range(WARMUP + SAMPLES)]
@@ -78,7 +91,9 @@ def exercise(browser, root, chunks, paced, finish=None):
             self.send_header('Content-Type', mime)
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
-            if index != 2 or turn < WARMUP or not paced:
+            if index == 2 and turn >= WARMUP and pacing == 'held':
+                time.sleep(len(data) / 48000)
+            if index != 2 or turn < WARMUP or pacing != 'paced':
                 self.wfile.write(data)
                 return
             start = time.monotonic()
@@ -90,7 +105,7 @@ def exercise(browser, root, chunks, paced, finish=None):
             pass
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Provider) as peer:
-        config = fixture(root, peer.server_port, chunks)
+        config = fixture(root, peer.server_port, chunks, published)
         thread = Thread(target=peer.serve_forever, daemon=True)
         thread.start()
         try:
