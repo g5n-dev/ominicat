@@ -4905,6 +4905,43 @@ python3 scripts/paired_workload.py reports/local/timeout-phases.json --base repo
 python3 scripts/paired_workload.py reports/performance-audit/timeout-phases-2027-01-02/paired.json
 ```
 
+## One alarm per provider queue
+
+With one synthesis worker held, 512 pending frames used 512 scheduled tasks. `SharedAlarmTest` checks there is now just one. Each frame still owns its original monotonic deadline. Starting the first frame allows an early wakeup to recheck the next deadline. An interrupt cancels the last alarm, the old callback cannot own a replacement queue and the worker checks the time again on entry. A staggered test keeps the second frame waiting across the original wakeup and checks that it cannot start or expire early.
+
+`QueueAlarmProbe` discovers the actual speech plugin and passes through transcripts with no HTTP or model. One operation submits a batch to its serial worker and verifies frame identity, callback order and completion. For `live` the worker can process frames immediately. For `held` one extra output waits while the measured backlog builds. `disabled` does the same without scheduling deadlines. Otherwise the wait limit is 5000 ms. Capacity is 1024. Time and allocation are per batch, including probes and synchronization. Iteration six with worker teardown is archived separately. The separate timeout check uses loopback peers and `config/voice-streaming.yaml`.
+
+Baseline `6ceb1ba` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/queue-alarms-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `live-1` | 8944.86 [8678.64–9617.94] | 8888.59 [8721.02–9437.12] | 1.01× [0.97–1.04] | 536.50 → 528.54 |
+| `live-16` | 10957.68 [10827.53–11200.77] | 9321.29 [9170.10–9526.13] | 1.18× [1.16–1.19] | 5108.62 → 3168.46 |
+| `live-256` | 91321.88 [88526.97–94930.08] | 51962.48 [50963.81–54240.59] | 1.76× [1.73–1.80] | 79236.63 → 45436.94 |
+| `live-1024` | 339364.10 [336297.53–345137.98] | 245123.09 [232839.96–265642.47] | 1.39× [1.33–1.44] | 315506.57 → 181155.33 |
+| `held-1` | 18105.86 [17297.26–19750.68] | 17898.30 [17611.71–18650.43] | 1.01× [0.97–1.06] | 1096.94 → 1080.99 |
+| `held-16` | 19793.76 [19464.66–20754.62] | 18663.21 [18521.45–18699.17] | 1.06× [1.04–1.09] | 5657.77 → 3720.49 |
+| `held-256` | 59739.40 [57883.66–61906.31] | 39274.49 [38577.68–40095.16] | 1.52× [1.51–1.53] | 78642.35 → 45960.71 |
+| `held-1024` | 190108.94 [186778.55–196462.18] | 106224.30 [105477.61–106995.72] | 1.79× [1.77–1.82] | 312123.28 → 181130.37 |
+| `disabled-256` | 24655.68 [24541.88–24816.20] | 24644.51 [24532.35–24781.20] | 1.00× [1.00–1.01] | 37432.26 → 37432.26 |
+
+For a free worker, 1 and 1024 frames measured 1.01× [0.97–1.04] and 1.39× [1.33–1.44]. For a held worker with 16 and 1024 frames pending the ratios were 1.06× [1.04–1.09] and 1.79× [1.77–1.82]. Allocation for the latter was 305 → 177 KiB/op. With wait timeouts disabled the 256-frame control measured 1.00× [1.00–1.01]. The deployed streaming example closed after 22105 ms when chat stalled after three deltas and 30017 ms when the second boundary waited behind continuing PCM. Both reported the expected timeout phase and admitted a new session on the same slot. A four-session test holds ASR, chat and two speech responses open. Three clients interrupt and send replacements before reading their acknowledgements. Only the fourth session times out. A fifth connection reuses its slot while all four HTTP handlers are still open. The test verifies isolated prompts, PCM positions and a single queue timeout through the metrics endpoint on Java 17, 21 and 25.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `held-1024` | A | `ScheduledThreadPoolExecutor$DelayedWorkQueue.siftDown` (92) | `Executors$RunnableAdapter` | 27 | 32.93 |
+| `held-1024` | B | `LockSupport.unpark` (18) | `QueueAlarmProbe$Batch$Call` | 28 | 33.68 |
+
+```sh
+git worktree add --detach reports/local/queue-alarms-base 6ceb1ba4f1cd70fcd2b79db8ef6fa52e32b4d8fa
+(cd reports/local/queue-alarms-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/queue-alarms.json --base reports/local/queue-alarms-base --collect queue-alarms
+python3 scripts/paired_workload.py reports/performance-audit/queue-alarms-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

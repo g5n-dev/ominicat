@@ -62,7 +62,7 @@ options:
   pcmChunkMillis: "20"
 ```
 
-The clock starts at dispatch to the provider queue and stops when that worker takes the frame. Input waiting in the session FIFO is outside this budget. The active request keeps its separate HTTP timeouts. Additional frames, response bytes and heartbeats cannot extend an existing wait. A queued boundary can time out while the previous request still produces audio. Choose a budget above the longest backlog you intend to drain, including the duration of earlier spoken replies. Expiry fails the session and closes a live WebSocket with `1011`. Interrupt cancels previous waits and each new frame gets a fresh budget. `config/voice.yaml` and `deploy/voice-assistant/runtime.yaml` leave queues and wait deadlines off.
+The clock starts at dispatch to the provider queue and stops when that worker takes the frame. Input waiting in the session FIFO is outside this budget. The active request keeps its separate HTTP timeouts. Additional frames, response bytes and heartbeats cannot extend an existing wait. A queued boundary can time out while the previous request still produces audio. Choose a budget above the longest backlog you intend to drain, including the duration of earlier spoken replies. Expiry fails the session and closes a live WebSocket with `1011`. Interrupt cancels previous waits and each new frame gets a fresh budget. Each stage [shares one alarm](../docs/performance-audit.md#one-alarm-per-provider-queue) across pending frames. A delayed wakeup cannot authorize a late start. `config/voice.yaml` and `deploy/voice-assistant/runtime.yaml` leave queues and wait deadlines off.
 
 ## Separate audio streams
 
