@@ -3,7 +3,6 @@ package io.ominicat.providers;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
-import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 import java.util.List;
@@ -155,7 +154,7 @@ final class PublisherInputStream extends InputStream implements Flow.Subscriber<
             finally { Thread.currentThread().interrupt(); }
         }
         if (bodyExpired) throw abort(deadline.timeoutFailure());
-        throw abort(new HttpTimeoutException("provider response body idle timeout"));
+        throw abort(ProviderTimeout.idle());
     }
 
     // A null target is the single-byte read, including unsigned conversion.

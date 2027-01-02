@@ -4869,6 +4869,42 @@ python3 scripts/paired_transport.py reports/local/streaming-example.json --colle
 python3 scripts/paired_transport.py reports/performance-audit/streaming-example-2027-01-02/paired.json
 ```
 
+## Distinguishing provider timeouts
+
+When the hard deadline closed a subscription between reads, a later read only reported a closed stream. `TimerRaceTest` waits for the real timer and checks the original reason, including an earlier chat content limit. A normal close stays distinct. The first failure to close the session increments the failure counter once and can contribute to either the WebSocket or the provider timeout family. Synthetic peers verify all five provider phases and reconnect on one slot. An HTTP `504`, a manual interrupt and an unrelated exception with the same text do not qualify.
+
+The table measures the successful path. `ProviderDeadlineProbe` checks chat deltas, PCM and boundaries over loopback HTTP, with a 5 s content budget on chat and a 5 s read budget in the idle cases. It includes the synthetic HTTP peer and excludes WebSocket, metrics scraping and real models. The sixth iteration with teardown is archived separately.
+
+Baseline `e8d929e` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/timeout-phases-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 128480.22 [123667.07–133555.22] | 128745.39 [126450.52–136233.79] | 1.00× [0.97–1.02] | 80723.64 → 80937.98 |
+| `chat-128` | 174343.49 [172118.58–175377.76] | 175116.07 [170345.79–180594.15] | 1.00× [0.98–1.02] | 191505.52 → 191341.05 |
+| `chat-128-idle` | 179486.40 [175250.95–194267.57] | 177409.52 [172745.96–191743.24] | 1.01× [0.97–1.06] | 191361.69 → 191319.51 |
+| `chat-128-comments` | 222771.79 [217374.36–228073.14] | 220981.65 [216708.92–223441.39] | 1.01× [1.00–1.02] | 292691.38 → 292618.93 |
+| `chat-1024` | 573572.25 [562708.94–580829.70] | 591050.16 [571821.21–670861.07] | 0.97× [0.92–1.00] | 979888.32 → 980204.52 |
+| `speech-640` | 126249.70 [121554.81–129535.66] | 127173.13 [123623.03–131772.68] | 0.99× [0.97–1.02] | 51004.01 → 51156.77 |
+| `speech-48000` | 138289.87 [134972.05–140126.22] | 140551.39 [135296.33–144107.72] | 0.98× [0.98–0.98] | 194255.97 → 194313.65 |
+| `speech-48000-idle` | 140087.24 [136993.09–148091.68] | 138809.38 [135757.22–143380.00] | 1.01× [0.99–1.04] | 194045.31 → 194042.56 |
+
+With 1, 128 and 1024 deltas the ratios were 1.00× [0.97–1.02], 1.00× [0.98–1.02] and 0.97× [0.92–1.00]. Adding a heartbeat and an empty delta before each of 128 real deltas measured 1.01× [1.00–1.02], allocating 286 → 286 KiB/op. Speech at 640 bytes and at 48000 bytes with the idle clock measured 0.99× [0.97–1.02] and 1.01× [0.99–1.04]. The largest increase in mean time was 3.0% for `chat-1024`.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `chat-128-comments` | A | `UTF_8$Decoder.decodeArrayLoop` (9) | `JsonReadContext` | 20 | 40.56 |
+| `chat-128-comments` | B | `UTF_8$Decoder.decodeArrayLoop` (8) | `JsonReadContext` | 20 | 40.30 |
+
+```sh
+git worktree add --detach reports/local/timeout-phases-base e8d929ea7cd44e671e58d6c93b6aebb01ef8a177
+(cd reports/local/timeout-phases-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/timeout-phases.json --base reports/local/timeout-phases-base --collect timeout-phases
+python3 scripts/paired_workload.py reports/performance-audit/timeout-phases-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -170,7 +170,7 @@ class VoiceRecoveryTest {
                     verifyReplacement(second, true, 0);
                 }
                 awaitEmpty(server);
-                TimeoutMetrics.assertTotals(server, 1);
+                TimeoutMetrics.assertProviders(server, 1, "body_idle");
                 peer.verifyRequests();
             }
         }
@@ -186,6 +186,7 @@ class VoiceRecoveryTest {
             expect(socket, INTERRUPT);
             verifyReplacement(socket, chunks, HEAD.length / 2);
             awaitEmpty(server);
+            TimeoutMetrics.assertTotals(server, 0);
             peer.verifyRequests();
         }
     }
@@ -221,7 +222,7 @@ class VoiceRecoveryTest {
                 verifyReplacement(second, true, 0);
             }
             awaitEmpty(server);
-            TimeoutMetrics.assertTotals(server, 1);
+            TimeoutMetrics.assertProviders(server, 1, "queue");
             peer.verifyRequests();
         }
     }
@@ -249,7 +250,7 @@ class VoiceRecoveryTest {
             }
             awaitEmpty(server);
             // A provider stalled. No WebSocket timer fired on either connection.
-            TimeoutMetrics.assertTotals(server, 1);
+            TimeoutMetrics.assertProviders(server, 1, "body_idle");
             peer.verifyRequests();
         }
     }

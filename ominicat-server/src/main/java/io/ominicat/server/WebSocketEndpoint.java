@@ -147,7 +147,7 @@ final class WebSocketEndpoint {
                 activity.record("session_settled", outcome);
             }
             if (terminating.get()) return;
-            if (failure != null) failPipeline(initialized ? "Processor failed" : "Pipeline initialization failed");
+            if (failure != null) failPipeline(failure);
             else terminate(1000, "Pipeline complete");
         }
 
@@ -375,7 +375,10 @@ final class WebSocketEndpoint {
             terminate(1013, "Output capacity reached");
         }
 
-        private void failPipeline(String reason) { failConnection(1011, reason); }
+        private void failPipeline(Throwable failure) {
+            String reason = initialized ? "Processor failed" : "Pipeline initialization failed";
+            if (beginClose(new CloseWebSocketFrame(1011, reason))) metrics.pipelineFailed(failure);
+        }
 
         private void failConnection(int status, String reason) {
             // Completion and deadlines may race. Only the winning close is counted.

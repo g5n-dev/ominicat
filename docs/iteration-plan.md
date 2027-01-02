@@ -763,6 +763,12 @@ With [ordered speech](performance-audit.md#processing-the-next-utterance-during-
 
 Added an optional interactive voice example and exercised backlog, interrupt, timeout and recovery over a real socket. The [configuration comparison](performance-audit.md#choosing-a-voice-example) measures 5022.31 → 37.00 ms to first PCM during a five-second stream and 5025.42 → 42.56 ms to receipt of the second upload. Budget for the extra CPU and outstanding frames. Timing a browser and a provider that withholds PCM remain separate checks. Java 17 coverage and SBOM passed 917 tests with 512 stress seeds. Java 21 passed 156 targeted tests.
 
+## Distinguishing provider timeouts
+
+[Distinguishing provider timeouts](performance-audit.md#distinguishing-provider-timeouts) preserves the earlier expiry even when the fixed body timer has already closed the stream. The public scrape separates five transport phases from five provider phases without inspecting text. Across 96 JMH forks, 128 chat deltas with comments measured 1.01× [1.00–1.02] on successful calls. The largest increase in mean time was 3.0% for `chat-1024`.
+
+Java 17 coverage and SBOM passed 921 tests with 512 stress seeds. Java 21 passed 138 targeted tests, including interrupted requests, ordinary close, status codes, stalled peers and readmission.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

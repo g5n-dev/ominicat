@@ -1,19 +1,14 @@
 package io.ominicat.server;
 
+import io.ominicat.providers.ProviderTimeout;
 import java.util.EnumMap;
+import java.util.Locale;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.LongAdder;
 
 /** Process-local totals for one listener. No peer IDs, failure messages or per-session history. */
 final class ServerMetrics {
-    enum Timeout {
-        INITIALIZATION("initialization"), IDLE("idle"), RESET("reset"), DRAIN("drain"), WRITE("write");
-
-        private final String sample;
-
-        Timeout(String phase) {
-            sample = "ominicat_websocket_timeouts_total{phase=\"" + phase + "\"} ";
-        }
-    }
+    enum Timeout { INITIALIZATION, IDLE, RESET, DRAIN, WRITE }
 
     private final LongAdder sessions = new LongAdder();
     private final LongAdder framesIn = new LongAdder();
@@ -21,16 +16,35 @@ final class ServerMetrics {
     private final LongAdder rejected = new LongAdder();
     private final LongAdder failures = new LongAdder();
     private final LongAdder bytesOut = new LongAdder();
-    private final EnumMap<Timeout, LongAdder> timeouts = new EnumMap<>(Timeout.class);
+    private final EnumMap<Timeout, Phase> timeouts = phases(Timeout.class, "websocket");
+    private final EnumMap<ProviderTimeout, Phase> providerTimeouts = phases(ProviderTimeout.class, "provider");
 
-    ServerMetrics() {
-        for (Timeout phase : Timeout.values()) timeouts.put(phase, new LongAdder());
+    /** Each metric label comes from a finite enum and is rendered once per listener. */
+    private record Phase(String label, LongAdder count) {
+        void appendTo(StringBuilder text) { text.append(label).append(count.sum()).append('\n'); }
+    }
+
+    private static <P extends Enum<P>> EnumMap<P, Phase> phases(Class<P> type, String family) {
+        var series = new EnumMap<P, Phase>(type);
+        String prefix = "ominicat_" + family + "_timeouts_total{phase=\"";
+        for (P phase : type.getEnumConstants()) {
+            String label = prefix + phase.name().toLowerCase(Locale.ROOT) + "\"} ";
+            series.put(phase, new Phase(label, new LongAdder()));
+        }
+        return series;
     }
 
     void opened() { sessions.increment(); }
     void received() { framesIn.increment(); }
     void rejected() { rejected.increment(); }
     void failed() { failures.increment(); }
+
+    /** The completion copy wraps an exceptional result exactly once. Ignore nested and suppressed failures. */
+    void pipelineFailed(Throwable failure) {
+        failed();
+        Throwable direct = failure.getClass() == CompletionException.class ? failure.getCause() : failure;
+        ProviderTimeout.from(direct).ifPresent(phase -> providerTimeouts.get(phase).count().increment());
+    }
 
     void submitted(int size) {
         framesOut.increment();
@@ -40,7 +54,7 @@ final class ServerMetrics {
     /** Only the close that won termination reports a timeout. */
     void timedOut(Timeout phase) {
         failed();
-        timeouts.get(phase).increment();
+        timeouts.get(phase).count().increment();
     }
 
     RuntimeSnapshot.Counters snapshot() {
@@ -49,7 +63,7 @@ final class ServerMetrics {
     }
 
     String prometheus(OminiCatServer.Resources resources) {
-        StringBuilder text = new StringBuilder(1280);
+        StringBuilder text = new StringBuilder(2048);
         text.append("# HELP ominicat_active_sessions Current WebSocket sessions.\n");
         sample(text, "active_sessions", "gauge", resources.activeSessions());
         sample(text, "sessions_total", "counter", sessions.sum());
@@ -64,7 +78,10 @@ final class ServerMetrics {
         sample(text, "bytes_out_total", "counter", bytesOut.sum());
         text.append("# HELP ominicat_websocket_timeouts_total WebSocket sessions closed by a transport timeout.\n")
                 .append("# TYPE ominicat_websocket_timeouts_total counter\n");
-        timeouts.forEach((phase, count) -> text.append(phase.sample).append(count.sum()).append('\n'));
+        timeouts.forEach((phase, series) -> series.appendTo(text));
+        text.append("# HELP ominicat_provider_timeouts_total Sessions closed by a bundled HTTP provider timeout.\n")
+                .append("# TYPE ominicat_provider_timeouts_total counter\n");
+        providerTimeouts.forEach((phase, series) -> series.appendTo(text));
         return text.toString();
     }
 

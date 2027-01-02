@@ -2,7 +2,6 @@ package io.ominicat.providers;
 
 import io.ominicat.core.AsyncEmitter;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Race the start of one queued frame against its own monotonic deadline. */
@@ -36,6 +35,6 @@ final class QueueDeadline {
     }
 
     private void expire() {
-        output.fail(new TimeoutException("provider queue wait timed out"));
+        output.fail(ProviderTimeout.queue());
     }
 }
