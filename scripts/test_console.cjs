@@ -2353,3 +2353,51 @@ test('a suspended context cannot start playing after the socket has closed', asy
   resume.resolve(); await settle();
   assert.equal(context.nodes.length, 0);
 });
+
+test('PCM scheduling precedes the log layout read and a rejected frame remains visible', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const socket = await connect(h);
+  const feed = h.element('feed'), starts = [];
+  Object.defineProperty(feed, 'scrollHeight', {get() {
+    starts.push(h.contexts.at(-1)?.nodes.filter(n => n.started).length || 0);
+    return this.children.length * 24;
+  }});
+  await playChunk(socket);
+  assert.ok(starts.length > 0);
+  assert.equal(starts[0], 1, 'layout preceded scheduling');
+  assert.match(feed.lastChild.textContent, /audio/);
+  const count = feed.children.length;
+  await socket.message({type: 'audio', data: 'AQ==', sampleRate: 24000, channels: 1});
+  assert.equal(feed.children.length, count + 2);
+  assert.match(feed.children[count].textContent, /audio/);
+  assert.match(feed.lastChild.textContent, /采样边界/);
+  assert.equal(h.contexts[0].nodes.length, 1);
+});
+
+test('both recent event lists retain unchanged rows in order and retire the sixth', async t => {
+  const h = await harness(); t.after(() => h.dispose());
+  const lists = ['node-recent', 'overview-recent'].map(h.element);
+  const initial = lists.map(list => list.textContent);
+  const socket = await connect(h);
+  const entry = i => socket.message({type: 'text', text: 'message-' + i});
+  for (let i = 0; i < 5; i++) await entry(i);
+  const prior = lists.map(list => [...list.children]);
+  await entry(5);
+  lists.forEach((list, n) => {
+    assert.equal(list.children.length, 5);
+    for (let i = 0; i < 5; i++) {
+      assert.ok(list.children[i].textContent.includes('message-' + (5 - i)));
+      if (i) assert.ok(list.children[i] === prior[n][i - 1], 'stable recent row');
+    }
+  });
+  await h.element('clear').click();
+  for (const [i, list] of lists.entries()) {
+    assert.equal(list.textContent, '尚无客户端事件');
+    assert.equal(initial[i], list.textContent);
+  }
+  await entry(6);
+  for (const list of lists) {
+    assert.equal(list.children.length, 1);
+    assert.ok(list.firstChild.textContent.includes('message-6'));
+  }
+});

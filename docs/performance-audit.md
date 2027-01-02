@@ -5042,6 +5042,42 @@ python3 scripts/paired_workload.py reports/performance-audit/event-window-2027-0
 python3 scripts/paired_workload.py reports/performance-audit/event-window-http-2027-01-02/paired.json
 ```
 
+## Studio voice through the browser
+
+This measures the page, Java server and three synthetic HTTP endpoints together. The driver supplies a constant signal to `getUserMedia` and presses the record button. Native audio capture runs for about 240 ms after the level rises. Time starts on the stop click. Check that the microphone track stops, that the uploaded mono PCM matches the 16 kHz WAV, and that the prompt includes prior turns. Two SSE text deltas drive a single speech request. For each measured reply the peer sends 960 bytes every 20 ms for five seconds. Check both turn boundaries, positions for chunked audio, all 120,000 samples in scheduled 24 kHz buffers, ended events and close code `1000`.
+
+A and B use `4499498`. A uses whole responses. B enables `pcmChunkMillis: "20"`. C keeps that setting and schedules audio before the log can force layout. It also updates the two most recent event lists without rebuilding their existing rows. Each run reads the five stages from `config/voice.yaml` with ephemeral loopback addresses, synthetic models and empty credentials. The driver is identical in temporary page overlays. The [record](../reports/performance-audit/studio-voice-2027-01-02/browser.json) contains timings, counts and SHA-256 hashes of both JARs, code and fixture. It excludes audio content.
+
+On Apple M2 Pro, macOS 26.3 arm64, Google Chrome 159.0.8154.113 and Homebrew Java 17.0.21.1 with a 512 MiB fixed heap, run 18 fresh browser and server pairs in ABC CBA, BCA ACB, CAB BAC order. Warm up with two 100 ms replies sent immediately, then time two turns per process. Each cell shows the mean and range of six process means, in ms except for the last row. Ratios below use three paired blocks. These are browser clock observations. The output is muted. Neither audibility, browser allocation, network jitter nor external inference is measured.
+
+| Observation | A | B | C |
+| --- | ---: | ---: | ---: |
+| Turn submitted | 1.47 [0.95–1.70] | 0.99 [0.60–1.30] | 1.04 [0.70–1.45] |
+| First text | 13.57 [10.45–15.35] | 13.45 [9.40–17.55] | 13.14 [9.15–18.20] |
+| First audio message | 5027.88 [5024.75–5030.90] | 40.25 [38.05–41.60] | 41.44 [37.05–45.40] |
+| First source scheduled | 5035.91 [5033.05–5038.40] | 48.37 [43.90–50.65] | 41.60 [37.20–45.55] |
+| Audio arrival to scheduling | 8.03 [7.15–9.90] | 8.12 [2.35–12.60] | 0.16 [0.10–0.20] |
+| Planned start | 5035.91 [5033.05–5038.40] | 48.37 [43.90–50.65] | 41.60 [37.20–45.55] |
+| Second boundary arrived | 5043.78 [5039.35–5047.10] | 5037.69 [5031.35–5050.10] | 5045.32 [5035.80–5053.95] |
+| Second boundary handled | 5044.52 [5040.10–5047.80] | 5038.60 [5032.25–5051.25] | 5046.17 [5036.75–5054.90] |
+| Log tail verified on next frame | 5046.61 [5040.65–5052.60] | 5039.27 [5032.95–5052.00] | 5046.79 [5037.40–5055.50] |
+| Final ended event | 10035.78 [10032.70–10038.70] | 5060.16 [5057.10–5067.25] | 5049.51 [5043.15–5056.75] |
+| Sum of gaps in requested times | 0.00 [0.00–0.00] | 12.44 [8.67–18.67] | 4.78 [2.00–8.00] |
+| Log height reads | 7.00 [7.00–7.00] | 256.00 [256.00–256.00] | 256.00 [256.00–256.00] |
+
+For first scheduling, A/B is 104.29 [100.55–110.32]× and A/C is 121.08 [118.92–122.59]×. For the final ended event A/C is 1.99 [1.99–1.99]×. These comparisons overlap. The change to the page itself is B to C. The arrival-to-scheduling interval includes the probe reading the frame. The last log observation verifies the scroll position inside a rendering callback, before paint. Requested gaps come from the audio clock and cannot establish acoustic dropouts.
+
+Holding 20 ms delivery constant, the interval from first audio arrival to scheduling fell from 8.12 to 0.16 ms. C preserves existing rows in each recent list and schedules PCM before updating either list. It still reads the timeline height 256 times per measured turn. Requested gaps decreased from 12.44 to 4.78 ms on average, leaving two questions for separate trials. How much layout work can be deferred to a visible frame, and how much scheduling lead is useful before the first sample?
+
+```sh
+git worktree add --detach reports/local/browser-voice-base 449949883e704b7ac61b81951b82f2687b91c9ca
+(cd reports/local/browser-voice-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/paired_studio_voice.py reports/local/studio-voice.json --base reports/local/browser-voice-base --browser /path/to/chromium
+python3 scripts/paired_studio_voice.py reports/performance-audit/studio-voice-2027-01-02/browser.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

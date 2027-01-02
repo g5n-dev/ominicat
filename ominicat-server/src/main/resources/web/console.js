@@ -3,7 +3,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const SVG = 'http://www.w3.org/2000/svg';
-  const LIMIT = { logs: 80, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
+  const LIMIT = { logs: 80, recent: 5, preview: 800, pending: 64, pendingMs: 60000, samples: 60,
     particles: 32, frameBytes: 1048576, outgoingBytes: 2097152, imageBytes: 600000,
     playbackSeconds: 15, playbackSources: 32, playbackParts: 100, playbackGraceMs: 1000,
     captureSeconds: 15, captureBlock: 4096, mediaSetupMs: 30000, handshakeMs: 15000, interruptAckMs: 15000,
@@ -18,7 +18,7 @@
     recording: null, pendingCapture: null, imageOperation: null,
     sound: true, sequence: 0, disposed: false,
     bargeInLoud: 0, bargeInAt: null, bargeInDisabled: false,
-    view: null, recent: [] };
+    view: null };
   const scene = { nodes: [], edges: [], ambient: [], particles: [], tokens: [], selected: 'current-pipeline',
     zoom: 1, panX: 0, panY: 0, width: 1280, height: 650, raf: 0, renderedAt: 0 };
   const activity = { streamId: null, cursor: 0, latest: 0, tasks: new Map(), origins: new Map(),
@@ -60,18 +60,17 @@
     toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3600);
     text('statusbar-message', short(message, 180));
   }
+  const recentLists = [$('node-recent'), $('overview-recent')];
   function log(direction, type, body, kind = '') {
     $('empty')?.remove();
-    const row = element('div', 'event ' + kind);
-    row.append(element('time', '', time()), element('span', 'direction', direction),
+    const row = element('div', 'event ' + kind), at = time();
+    row.append(element('time', '', at), element('span', 'direction', direction),
       element('span', 'event-type', short(type, 48)), element('span', 'event-body', short(body)));
     $('feed').append(row);
     while ($('feed').children.length > LIMIT.logs) $('feed').firstChild.remove();
     $('feed').scrollTop = $('feed').scrollHeight;
     text('count', $('feed').children.length);
-    state.recent.push({ direction, type: short(type, 48), body: short(body, 180), at: time() });
-    if (state.recent.length > 12) state.recent.shift();
-    renderRecent();
+    prependRecent(at, direction, short(type, 48), short(body, 180));
   }
   function metric(id, value, unit) {
     const node = $(id); node.replaceChildren(document.createTextNode(String(value) + ' '), element('small', '', unit));
@@ -796,9 +795,14 @@
           const elapsed = state.pending.reply(wire.correlationId);
           if (elapsed !== null) state.lastRtt = elapsed;
         }
-        log('RX ↓', frame.type, preview(frame), frame.type === 'error' || frame.type === 'failure' ? 'err' : 'out');
-        if (frame.type === 'audio') playAudio(frame);
-        if (frame.type === 'turn_end' || frame.type === 'end') playback.boundary();
+        // Playback uses the audio clock. Updating the visible log can force
+        // layout and must not hold the next PCM buffer behind that work.
+        try {
+          if (frame.type === 'audio') playAudio(frame);
+          if (frame.type === 'turn_end' || frame.type === 'end') playback.boundary();
+        } finally {
+          log('RX ↓', frame.type, preview(frame), frame.type === 'error' || frame.type === 'failure' ? 'err' : 'out');
+        }
         pulse('received'); clientMetrics();
       } catch (error) { log('LOCAL', 'client', short(error.message, 180), 'err'); }
     };
@@ -1080,16 +1084,17 @@
     for (const stage of runtime.pipeline.stages) lines.push('  - type: ' + JSON.stringify(stage.type), '    options: {} # 按处理器要求补齐，未从服务端复制');
     return lines.join('\n') + '\n';
   }
-  function renderRecent() {
-    for (const id of ['node-recent', 'overview-recent']) {
-      $(id).replaceChildren();
-      if (!state.recent.length) { $(id).append(element('p', '', '尚无客户端事件')); continue; }
-      for (const item of state.recent.slice(-5).reverse()) {
-        const row = element('div', 'recent-event');
-        row.append(element('small', 'mono', item.at + ' · ' + item.direction + ' · ' + item.type), element('p', '', item.body));
-        $(id).append(row);
-      }
+  function prependRecent(at, direction, type, body) {
+    for (const list of recentLists) {
+      if (!list.children[0]?.classList.contains('recent-event')) list.replaceChildren();
+      const row = element('div', 'recent-event');
+      row.append(element('small', 'mono', at + ' · ' + direction + ' · ' + type), element('p', '', body));
+      list.prepend(row);
+      list.children[LIMIT.recent]?.remove();
     }
+  }
+  function clearRecent() {
+    for (const list of recentLists) list.replaceChildren(element('p', '', '尚无客户端事件'));
   }
   function phaseLabel(phase) {
     return ({ingress_accepted:'入口已收下',ingress_rejected:'入口拒绝',enter:'进入调用',output:'观测到输出',
@@ -1673,7 +1678,6 @@
       : node.role === 'client' ? '这些数据来自当前浏览器的真实收发。离开调试会停止本地录音与播放；既有连接和服务端在途请求不会被自动重建或中断。'
       : node.role === 'processor' ? '类型与顺序来自运行配置；任务数来自可选活动记录。未提供节点 CPU、队列深度或健康状态。'
       : '来自 /api/runtime 的全运行时快照，不代表某个处理器的 CPU、耗时或健康状态。未提供的数据保持未知。');
-    renderRecent();
   }
   function layoutSceneEdges() {
     for (const edge of scene.edges) {
@@ -1856,7 +1860,7 @@
     $('barge-in').replaceChildren(document.createTextNode('自动打断：' + (state.bargeInDisabled ? '关闭' : '开启') + ' '), element('span', 'mono', 'ENERGY'));
     if (state.bargeInDisabled) log('LOCAL', 'barge-in', '自动打断已停用；手动中断仍可用。', 'system');
   };
-  $('clear').onclick = () => { $('feed').replaceChildren(); state.recent.length = 0; renderRecent(); text('count', '0'); toast('时间线与详情记录已清空，会话计数保持不变'); };
+  $('clear').onclick = () => { $('feed').replaceChildren(); clearRecent(); text('count', '0'); toast('时间线与详情记录已清空，会话计数保持不变'); };
   $('refresh-runtime').onclick = refreshSoon;
   $('token').onchange = () => {
     activityPoll.stop();
@@ -2029,5 +2033,5 @@
   window.addEventListener('pageshow', event => {
     if (event.persisted) { state.disposed = false; refreshSoon(); refreshActivity(); startScene(); }
   });
-  topology([]); buildScene(); applyView(location.hash === '#debug' ? 'debug' : 'overview'); setMotion(); controls(); refreshSoon();
+  clearRecent(); topology([]); buildScene(); applyView(location.hash === '#debug' ? 'debug' : 'overview'); setMotion(); controls(); refreshSoon();
 })();
