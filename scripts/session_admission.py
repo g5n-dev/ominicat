@@ -85,13 +85,42 @@ def collect(base, feature=17, *, cases=SCENARIOS, entry=ENTRY, columns=COLUMNS, 
     return report
 
 
-def summarize(data, feature=17, *, cases=SCENARIOS):
+def verify_setup(data, feature, *, entry, columns, cases):
     if (data['entry'], data['settings'], data['scenarios'], data['columns'], data['blocks'], data['forkOrder']) != (
-            ENTRY, settings(feature), cases, COLUMNS, 3, ORDER):
+            entry, settings(feature), cases, columns, 3, ORDER):
         raise ValueError('unexpected workload')
     if (not re.fullmatch('[0-9a-f]{40}', data['baseCommit']) or not data['host']['jvm']
             or not matches_runtime(data['host']['jvm'][0], feature)):
         raise ValueError('missing baseline or runtime')
+
+
+def paired_fingerprints(roots, probes, sources):
+    """Record a complete input set per side, including files introduced by the change."""
+    commit = subprocess.check_output(['git', '-C', roots['A'], 'rev-parse', 'HEAD'], text=True).strip()
+    return dict(baseCommit=commit, probeSha256=sha(PROBE), fixtures={p: sha(ROOT / p) for p in probes},
+                variants={side: dict(coreJarSha256=sha(root / CORE),
+                                     sources={p: sha(root / p) for p in sources[side]})
+                          for side, root in roots.items()})
+
+
+def verify_pair(data, probes, sources, changed):
+    if set(data['fixtures']) != set(probes) or set(data['variants']) != {'A', 'B'}:
+        raise ValueError('missing sources')
+    hashes = [data['probeSha256'], *data['fixtures'].values()]
+    for side, part in data['variants'].items():
+        if set(part['sources']) != set(sources[side]):
+            raise ValueError('missing runtime files')
+        hashes.extend([part['coreJarSha256'], *part['sources'].values()])
+    a, b = (data['variants'][side] for side in 'AB')
+    shared = set(sources['A']).intersection(sources['B'])
+    if ({p for p in shared if a['sources'][p] != b['sources'][p]} != changed
+            or a['coreJarSha256'] == b['coreJarSha256']
+            or any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in hashes)):
+        raise ValueError('unexpected kernel comparison')
+
+
+def summarize(data, feature=17, *, cases=SCENARIOS):
+    verify_setup(data, feature, entry=ENTRY, columns=COLUMNS, cases=cases)
     hashes = [data['probeSha256'], data['fixtureSourceSha256']]
     for side in 'AB':
         for key in ('PipelineSession.java', 'coreJarSha256'):

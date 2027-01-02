@@ -31,6 +31,8 @@ ARCHIVES = {
     'first-speech-off': 'first-speech-off-2027-01-02',
     'first-speech': 'first-speech-2027-01-02',
     'streaming-example': 'streaming-example-2027-01-02',
+    'callback-reset': 'callback-reset-2027-01-02',
+    'callback-base': 'callback-base-2027-01-02',
     'audio-turns': 'audio-turns-2027-01-02',
     'extra-turns': 'extra-turns-2027-01-02',
     'combined-turns': 'combined-turns-2027-01-02',

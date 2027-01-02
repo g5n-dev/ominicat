@@ -861,6 +861,12 @@ Java 17 passed 956 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 [Worker launch](performance-audit.md#releasing-the-worker-launch-arguments) releases the startup references held by terminated virtual threads. `SessionLaunchRetentionTest` checked both roots across 60 groups of 64. `EndpointRetentionTest` reproduced retention of a real closed handler on Java 21 before the fix. In 72 JVMs the change in caller allocation was under 3 B per open for both launch modes. Java 17 coverage and SBOM passed 967 tests with 512 stress seeds. Java 21 and 25 passed 204 and 204 focused checks.
 
+## Cancelling a generation of callbacks
+
+[Cancelling a generation of callbacks](performance-audit.md#cancelling-a-generation-of-callbacks) removes the per-handle walk from the interrupt caller. Ordered cleanup still runs before the worker can start replacement work. One million callbacks with actions yield incremental speedups of 598.94–671.06× for the interrupt caller and 3.02–3.28× for receipt of the next reply across Java 17, 21 and 25. Against `fbfa5b0` these ranges are 992.07–1030.91× and 7.40–7.76×. Completing the first non-tail action in the table can cost more, including FIFO completion. Measure the index allocation, the first hole and steady retirement separately.
+
+Java 17 coverage and SBOM passed 987 tests and 512 stress seeds. Java 21 and 25 passed 218 and 218 focused tests respectively. Each JDK also passed 32768 callback stress seeds and 33554432 operations. The first draft failed the nested order test. The corrected implementation also covers publication during concurrent completion, registration after invalidation, repeated interruption, slot reuse, release failures, retirement after GC and parked virtual workers with thread tracking disabled.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

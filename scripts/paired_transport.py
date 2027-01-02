@@ -365,6 +365,29 @@ WORKLOADS['combined-turns'] = dict(
     shared=[p for p in _SHORT['shared'] if p not in (TRANSPORT + 'InlineMedia.java', CORE + 'PipelineSession.java')],
     changed=[*_SHORT['changed'], TRANSPORT + 'InlineMedia.java', CORE + 'PipelineSession.java'],
     added=_SHORT['added'] + WORKLOADS['audio-socket']['added'])
+WORKLOADS['callback-reset'] = dict(
+    fixture='CallbackReset', warmup=1024, samples=4096,
+    helpers=['ominicat-server/src/test/java/io/ominicat/server/RawWebSocketClient.java'],
+    classes=['RawWebSocketClient.class', 'RawWebSocketClient$Message.class', 'CallbackReset$1.class'],
+    shared=[*[CORE + name + '.java' for name in ('Frame', 'Pipeline', 'WorkerThreads', 'SessionQueue',
+                                                 'AsyncEmitter', 'AsyncProcessor', 'spi/PluginRegistry')],
+            *[TRANSPORT + name + '.java' for name in ('WebSocketEndpoint', 'WebSocketWrites', 'SessionDeadline',
+                                                      'DeadlineStage', 'FrameCodec', 'InboundFrames', 'OutboundFrames',
+                                                      'PipelineAssembly', 'PlainText', 'ControlFrames')]],
+    changed=[CORE + 'PipelineSession.java'], added=[CORE + 'CancellationActions.java'],
+    cases=dict.fromkeys(('1-1', '256-1', '1024-1', '8192-1', '8193-1', '65536-1', '65536-256', '65536-0'), 2),
+    iterations={'8192-1': (256, 1024), '8193-1': (256, 1024),
+                '65536-1': (48, 192), '65536-256': (48, 192), '65536-0': (48, 192)})
+WORKLOADS['callback-base'] = dict(
+    WORKLOADS['callback-reset'], shared=[CORE + 'AsyncEmitter.java', CORE + 'AsyncProcessor.java'],
+    changed=[TRANSPORT + 'FrameCodec.java', *[CORE + name + '.java' for name in (
+        'Frame', 'Pipeline', 'PipelineSession', 'WorkerThreads', 'spi/PluginRegistry', 'spi/ProcessorFactory',
+        'EnvelopeProcessor', 'SynchronousSink')]],
+    added=[CORE + 'SessionQueue.java', CORE + 'CancellationActions.java', CORE + 'spi/ConcurrentProcessorFactory.java',
+           *[TRANSPORT + name + '.java' for name in ('WebSocketEndpoint', 'WebSocketWrites', 'SessionDeadline',
+                                                     'DeadlineStage', 'InboundFrames', 'OutboundFrames', 'WriteDeadline',
+                                                     'PipelineAssembly', 'PlainText', 'ControlFrames', 'ServerCapacity',
+                                                     'ServerMetrics')]])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 

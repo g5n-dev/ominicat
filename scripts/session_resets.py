@@ -8,7 +8,7 @@ import statistics
 import subprocess
 
 from package_profiles import parse_json, privacy_check
-from session_admission import CORE, ORDER, PROBE, ROOT, RUNTIMES, collect, matches_runtime, schedule, settings, sha
+from session_admission import CORE, PROBE, ROOT, RUNTIMES, collect, schedule, sha, verify_setup
 
 INITIAL = 'fbfa5b05087ab76dcefd14d76c42aabc631a9540'
 SOURCE = 'ominicat-core/src/main/java/io/ominicat/core/'
@@ -37,12 +37,7 @@ def fingerprints(roots):
 
 
 def validate(data, feature, *, initial=False):
-    if (data['entry'], data['settings'], data['scenarios'], data['columns'], data['blocks'], data['forkOrder']) != (
-            ENTRY, settings(feature), CASES, COLUMNS, 3, ORDER):
-        raise ValueError('unexpected reset workload')
-    if (not re.fullmatch('[0-9a-f]{40}', data['baseCommit']) or not data['host']['jvm']
-            or not matches_runtime(data['host']['jvm'][0], feature)):
-        raise ValueError('missing baseline or runtime')
+    verify_setup(data, feature, entry=ENTRY, columns=COLUMNS, cases=CASES)
     hashes = [data['probeSha256'], *data['fixtures'].values()]
     if set(data['fixtures']) != set(PROBES):
         raise ValueError('missing fixture hashes')

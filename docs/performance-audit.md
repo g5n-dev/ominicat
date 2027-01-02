@@ -6030,6 +6030,254 @@ for mode in build deferred; do
 done
 ```
 
+## Cancelling a generation of callbacks
+
+Interrupting a session used to visit every live asynchronous operation under the lock, detaching actions and copying them into a second queue. In the Java 17 peak check, 65536 actions left an empty buffer with 72442 slots. In B, callbacks share a reference to their generation's session. Invalidation clears that reference once and resets the count. Normal completion detaches one callback and clears only its action. A late callback cannot keep the live list, the worker or any actions reachable.
+
+The worker publishes the newest action in one volatile field. On normal completion either the worker sees a completed handle or the completing thread clears the published action. The next registration or cleanup transfers any outstanding action to the table. A non-tail completion in the table allocates links in pages, even for FIFO order. With 8193 live actions, normal completion leaves at most 8192 slots and no action. Interrupting them first transfers the last action into the table, so emptying it discards the oversized arrays.
+
+Reentrant calls need special care. An active upstream sink can enter an inner processor before the outer one supplies its action. A draft that followed action arrival released the inner one first. The regression test preserves original handle order. An action supplied after invalidation must instead follow all actions already owed. A reservation in the table distinguishes these cases. The worker takes the batch under the lock, releases it outside the lock and discards storage larger than 8192 slots. The call to `interrupt()` no longer walks the callbacks. Running actions still costs time per action. Pending frame disposal, waking blocked producers and work inside a provider are separate costs. See [ownership and locking](architecture.md#locking-and-callback-boundaries).
+
+There are two independent A/B comparisons. `b48e1f4` isolates the ownership change. `fbfa5b0` includes the earlier scheduling, queue and server work. Both use the same B. Each archive has the source, probe and distribution fingerprints.
+
+**Loopback WebSocket**. The [incremental](../reports/performance-audit/callback-reset-2027-01-02/paired.json) and [original](../reports/performance-audit/callback-base-2027-01-02/paired.json) comparisons each use 96 fresh Java 17 processes and 178944 measured exchanges. A synthetic processor registers the given number of live callbacks and returns a preparation echo. Stride 1 registers one action per callback, 256 one per 256 and 0 none. The client sends interrupt and replacement together. It verifies the ACK, then the exact replacement echo, the order and count of releases, stale rejection, final drain, close `1000` and zero listener resources. CPU and allocation include preparation and both endpoints. The latency clock starts after preparation. Warmups/samples are 1024/4096 through 1024 callbacks, 256/1024 for 8192 and 8193, then 48/192.
+
+A and B columns give means of six process results, including per-process means and P99s. A/B gives the mean and range of paired ratios across three blocks. The socket and JMH order is ABBA, BAAB, ABBA. All measurements run serially on an Apple M2 Pro, macOS 26.3 arm64, fixed 512 MiB heap. The socket and JMH comparisons use Homebrew Java 17.0.21.1.
+
+| A | Live/stride | ACK µs | ACK A/B | ACK P99 µs | Reply µs | Reply A/B | Reply P99 µs | CPU µs | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `b48e1f4` | `1/1` | 43.54 → 43.69 | 1.00 [0.99–1.00] | 91.16 → 87.47 | 57.21 → 57.97 | 0.99 [0.97–1.00] | 115.97 → 111.98 | 319.63 → 330.41 | 2.33 → 2.32 |
+| `b48e1f4` | `256/1` | 43.98 → 42.38 | 1.04 [1.02–1.05] | 87.42 → 85.23 | 58.20 → 56.78 | 1.02 [1.00–1.04] | 110.78 → 108.54 | 327.27 → 318.94 | 20.27 → 16.29 |
+| `b48e1f4` | `1024/1` | 46.80 → 41.64 | 1.12 [1.10–1.15] | 87.32 → 84.49 | 61.61 → 58.07 | 1.06 [1.04–1.08] | 111.67 → 107.59 | 313.99 → 316.77 | 74.26 → 58.27 |
+| `b48e1f4` | `8192/1` | 124.37 → 85.63 | 1.45 [1.44–1.47] | 189.78 → 146.36 | 158.88 → 121.76 | 1.30 [1.29–1.32] | 236.69 → 192.43 | 1035.85 → 984.44 | 578.29 → 450.29 |
+| `b48e1f4` | `8193/1` | 123.05 → 85.97 | 1.43 [1.42–1.44] | 185.40 → 147.32 | 157.18 → 122.34 | 1.28 [1.28–1.30] | 231.26 → 202.85 | 1001.70 → 952.39 | 578.36 → 498.44 |
+| `b48e1f4` | `65536/1` | 432.39 → 151.00 | 2.87 [2.77–2.95] | 619.72 → 296.17 | 592.92 → 318.02 | 1.86 [1.85–1.88] | 819.73 → 477.12 | 3523.69 → 2417.28 | 4610.35 → 3906.41 |
+| `b48e1f4` | `65536/256` | 339.04 → 145.71 | 2.33 [2.23–2.39] | 555.01 → 282.51 | 377.21 → 177.28 | 2.13 [2.01–2.31] | 644.89 → 339.17 | 2596.33 → 1787.74 | 3080.31 → 2056.35 |
+| `b48e1f4` | `65536/0` | 311.91 → 149.36 | 2.09 [1.97–2.19] | 474.53 → 323.93 | 345.16 → 185.75 | 1.86 [1.72–1.97] | 524.37 → 396.36 | 2333.35 → 1748.62 | 3074.35 → 2050.35 |
+| `fbfa5b0` | `1/1` | 51.80 → 43.97 | 1.18 [1.12–1.22] | 100.28 → 93.12 | 68.49 → 58.41 | 1.17 [1.11–1.22] | 128.94 → 119.44 | 473.81 → 315.55 | 9.02 → 2.31 |
+| `fbfa5b0` | `256/1` | 51.60 → 42.90 | 1.20 [1.19–1.21] | 101.43 → 99.05 | 67.80 → 58.04 | 1.17 [1.13–1.19] | 130.85 → 134.21 | 526.16 → 311.67 | 42.87 → 16.28 |
+| `fbfa5b0` | `1024/1` | 51.14 → 41.82 | 1.22 [1.21–1.24] | 98.74 → 85.66 | 74.17 → 58.32 | 1.27 [1.26–1.29] | 129.29 → 109.02 | 545.16 → 315.10 | 144.82 → 58.26 |
+| `fbfa5b0` | `8192/1` | 148.27 → 85.25 | 1.74 [1.72–1.76] | 246.20 → 147.27 | 240.73 → 121.11 | 1.99 [1.98–2.00] | 340.17 → 197.52 | 1844.15 → 934.41 | 1096.90 → 450.30 |
+| `fbfa5b0` | `8193/1` | 148.96 → 84.44 | 1.76 [1.73–1.80] | 238.85 → 141.40 | 241.15 → 120.42 | 2.00 [1.98–2.02] | 332.99 → 188.15 | 1846.15 → 947.08 | 1097.04 → 498.44 |
+| `fbfa5b0` | `65536/1` | 546.65 → 151.20 | 3.62 [3.37–3.77] | 831.22 → 308.88 | 1121.59 → 317.33 | 3.54 [3.44–3.59] | 1390.85 → 454.88 | 10356.26 → 2343.78 | 8712.99 → 3906.43 |
+| `fbfa5b0` | `65536/256` | 487.13 → 144.43 | 3.37 [3.30–3.44] | 771.37 → 282.97 | 547.12 → 173.68 | 3.15 [3.14–3.16] | 858.85 → 357.11 | 8482.12 → 1737.40 | 7183.02 → 2056.35 |
+| `fbfa5b0` | `65536/0` | 477.77 → 141.75 | 3.37 [3.35–3.41] | 808.17 → 282.49 | 539.75 → 175.33 | 3.08 [3.07–3.08] | 863.04 → 341.64 | 8438.35 → 1705.09 | 7176.96 → 2050.31 |
+
+At 65536 callbacks with actions the incremental change brings mean ACK time from 432.39 to 151.00 µs. The replacement follows in 318.02 µs from the same start, down from 592.92 µs. With only one callback, the replacement mean instead rises from 57.21 to 57.97 µs. Against `fbfa5b0` the 65536-action replacement is 3.54× faster and the 256-action replacement is 1.17× faster. At 256 the latter comparison has a higher reply P99, 130.85 to 134.21 µs. The worker still has to run every synthetic action before the echo.
+
+**Callback burst**. Each fresh JVM uses one submitting thread and one session. It registers a full set of callbacks, waits for the last registration, calls `interrupt()`, submits one replacement and waits for the exact output. Every callback remains externally reachable through that output. The probe checks all cancellation results, release order, the rejection of late output and conservation of accepted work. The table separates caller return, entry to the reset hook after releases, and receipt of the replacement. All three start just before the interrupt. The hook can run before the caller returns. There are no capacity waiters. The interrupted backlog of queued frames is a [different test](#resetting-a-full-session-queue).
+
+Both the incremental ([Java 17](../reports/performance-audit/group-release-2027-01-02/java17.json), [Java 21](../reports/performance-audit/group-release-2027-01-02/java21.json), [Java 25](../reports/performance-audit/group-release-2027-01-02/java25.json)) and original ([Java 17](../reports/performance-audit/group-release-2027-01-02/original17.json), [Java 21](../reports/performance-audit/group-release-2027-01-02/original21.json), [Java 25](../reports/performance-audit/group-release-2027-01-02/original25.json)) comparisons cover 13 cases per runtime and 468 JVMs each. Each case runs three ABBA blocks, reversing the order of cases in the middle block. The probe JAR checks the loaded kernel and probe hashes. Times in µs are means of six process medians per side. A/B gives mean and range across the three paired ratios. The archives also contain per-process P99s. Warmup/count refer to full cycles. At 36 measured cycles the reported P99 is the slowest observation. The selection below includes every action density at 65536 callbacks.
+
+| A | JDK | Live | Actions | Warmup/count | Caller | Caller A/B | Reset hook | Reply | Reply A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `b48e1f4` | 17 | 1 | 1 | 2048/4096 | 1.16 → 1.08 | 1.07× [1.06–1.08] | 3.94 → 3.85 | 7.79 → 7.73 | 1.01× [0.99–1.02] |
+| `b48e1f4` | 17 | 256 | 256 | 2048/4096 | 1.83 → 0.70 | 2.62× [2.51–2.75] | 5.92 → 2.97 | 8.56 → 5.60 | 1.54× [1.40–1.72] |
+| `b48e1f4` | 17 | 8192 | 8192 | 128/512 | 39.73 → 1.09 | 36.44× [36.12–36.84] | 64.96 → 27.58 | 68.00 → 31.03 | 2.19× [2.18–2.21] |
+| `b48e1f4` | 17 | 8193 | 8193 | 128/512 | 39.58 → 1.12 | 35.42× [34.56–36.67] | 64.78 → 27.71 | 67.90 → 31.19 | 2.18× [2.16–2.19] |
+| `b48e1f4` | 17 | 65536 | 65536 | 32/128 | 316.81 → 2.24 | 141.78× [133.87–148.65] | 483.99 → 158.04 | 488.99 → 163.24 | 3.00× [2.93–3.05] |
+| `b48e1f4` | 17 | 65536 | 256 | 32/128 | 202.70 → 2.10 | 96.43× [91.30–100.00] | 217.07 → 16.90 | 222.02 → 21.13 | 10.51× [10.32–10.68] |
+| `b48e1f4` | 17 | 65536 | 0 | 32/128 | 188.49 → 2.17 | 87.23× [81.79–93.28] | 193.35 → 5.44 | 197.56 → 10.27 | 19.25× [18.73–19.88] |
+| `b48e1f4` | 17 | 1000000 | 1000000 | 12/36 | 4972.33 → 7.42 | 671.06× [635.82–692.08] | 7384.44 → 2269.01 | 7409.06 → 2291.83 | 3.23× [3.21–3.26] |
+| `b48e1f4` | 21 | 256 | 256 | 2048/4096 | 2.11 → 0.90 | 2.34× [2.30–2.39] | 6.14 → 5.38 | 9.79 → 9.21 | 1.06× [1.04–1.10] |
+| `b48e1f4` | 21 | 65536 | 65536 | 32/128 | 293.77 → 3.15 | 93.24× [86.38–97.10] | 447.72 → 160.83 | 454.74 → 168.28 | 2.70× [2.57–2.77] |
+| `b48e1f4` | 21 | 65536 | 256 | 32/128 | 200.48 → 3.04 | 65.96× [62.09–68.66] | 214.88 → 18.26 | 220.60 → 24.33 | 9.07× [8.97–9.23] |
+| `b48e1f4` | 21 | 65536 | 0 | 32/128 | 196.22 → 3.07 | 63.99× [58.15–72.00] | 200.79 → 7.53 | 205.99 → 14.10 | 14.61× [13.16–16.18] |
+| `b48e1f4` | 21 | 1000000 | 1000000 | 12/36 | 5144.81 → 7.70 | 668.33× [652.86–681.62] | 7491.81 → 2267.80 | 7518.17 → 2291.67 | 3.28× [3.26–3.30] |
+| `b48e1f4` | 25 | 256 | 256 | 2048/4096 | 2.19 → 0.91 | 2.42× [2.24–2.61] | 6.39 → 5.42 | 10.51 → 9.42 | 1.12× [1.11–1.12] |
+| `b48e1f4` | 25 | 65536 | 65536 | 32/128 | 291.88 → 3.19 | 91.39× [90.01–93.19] | 444.40 → 159.01 | 451.63 → 166.59 | 2.71× [2.68–2.73] |
+| `b48e1f4` | 25 | 65536 | 256 | 32/128 | 260.74 → 3.31 | 79.13× [73.55–85.06] | 276.56 → 19.08 | 283.31 → 25.70 | 11.07× [10.19–11.90] |
+| `b48e1f4` | 25 | 65536 | 0 | 32/128 | 252.17 → 3.10 | 81.47× [80.04–84.29] | 257.10 → 7.47 | 262.85 → 13.51 | 19.49× [18.49–20.15] |
+| `b48e1f4` | 25 | 1000000 | 1000000 | 12/36 | 4701.28 → 7.88 | 598.94× [549.50–643.57] | 6934.03 → 2276.74 | 6963.08 → 2302.12 | 3.02× [3.01–3.06] |
+| `fbfa5b0` | 17 | 1 | 1 | 2048/4096 | 1.44 → 1.09 | 1.32× [1.28–1.35] | 4.00 → 3.85 | 9.10 → 7.81 | 1.16× [1.13–1.19] |
+| `fbfa5b0` | 17 | 256 | 256 | 2048/4096 | 2.44 → 0.72 | 3.42× [3.33–3.49] | 8.35 → 3.08 | 11.57 → 5.60 | 2.07× [1.90–2.21] |
+| `fbfa5b0` | 17 | 8192 | 8192 | 128/512 | 46.99 → 1.08 | 43.40× [42.38–45.07] | 126.65 → 27.64 | 130.70 → 31.12 | 4.20× [4.16–4.23] |
+| `fbfa5b0` | 17 | 8193 | 8193 | 128/512 | 47.00 → 1.13 | 41.52× [41.05–41.94] | 126.45 → 27.87 | 130.51 → 31.43 | 4.15× [4.15–4.16] |
+| `fbfa5b0` | 17 | 65536 | 65536 | 32/128 | 362.12 → 2.22 | 163.12× [155.62–168.95] | 928.57 → 157.88 | 937.89 → 163.38 | 5.74× [5.73–5.75] |
+| `fbfa5b0` | 17 | 65536 | 256 | 32/128 | 304.44 → 2.09 | 145.68× [143.49–148.80] | 324.26 → 16.86 | 331.35 → 21.14 | 15.68× [15.54–15.84] |
+| `fbfa5b0` | 17 | 65536 | 0 | 32/128 | 300.08 → 2.08 | 144.07× [140.99–145.96] | 305.27 → 5.34 | 312.12 → 9.96 | 31.35× [30.88–31.59] |
+| `fbfa5b0` | 17 | 1000000 | 1000000 | 12/36 | 7981.97 → 8.05 | 992.07× [971.62–1008.05] | 17319.74 → 2322.23 | 17360.90 → 2347.47 | 7.40× [7.22–7.51] |
+| `fbfa5b0` | 21 | 256 | 256 | 2048/4096 | 2.58 → 0.92 | 2.81× [2.67–2.98] | 8.99 → 5.81 | 13.07 → 9.57 | 1.37× [1.33–1.43] |
+| `fbfa5b0` | 21 | 65536 | 65536 | 32/128 | 359.62 → 3.24 | 111.13× [105.49–117.84] | 935.84 → 161.31 | 949.59 → 168.78 | 5.63× [5.60–5.67] |
+| `fbfa5b0` | 21 | 65536 | 256 | 32/128 | 235.28 → 3.10 | 75.79× [73.27–77.43] | 246.30 → 18.17 | 256.62 → 24.21 | 10.60× [10.29–10.81] |
+| `fbfa5b0` | 21 | 65536 | 0 | 32/128 | 235.24 → 3.02 | 78.01× [75.41–82.89] | 242.78 → 7.38 | 253.61 → 13.40 | 19.02× [17.71–20.99] |
+| `fbfa5b0` | 21 | 1000000 | 1000000 | 12/36 | 7819.87 → 7.60 | 1030.91× [971.62–1095.40] | 17028.26 → 2261.97 | 17076.21 → 2286.65 | 7.47× [7.36–7.67] |
+| `fbfa5b0` | 25 | 256 | 256 | 2048/4096 | 3.03 → 0.86 | 3.53× [3.27–3.66] | 9.06 → 5.38 | 13.71 → 9.40 | 1.46× [1.45–1.47] |
+| `fbfa5b0` | 25 | 65536 | 65536 | 32/128 | 392.70 → 3.26 | 120.66× [116.42–123.87] | 981.72 → 161.74 | 994.37 → 169.90 | 5.85× [5.72–6.01] |
+| `fbfa5b0` | 25 | 65536 | 256 | 32/128 | 357.98 → 3.24 | 110.53× [107.03–116.33] | 369.46 → 18.88 | 380.78 → 25.15 | 15.14× [14.92–15.48] |
+| `fbfa5b0` | 25 | 65536 | 0 | 32/128 | 359.74 → 3.34 | 107.76× [104.58–111.26] | 366.99 → 8.35 | 377.76 → 14.75 | 25.80× [22.81–27.30] |
+| `fbfa5b0` | 25 | 1000000 | 1000000 | 12/36 | 8429.12 → 8.57 | 992.91× [865.85–1066.12] | 17836.09 → 2281.85 | 17899.81 → 2306.09 | 7.76× [7.60–7.92] |
+
+The kernel runs use Homebrew 17.0.21.1 and 21.0.13.1 and Temurin 25.0.5.1. With an action for each of one million live callbacks, the incremental caller speedups reach 671.06×, 668.33× and 598.94× in JDK order. The replacement arrives 3.23×, 3.28× and 3.02× faster. The workload still matters after invalidation. With 65536 live callbacks on Java 17, the replacement takes 10.27 µs with no actions, 21.13 µs with 256 and 163.24 µs with all 65536. An application action that blocks can still dominate recovery.
+
+**Normal completion during a burst**. In the rows with one fewer action a callback in the middle completes before interruption. Its action must disappear, other actions must stay ordered and the completed callback must still report normal completion after reset. Values are means of process P99s in µs. Rows with a full action count are controls.
+
+| A | JDK | Registered | Actions | Complete P99 | Caller P99 | Reset P99 | Reply P99 | Cycle P99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `b48e1f4` | 17 | 65536 | 65536 | — | 358.65 → 10.67 | 552.53 → 236.60 | 566.23 → 258.67 | 15688.63 → 9137.47 |
+| `b48e1f4` | 17 | 256 | 255 | 0.22 → 0.56 | 5.17 → 3.93 | 10.42 → 12.53 | 17.59 → 20.79 | 61.87 → 73.97 |
+| `b48e1f4` | 17 | 65536 | 65535 | 14.78 → 15.87 | 443.48 → 8.10 | 703.15 → 256.19 | 720.67 → 267.53 | 15925.94 → 9154.47 |
+| `b48e1f4` | 17 | 1000000 | 999999 | 6.88 → 30.48 | 5395.44 → 16.26 | 8413.34 → 3512.19 | 8447.05 → 3540.01 | 262591.88 → 166997.42 |
+| `b48e1f4` | 21 | 65536 | 65536 | — | 354.65 → 19.85 | 545.77 → 197.23 | 563.38 → 209.37 | 10253.19 → 7572.95 |
+| `b48e1f4` | 21 | 256 | 255 | 0.37 → 0.79 | 6.47 → 5.08 | 14.11 → 14.59 | 22.52 → 24.01 | 75.81 → 89.42 |
+| `b48e1f4` | 21 | 65536 | 65535 | 5.20 → 15.24 | 361.14 → 15.10 | 542.57 → 221.45 | 554.66 → 232.83 | 10267.89 → 6661.79 |
+| `b48e1f4` | 21 | 1000000 | 999999 | 4.40 → 56.44 | 5584.59 → 18.05 | 8280.17 → 2893.20 | 8315.19 → 2918.70 | 230094.45 → 122429.92 |
+| `b48e1f4` | 25 | 65536 | 65536 | — | 386.71 → 12.81 | 555.94 → 195.36 | 565.67 → 205.88 | 11408.90 → 7518.02 |
+| `b48e1f4` | 25 | 256 | 255 | 0.29 → 0.68 | 5.59 → 4.57 | 13.38 → 13.55 | 23.38 → 23.90 | 85.62 → 79.28 |
+| `b48e1f4` | 25 | 65536 | 65535 | 5.51 → 15.51 | 390.48 → 12.04 | 553.68 → 224.73 | 564.84 → 238.63 | 12872.25 → 7859.94 |
+| `b48e1f4` | 25 | 1000000 | 999999 | 6.38 → 32.79 | 5307.57 → 15.01 | 8050.76 → 2956.96 | 8088.97 → 2980.31 | 228873.44 → 131037.44 |
+| `fbfa5b0` | 17 | 65536 | 65536 | — | 506.74 → 8.81 | 1151.83 → 201.28 | 1168.99 → 215.15 | 28046.38 → 8981.40 |
+| `fbfa5b0` | 17 | 256 | 255 | 4.03 → 0.42 | 3.84 → 3.74 | 13.20 → 10.99 | 21.33 → 18.14 | 117.82 → 64.29 |
+| `fbfa5b0` | 17 | 65536 | 65535 | 20.90 → 14.85 | 475.59 → 7.12 | 1054.72 → 235.55 | 1068.93 → 253.17 | 27444.03 → 9028.67 |
+| `fbfa5b0` | 17 | 1000000 | 999999 | 41.43 → 28.70 | 9136.32 → 17.91 | 19376.19 → 3281.57 | 19413.24 → 3303.48 | 584055.41 → 153705.97 |
+| `fbfa5b0` | 21 | 65536 | 65536 | — | 545.65 → 15.74 | 1132.27 → 208.99 | 1150.52 → 222.50 | 21454.86 → 7778.10 |
+| `fbfa5b0` | 21 | 256 | 255 | 4.82 → 0.84 | 4.58 → 4.82 | 15.12 → 14.98 | 25.76 → 24.72 | 108.57 → 84.88 |
+| `fbfa5b0` | 21 | 65536 | 65535 | 36.20 → 16.96 | 510.47 → 16.03 | 1088.23 → 217.81 | 1105.44 → 228.65 | 23439.19 → 6790.62 |
+| `fbfa5b0` | 21 | 1000000 | 999999 | 1787.81 → 58.12 | 11146.53 → 17.03 | 21018.86 → 2940.94 | 21081.17 → 2970.08 | 494448.06 → 124336.90 |
+| `fbfa5b0` | 25 | 65536 | 65536 | — | 625.88 → 17.35 | 1250.19 → 189.81 | 1266.28 → 202.67 | 27219.13 → 8335.28 |
+| `fbfa5b0` | 25 | 256 | 255 | 4.63 → 0.55 | 6.68 → 4.32 | 15.74 → 13.26 | 27.49 → 23.39 | 128.32 → 77.88 |
+| `fbfa5b0` | 25 | 65536 | 65535 | 18.54 → 13.61 | 615.94 → 12.38 | 1208.76 → 217.00 | 1229.18 → 230.18 | 26459.65 → 8334.55 |
+| `fbfa5b0` | 25 | 1000000 | 999999 | 3162.00 → 38.54 | 12506.89 → 19.55 | 23421.80 → 6971.95 | 23482.91 → 6994.60 | 487739.67 → 128986.14 |
+
+**Registration and recovery**. The full cycle includes submitting the entire burst and ends after delivery of the replacement. CPU and allocation also include verifying each retired handle and clearing the external references between cycles. CPU is process time per cycle, allocation is the JVM-wide byte counter per cycle.
+
+| A | JDK | Live | Actions | Cycle µs | Cycle A/B | CPU µs | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `b48e1f4` | 17 | 256 | 256 | 36.81 → 31.02 | 1.19× [1.15–1.22] | 58.94 → 45.90 | 18.13 → 14.13 |
+| `b48e1f4` | 17 | 65536 | 65536 | 13556.88 → 6471.34 | 2.10× [1.95–2.35] | 23492.12 → 9882.74 | 6221.64 → 4676.42 |
+| `b48e1f4` | 17 | 65536 | 0 | 12915.01 → 5746.69 | 2.25× [2.13–2.31] | 23590.02 → 8873.93 | 4568.85 → 2783.42 |
+| `b48e1f4` | 17 | 1000000 | 1000000 | 261387.50 → 116484.43 | 2.23× [1.90–2.84] | 466313.28 → 217671.31 | 78891.65 → 66727.84 |
+| `b48e1f4` | 21 | 256 | 256 | 41.42 → 36.57 | 1.13× [1.10–1.15] | 89.14 → 81.29 | 18.32 → 14.18 |
+| `b48e1f4` | 21 | 65536 | 65536 | 8305.26 → 5460.76 | 1.52× [1.34–1.63] | 13074.47 → 9188.25 | 5581.98 → 4456.03 |
+| `b48e1f4` | 21 | 1000000 | 1000000 | 173318.53 → 96349.74 | 1.80× [1.60–2.13] | 295085.94 → 200165.81 | 79955.40 → 64754.18 |
+| `b48e1f4` | 25 | 256 | 256 | 39.95 → 37.08 | 1.08× [1.07–1.10] | 73.28 → 72.61 | 18.21 → 14.20 |
+| `b48e1f4` | 25 | 65536 | 65536 | 8939.85 → 5634.79 | 1.59× [1.53–1.66] | 14402.12 → 9996.25 | 5660.76 → 4463.81 |
+| `b48e1f4` | 25 | 1000000 | 1000000 | 192369.87 → 101623.15 | 1.90× [1.72–2.11] | 351795.79 → 212866.60 | 83257.77 → 64681.80 |
+| `fbfa5b0` | 17 | 256 | 256 | 71.16 → 31.79 | 2.24× [2.19–2.28] | 143.68 → 59.20 | 54.62 → 14.13 |
+| `fbfa5b0` | 17 | 65536 | 65536 | 23561.22 → 6516.96 | 3.62× [3.55–3.66] | 39696.24 → 9919.05 | 11374.61 → 4653.93 |
+| `fbfa5b0` | 17 | 65536 | 0 | 21337.24 → 5954.81 | 3.58× [3.48–3.72] | 35672.41 → 9123.32 | 9772.37 → 2791.15 |
+| `fbfa5b0` | 17 | 1000000 | 1000000 | 533623.35 → 176042.67 | 3.04× [2.93–3.19] | 1533788.66 → 311914.08 | 170151.76 → 68261.93 |
+| `fbfa5b0` | 21 | 256 | 256 | 69.71 → 36.56 | 1.91× [1.88–1.95] | 108.97 → 92.75 | 49.47 → 14.17 |
+| `fbfa5b0` | 21 | 65536 | 65536 | 16833.39 → 5529.47 | 3.04× [2.94–3.17] | 23408.24 → 9584.42 | 13117.29 → 4458.49 |
+| `fbfa5b0` | 21 | 1000000 | 1000000 | 422978.47 → 96626.65 | 4.38× [4.35–4.43] | 995635.44 → 203096.96 | 176727.21 → 64831.62 |
+| `fbfa5b0` | 25 | 256 | 256 | 69.56 → 37.34 | 1.86× [1.84–1.89] | 109.99 → 67.48 | 53.51 → 14.20 |
+| `fbfa5b0` | 25 | 65536 | 65536 | 18645.59 → 5777.98 | 3.23× [3.01–3.43] | 28937.52 → 10227.92 | 11398.86 → 4464.79 |
+| `fbfa5b0` | 25 | 1000000 | 1000000 | 421395.68 → 103995.95 | 4.06× [3.87–4.19] | 939350.43 → 223981.18 | 168328.73 → 64659.05 |
+
+Including registration, the million-action cycle improves 1.80–2.23× against the previous revision and 3.04–4.38× against `fbfa5b0`. At 256 actions the respective ranges are 1.08–1.19× and 1.86–2.24×. Work in the scheduler varies. Java 17 measured the same B cycle at 116.48 and 176.04 ms in the two million-action series. Compare within a block. The time to complete a single middle callback in that burst increases from 2.10 to 8.39 µs on Java 17, 0.81 to 7.01 µs on Java 21 and 0.60 to 7.31 µs on Java 25 against the previous revision. At 256 registrations with one early completion, cycle P99 rises from 61.87 to 73.97 µs and 75.81 to 89.42 µs on the first two runtimes. Java 25 moves from 85.62 to 79.28 µs.
+
+**Registration contention.** The [direct lock control](../reports/performance-audit/group-release-2027-01-02/unmodified-locking17.json) uses the same generation and action storage. B in the second comparison first tries the session lock when registering a handle. If the lock is busy the worker hints once with `Thread.yield()` and then acquires the same lock normally. Admission, reset and regular dispatch use the existing lock paths. Both variants publish the newest action without reacquiring that lock. With all actions pending, the direct lock version takes longer to register and recover in all three Java 17 blocks, with a cycle ratio of 0.87× [0.82–0.96]. The version with the hint improves 2.23× [1.90–2.84] against its own paired control. Both versions improve when one handle completes early. The scheduler may ignore a yield. Correctness is independent of this hint.
+
+Each experiment uses `b48e1f4` as A. The table describes a million registrations with every action pending or one callback completed before interrupt. Scheduling varies between runs. For the first B, remove the `lockRegistration()` helper and its comment and restore the one call to `lock.lock()` before the Java 17 build. The control adds 156 fresh JVMs.
+
+| Registration | Actions | A reply / cycle / CPU ms | B reply / cycle / CPU ms |
+| --- | ---: | ---: | ---: |
+| Original locking | 1000000 | 7.64 / 240.77 / 425.94 | 2.44 / 279.44 / 546.72 |
+| Original locking | 999999 | 7.60 / 246.10 / 444.70 | 2.61 / 193.85 / 383.42 |
+| Registration hint | 1000000 | 7.41 / 261.39 / 466.31 | 2.29 / 116.48 / 217.67 |
+| Registration hint | 999999 | 7.40 / 202.07 / 351.59 | 2.55 / 133.64 / 256.67 |
+
+**Small batches after longer warmup.** A separate series uses 16384 warmups and 32768 measurements in each of 144 additional JVMs, including 16 and 64 actions. The [Java 17](../reports/performance-audit/group-release-2027-01-02/short17.json), [Java 21](../reports/performance-audit/group-release-2027-01-02/short21.json), [Java 25](../reports/performance-audit/group-release-2027-01-02/short25.json) records use the same incremental pair, order and settings. All callbacks have an action and none completes early.
+
+| JDK | Actions | Caller µs | Reply µs | Cycle µs | Cycle A/B | Cycle P99 µs | CPU µs | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 1 | 0.84 → 0.85 | 6.06 → 6.06 | 11.37 → 11.35 | 1.00× [1.00–1.01] | 22.01 → 23.35 | 16.69 → 17.00 | 0.18 → 0.17 |
+| 17 | 16 | 0.78 → 0.72 | 6.00 → 6.16 | 13.41 → 12.68 | 1.06× [1.04–1.07] | 25.64 → 22.76 | 17.13 → 16.91 | 1.23 → 0.99 |
+| 17 | 64 | 0.94 → 0.62 | 4.94 → 5.08 | 16.19 → 14.81 | 1.09× [1.08–1.10] | 30.57 → 30.80 | 21.16 → 19.75 | 4.61 → 3.62 |
+| 17 | 256 | 1.71 → 0.59 | 8.37 → 6.59 | 36.37 → 32.95 | 1.10× [1.07–1.15] | 50.85 → 47.49 | 41.55 → 38.84 | 18.16 → 14.16 |
+| 21 | 1 | 1.17 → 1.15 | 7.66 → 7.67 | 14.76 → 14.60 | 1.01× [0.99–1.03] | 25.74 → 27.34 | 20.31 → 20.68 | 0.23 → 0.22 |
+| 21 | 16 | 0.83 → 0.96 | 6.74 → 7.35 | 14.85 → 15.08 | 0.98× [0.98–0.99] | 26.81 → 28.08 | 20.58 → 20.88 | 1.28 → 1.04 |
+| 21 | 64 | 1.03 → 0.67 | 7.65 → 6.31 | 20.61 → 17.84 | 1.16× [1.14–1.18] | 34.14 → 34.58 | 26.26 → 26.01 | 4.66 → 3.66 |
+| 21 | 256 | 1.81 → 0.66 | 8.93 → 6.95 | 40.25 → 34.11 | 1.18× [1.12–1.22] | 57.15 → 52.38 | 52.06 → 42.17 | 18.42 → 14.18 |
+| 25 | 1 | 1.24 → 1.28 | 7.93 → 7.96 | 15.62 → 15.66 | 1.00× [0.99–1.00] | 25.10 → 25.89 | 20.31 → 20.43 | 0.24 → 0.23 |
+| 25 | 16 | 0.83 → 0.72 | 8.18 → 8.04 | 17.27 → 16.66 | 1.04× [1.02–1.05] | 29.64 → 28.10 | 23.65 → 21.87 | 1.30 → 1.05 |
+| 25 | 64 | 1.01 → 0.67 | 8.71 → 8.14 | 22.13 → 20.87 | 1.06× [1.04–1.08] | 33.97 → 32.74 | 29.52 → 26.19 | 4.67 → 3.68 |
+| 25 | 256 | 2.03 → 0.66 | 9.88 → 8.91 | 39.33 → 36.46 | 1.08× [1.06–1.11] | 57.11 → 53.90 | 50.47 → 44.71 | 18.27 → 14.21 |
+
+With 4096 measurements the Java 25 single-callback cycle rises from 21.90 to 23.05 µs. The longer series shows 15.62 to 15.66 µs on Java 25 and ratios of 1.00×, 1.01× and 1.00× in JDK order. Single-callback cycle P99 still increases on every JDK. Java 21 takes 14.85 to 15.08 µs at 16 callbacks. At 256 the longer runs improve median and P99 on all three JDKs.
+
+**Hot paths**. [`group-cycle`](../reports/performance-audit/group-cycle-2027-01-02/paired.json) measures a full registration and cancellation cycle. [`group-retire`](../reports/performance-audit/group-retire-2027-01-02/paired.json) completes callbacks normally in a fixed shuffle or reverse order. [`group-emission`](../reports/performance-audit/group-emission-2027-01-02/paired.json) emits frames with and without cancellation checks. The 204 fresh Java 17 JVMs use one shared JMH 1.37 fixture with separate server JARs for `b48e1f4` and B. One caller, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The worker teardown iteration is archived separately where present. Each time is the mean and range of six fork means per side.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `0` | 6547.75 [6465.88–6631.01] | 6482.68 [6408.35–6519.20] | 1.01× [1.00–1.02] | 32.09 → 32.08 |
+| `1` | 13162.48 [13025.34–13377.89] | 13245.18 [12963.01–13406.28] | 0.99× [0.99–1.00] | 128.17 → 136.17 |
+| `4` | 12442.96 [12204.92–12600.06] | 12723.69 [12430.54–12994.20] | 0.98× [0.97–1.00] | 320.16 → 280.16 |
+| `64` | 22494.26 [22373.96–22603.56] | 19458.41 [19114.27–19925.43] | 1.16× [1.14–1.16] | 4160.52 → 3160.48 |
+| `512` | 99797.26 [97377.95–101634.31] | 83551.17 [81788.22–84897.33] | 1.19× [1.18–1.22] | 33839.14 → 24914.23 |
+| `1024` | 197499.31 [194574.24–201233.21] | 160658.46 [156734.02–163955.38] | 1.23× [1.22–1.25] | 70538.14 → 50736.90 |
+| `random-1` | 6321.17 [6132.23–6500.07] | 6319.76 [6193.46–6513.76] | 1.00× [0.99–1.02] | 80.08 → 64.08 |
+| `random-64` | 16256.31 [16013.53–16491.90] | 16040.91 [15858.80–16319.58] | 1.01× [1.00–1.02] | 3104.37 → 2080.23 |
+| `random-512` | 84491.26 [82712.52–86249.02] | 82931.08 [81812.52–83862.95] | 1.02× [1.02–1.02] | 24641.61 → 16421.96 |
+| `reverse-512` | 83417.21 [82774.05–83841.29] | 77534.49 [75513.64–79195.82] | 1.08× [1.07–1.08] | 24650.85 → 16426.14 |
+| `checked-worker-1` | 6259.84 [6147.14–6329.49] | 6220.70 [6172.52–6252.79] | 1.01× [1.00–1.01] | 96.08 → 76.08 |
+| `checked-worker-16` | 6390.16 [6314.07–6443.62] | 6403.23 [6332.60–6481.99] | 1.00× [0.99–1.01] | 100.08 → 88.08 |
+| `checked-worker-512` | 31507.13 [31171.08–32239.78] | 31356.33 [31235.43–31591.75] | 1.00× [1.00–1.01] | 100.38 → 88.38 |
+| `checked-callback-1` | 12754.19 [12625.27–12902.55] | 12738.68 [12624.50–12858.68] | 1.00× [1.00–1.01] | 116.16 → 96.24 |
+| `checked-callback-512` | 44003.51 [42633.92–44609.74] | 44015.39 [42395.51–45559.75] | 1.00× [0.97–1.03] | 927.60 → 978.60 |
+| `worker-512` | 31544.80 [31282.25–31943.86] | 31512.41 [31270.10–31739.97] | 1.00× [0.99–1.01] | 104.38 → 88.38 |
+| `callback-512` | 45440.56 [42883.71–46743.15] | 43954.02 [42585.29–46537.06] | 1.03× [1.02–1.06] | 1102.25 → 1025.22 |
+
+At 1024 callbacks the measured cycle improves 1.23×. At four it takes 2% longer. A one-action reset adds 8 B/op. Normal completion of 512 shuffled callbacks uses 16421.96 instead of 24641.61 B/op and improves 1.02×. The reverse order improves 1.08×. At 512 cancellation-checked external emissions the timing range straddles parity and allocation rises from 927.60 to 978.60 B/op. The latter includes contention and handoff costs. These are complete probe operations.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `1024` | A | `Unsafe.getAndBitwiseAndInt` (26) | `PipelineSession$Handle` | 7 | 8.34 |
+| `1024` | B | `AbstractQueuedSynchronizer.acquire` (33) | `PipelineSession$Handle` | 6 | 7.36 |
+| `random-512` | A | `LockSupport.unpark` (37) | `PipelineSession$Handle` | 6 | 7.03 |
+| `random-512` | B | `LockSupport.unpark` (36) | `PipelineSession$Handle` | 4 | 5.28 |
+| `checked-callback-512` | A | `AbstractQueuedSynchronizer.acquire` (48) | `AbstractQueuedSynchronizer$ExclusiveNode` | 2 | 3.43 |
+| `checked-callback-512` | B | `LockSupport.unpark` (30) | `AbstractQueuedSynchronizer$ExclusiveNode` | 2 | 3.28 |
+
+Two other pairs of recordings cover full JVM runs for 65536 callbacks. The kernel run includes one early completion, 32 warmups and 128 measured cycles. The socket run covers all actions with 48 warmups and 192 measured exchanges. Both use the incremental pair. The last four rows are two pairs with one completion during a million registrations, first with direct locking and then with the registration hint. Each includes 12 warmups and 36 measured cycles.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `65536-1-32768` | A | `CancellationBurstProbe.run` (30) | `PipelineSession$Handle` | 4 | 7.06 |
+| `65536-1-32768` | B | `CancellationBurstProbe.run` (16) | `PipelineSession$Handle` | 4 | 7.45 |
+| `65536-1` | A | `CallbackReset$1.processAsync` (23) | `PipelineSession$Handle` | 6 | 54.29 |
+| `65536-1` | B | `CallbackReset$1.processAsync` (20) | `PipelineSession$Handle` | 5 | 9.50 |
+| `1000000-1-500000` | A | `Unsafe.getAndBitwiseAndInt` (164) | `PipelineSession$Handle` | 25 | 172.03 |
+| `1000000-1-500000` | B | `AbstractQueuedSynchronizer.acquire` (83) | `PipelineSession$Handle` | 26 | 298.03 |
+| `1000000-1-500000` | A | `Unsafe.getAndBitwiseAndInt` (144) | `PipelineSession$Handle` | 25 | 176.80 |
+| `1000000-1-500000` | B | `AbstractQueuedSynchronizer.acquire` (80) | `CancellationBurstProbe$$Lambda` | 30 | 327.11 |
+
+Repeat the kernel commands with each named JDK on the path. Run the builds, socket and JMH commands with Java 17. Use new output files for each collection.
+
+```sh
+git worktree add --detach reports/local/group-base b48e1f4e45462fd157ed69482afc820bbd534746
+git worktree add --detach reports/local/group-original fbfa5b05087ab76dcefd14d76c42aabc631a9540
+for root in reports/local/group-base reports/local/group-original .; do
+  (cd "$root" && ./mvnw -B -ntp -pl ominicat-server,ominicat-benchmarks -am -DskipTests clean package)
+done
+for name in group-cycle group-retire group-emission; do
+  python3 scripts/paired_workload.py "reports/local/$name.json" --base reports/local/group-base --collect "$name"
+  python3 scripts/paired_workload.py "reports/performance-audit/$name-2027-01-02/paired.json"
+done
+python3 scripts/paired_transport.py reports/local/callback-reset.json --base reports/local/group-base --collect callback-reset
+python3 scripts/paired_transport.py reports/local/callback-base.json --base reports/local/group-original --collect callback-base
+python3 scripts/paired_transport.py reports/performance-audit/callback-reset-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/performance-audit/callback-base-2027-01-02/paired.json
+v=17
+python3 scripts/session_cancellations.py "reports/local/group-$v.json" --java "$v" --collect reports/local/group-base
+python3 scripts/session_cancellations.py "reports/local/original-$v.json" --java "$v" --collect reports/local/group-original --initial
+python3 scripts/session_cancellations.py "reports/performance-audit/group-release-2027-01-02/java$v.json" --java "$v"
+python3 scripts/session_cancellations.py "reports/performance-audit/group-release-2027-01-02/original$v.json" --java "$v" --initial
+PYTHONPATH=scripts python3 - "$v" <<'PY'
+import json, sys
+from pathlib import Path
+import session_cancellations as trial
+v = int(sys.argv[1])
+cases = [[n, 1, -1, 16384, 32768] for n in (1, 16, 64, 256)]
+report = trial.collect(Path('reports/local/group-base'), v, cases=cases, entry=trial.ENTRY,
+                       columns=trial.COLUMNS, identify=trial.fingerprints)
+with Path(f'reports/local/group-short{v}.json').open('x') as out:
+    json.dump(report, out, allow_nan=False)
+PY
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

@@ -3,7 +3,6 @@ package io.ominicat.core;
 import io.ominicat.core.SessionQueue.Dispatch;
 import java.lang.ref.WeakReference;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.CancellationException;
@@ -323,11 +322,20 @@ public final class PipelineSession implements AutoCloseable {
         return current != null && queue.generation() == current.generation();
     }
 
+    // Registration can contend with a producer filling the FIFO. Give
+    // the producer one chance to continue before joining the lock queue.
+    // Correctness does not depend on the scheduler taking the hint.
+    private void lockRegistration() {
+        if (lock.tryLock()) return;
+        Thread.yield();
+        lock.lock();
+    }
+
     // SessionDispatch calls this only on the worker. Recheck under the lock before registration.
     private void startAsync(AsyncProcessor processor, Frame frame, int nextStage) throws Exception {
         long frameGeneration = activeDispatch.generation();
         Handle handle;
-        lock.lock();
+        lockRegistration();
         try {
             if (frameGeneration != queue.generation() || state == State.CANCELLED || state == State.FAILED) return;
             if (operations == null) operations = new AsyncHandles(this);
@@ -371,11 +379,11 @@ public final class PipelineSession implements AutoCloseable {
     }
 
     private void drainCancellations() throws Throwable {
-        ArrayDeque<AutoCloseable> batch;
+        CancellationActions batch;
         lock.lock();
         try {
             Thread.interrupted();
-            batch = operations == null ? null : operations.takeReleases();
+            batch = operations == null ? null : operations.pendingReleases();
             if (batch == null) return;
             runningCancellation = true;
         } finally { lock.unlock(); }
@@ -383,16 +391,15 @@ public final class PipelineSession implements AutoCloseable {
         finally {
             lock.lock();
             try {
-                operations.recycle(batch);
                 runningCancellation = false;
                 Thread.interrupted();
             } finally { lock.unlock(); }
         }
     }
 
-    // Invalidation retired every handle. Only this worker can register
+    // Invalidation detached every handle. Only this worker can register
     // another action, and no new processor runs until the whole batch ends.
-    private static void releaseAll(ArrayDeque<AutoCloseable> batch) throws Throwable {
+    private static void releaseAll(CancellationActions batch) throws Throwable {
         Throwable failure = null;
         AutoCloseable action;
         while ((action = batch.pollFirst()) != null) {
@@ -416,16 +423,33 @@ public final class PipelineSession implements AutoCloseable {
     }
 
     /**
-     * Session-lock protected membership. Each live handle is its own list node.
-     * This preserves registration order for cancellation and allows constant-time
-     * retirement in any order. Releases run outside the lock on the worker.
+     * All live callbacks in one generation share this strong reference. No
+     * actions or neighbouring handles are reachable through a detached owner.
+     */
+    private static final class Generation {
+        private final long number;
+        private volatile PipelineSession session;
+
+        Generation(PipelineSession session, long number) {
+            this.session = session;
+            this.number = number;
+        }
+    }
+
+    /**
+     * The session lock protects membership, registration order and slot reuse.
+     * Only the worker offers an action for the latest handle. Normal completion
+     * can race that publication and clears the volatile action under the lock.
      */
     private static final class AsyncHandles {
+        // A nested operation may finish without its enclosing call ever registering an action.
+        private static final AutoCloseable RESERVED = () -> { };
         private final WeakReference<PipelineSession> owner;
         private final int capacity;
-        private ArrayDeque<AutoCloseable> releases;
-        private Handle first;
-        private Handle last;
+        private Generation current;
+        private Handle latest;
+        private volatile AutoCloseable latestAction;
+        private CancellationActions releases;
         private int size;
 
         AsyncHandles(PipelineSession session) {
@@ -437,84 +461,106 @@ public final class PipelineSession implements AutoCloseable {
             if (size == capacity) {
                 throw new RejectedExecutionException("maximum live async operations reached: " + capacity);
             }
-            Handle handle = new Handle(owner, generation, nextStage);
-            handle.previous = last;
-            if (last == null) first = handle;
-            else last.next = handle;
-            last = handle;
+            if (current == null) current = new Generation(Objects.requireNonNull(owner.get()), generation);
+            publishLatest();
+            latest = new Handle(owner, current, nextStage);
             size++;
-            return handle;
+            return latest;
         }
 
-        boolean isEmpty() { return first == null; }
+        boolean isEmpty() { return size == 0; }
 
-        void deferRelease(AutoCloseable action) {
-            if (releases == null) releases = new ArrayDeque<>();
-            releases.addLast(action);
+        // Worker only. The most recently registered handle has no slot
+        // until the worker registers a successor or starts releasing actions.
+        void offer(Handle handle, AutoCloseable action) {
+            latestAction = action;
+            // Completion clears active first. Either this read sees completion
+            // or the completing thread clears our volatile write.
+            if (handle.active == null) latestAction = null;
         }
 
-        ArrayDeque<AutoCloseable> takeReleases() {
-            if (releases == null || releases.isEmpty()) return null;
-            var batch = releases;
-            releases = null;
-            return batch;
+        // Worker under the lock. A completed handle has already been removed.
+        private void publishLatest() {
+            if (latest == null) return;
+            AutoCloseable action = latestAction;
+            if (action != null) {
+                append(latest, action);
+                latestAction = null;
+            } else if (latest.registrationOpen) {
+                // Nested synchronous emission can start another async call
+                // before the enclosing call supplies its action.
+                append(latest, RESERVED);
+            }
+            latest = null;
         }
 
-        void recycle(ArrayDeque<AutoCloseable> batch) {
-            if (releases == null && batch.isEmpty()) releases = batch;
+        private void append(Handle handle, AutoCloseable action) {
+            if (releases == null) releases = new CancellationActions(capacity);
+            handle.slot = releases.add(action);
         }
 
-        void retire(Handle handle, Outcome outcome) {
-            handle.cancellation = null;
-            // No retired callback may retain a neighbour or its cancellation action.
-            if (handle.previous == null) first = handle.next;
-            else handle.previous.next = handle.next;
-            if (handle.next == null) last = handle.previous;
-            else handle.next.previous = handle.previous;
-            handle.previous = null;
-            handle.next = null;
+        void fillReservation(Handle handle, AutoCloseable action) {
+            if (handle.active.session != null) {
+                releases.fill(handle.slot, action);
+                return;
+            }
+            // Registration after cancellation belongs after every action
+            // already owed at the instant of invalidation.
+            publishLatest();
+            releases.remove(handle.slot);
+            append(handle, action);
+        }
+
+        void complete(Handle handle) {
+            if (handle.slot >= 0) releases.remove(handle.slot);
             size--;
-            // A null activeOwner publishes the outcome and releases the last strong link.
-            handle.cancelled = outcome == Outcome.CANCELLED;
-            handle.activeOwner = null;
+            handle.active = null;
+            if (handle == latest) {
+                latest = null;
+                latestAction = null;
+            }
         }
 
         void cancelAll() {
-            while (first != null) {
-                if (first.cancellation != null) deferRelease(first.cancellation);
-                retire(first, Outcome.CANCELLED);
-            }
+            if (current == null) return;
+            current.session = null;
+            current = null;
+            size = 0;
+        }
+
+        // No completion can reach the batch after invalidation. The worker
+        // finishes the last registration before draining outside the lock.
+        CancellationActions pendingReleases() {
+            publishLatest();
+            return releases == null || releases.isEmpty() ? null : releases;
         }
     }
 
-    private enum Outcome { COMPLETED, CANCELLED }
-
     private static final class Handle implements AsyncEmitter {
-        // Provider SDKs may cache callbacks after completion. A retired callback must
-        // not keep the session, output sink, processor graph, or media payloads alive.
         private final WeakReference<PipelineSession> owner;
-        private final long frameGeneration;
         private final int nextStage;
-        private Handle previous;
-        private Handle next;
-        // The callback can be the only external root of a parked virtual worker.
-        // Read cancelled under the lock or after observing a null activeOwner.
-        private volatile PipelineSession activeOwner;
-        private boolean cancelled;
+        // Normal completion clears this link. Cancellation clears the shared
+        // session link instead, leaving only the outcome and generation number.
+        private volatile Generation active;
+        private int slot = -1;
         // Read and written only on the session worker.
         private boolean registrationOpen = true;
-        private AutoCloseable cancellation;
         private boolean cancellationRegistered;
-        private Handle(WeakReference<PipelineSession> owner, long frameGeneration, int nextStage) {
-            // Only this weak link is shared. A retired emitter must not retain AsyncHandles.
+
+        private Handle(WeakReference<PipelineSession> owner, Generation active, int nextStage) {
             this.owner = owner;
-            this.activeOwner = Objects.requireNonNull(owner.get());
-            this.frameGeneration = frameGeneration;
+            this.active = active;
             this.nextStage = nextStage;
         }
+
+        private PipelineSession activeSession() {
+            var generation = active;
+            return generation == null ? null : generation.session;
+        }
+
         @Override public boolean tryEmit(Frame frame) {
             Objects.requireNonNull(frame, "frame");
-            PipelineSession session = activeOwner;
+            PipelineSession session = activeSession();
             if (session == null) {
                 PipelineSession retired = owner.get();
                 if (retired != null) retired.reject();
@@ -522,63 +568,66 @@ public final class PipelineSession implements AutoCloseable {
             }
             session.lock.lock();
             try {
-                if (activeOwner == null || frameGeneration != session.queue.generation()
-                        || (session.state != State.OPEN && session.state != State.DRAINING)
+                if (activeSession() == null || (session.state != State.OPEN && session.state != State.DRAINING)
                         || session.queue.isFull()) return session.reject();
                 session.enqueue(frame, nextStage);
                 return true;
             } finally { session.lock.unlock(); }
         }
+
         @Override public void complete() {
-            PipelineSession session = activeOwner;
+            PipelineSession session = activeSession();
             if (session == null) return;
             session.lock.lock();
             try {
-                if (activeOwner == null) return;
-                session.operations.retire(this, Outcome.COMPLETED);
+                if (activeSession() == null) return;
+                session.operations.complete(this);
                 if (session.state == State.DRAINING && session.operations.isEmpty()) session.wakeWorker();
             } finally { session.lock.unlock(); }
         }
+
         @Override public void fail(Throwable failure) {
             Objects.requireNonNull(failure, "failure");
-            PipelineSession session = activeOwner;
+            PipelineSession session = activeSession();
             if (session == null) return;
             session.lock.lock();
             try {
-                if (activeOwner == null || frameGeneration != session.queue.generation()
-                        || (session.state != State.OPEN && session.state != State.DRAINING)) return;
+                if (activeSession() == null || (session.state != State.OPEN && session.state != State.DRAINING)) return;
                 session.failLocked(failure);
             } finally { session.lock.unlock(); }
         }
+
         @Override public void onCancel(AutoCloseable action) {
             Objects.requireNonNull(action, "cancellation");
             PipelineSession session = owner.get();
             if (session == null) throw new IllegalStateException("async operation no longer has a session");
-            // The worker owns the registration scope. Only publication of
-            // the action needs to serialize with external cancellation.
             if (Thread.currentThread() != session.worker || !registrationOpen) {
                 throw new IllegalStateException("register cancellation during processAsync on the session worker");
             }
+            if (cancellationRegistered) throw new IllegalStateException("cancellation already registered");
+            cancellationRegistered = true;
+            if (active == null) return;
+            if (slot < 0) {
+                session.operations.offer(this, action);
+                return;
+            }
+            // Only a reentrant processor can already have a reserved slot.
             session.lock.lock();
             try {
-                if (cancellationRegistered) throw new IllegalStateException("cancellation already registered");
-                cancellationRegistered = true;
-                // Invalidation marks every live handle under this lock. A retired
-                // handle can also have an older generation after normal completion.
-                if (cancelled) session.operations.deferRelease(action);
-                else if (activeOwner != null) cancellation = action;
+                if (active != null) session.operations.fillReservation(this, action);
             } finally { session.lock.unlock(); }
         }
+
         @Override public boolean isCancelled() {
-            PipelineSession session = activeOwner;
-            if (session == null) return cancelled;
-            // Invalidation advances the volatile generation before retiring
-            // any handle. A matching generation still permits a live read.
-            if (session.queue.generation() == frameGeneration) return false;
-            // If invalidation raced this read, wait for its outcome. A handle
-            // completed before that reset must still report false.
+            Generation observed = active;
+            if (observed == null) return false;
+            PipelineSession session = observed.session;
+            // Completion can win before cancellation detaches the generation.
+            // Recheck this handle after observing the shared cancellation.
+            if (session == null) return active == observed;
+            if (session.queue.generation() == observed.number) return false;
             session.lock.lock();
-            try { return cancelled; }
+            try { return active == observed && observed.session == null; }
             finally { session.lock.unlock(); }
         }
     }

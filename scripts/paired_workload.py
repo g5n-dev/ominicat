@@ -431,6 +431,9 @@ WORKLOADS['release'] = dict(WORKLOADS['cancel-cycle'],
 WORKLOADS['release-batch'] = dict(
     WORKLOADS['cancel-cycle'], scenarios=['0', '1', '4', '64', '512', '1024'],
     shared=WORKLOADS['cancel-cycle']['shared'] + [CORE + 'SessionQueue.java'])
+WORKLOADS['group-emission'] = dict(WORKLOADS['live-cancellation'], extra=CORE + 'CancellationActions.java')
+WORKLOADS['group-retire'] = dict(WORKLOADS['active-owner'], extra=CORE + 'CancellationActions.java')
+WORKLOADS['group-cycle'] = dict(WORKLOADS['release-batch'], extra=CORE + 'CancellationActions.java')
 WORKLOADS['callback'] = dict(WORKLOADS['inbox'], scenarios=['raw-session-4', 'raw-async-4', 'envelope-async-4'],
                              added=[], shared=[*WORKLOADS['inbox']['shared'], CORE + 'SessionQueue.java'])
 # Compare normal exchanges after repeating the deadline check at delivery.

@@ -3,12 +3,10 @@
 import argparse
 import json
 from pathlib import Path
-import re
 import statistics
-import subprocess
 
 from package_profiles import parse_json, privacy_check
-from session_admission import CORE, ORDER, PROBE, ROOT, RUNTIMES, collect, matches_runtime, schedule, settings, sha
+from session_admission import ROOT, RUNTIMES, collect, paired_fingerprints, schedule, verify_pair, verify_setup
 
 SOURCE = 'ominicat-core/src/main/java/io/ominicat/core/'
 BENCH = 'ominicat-benchmarks/src/main/java/io/ominicat/benchmarks/'
@@ -19,37 +17,18 @@ CASES = [['DRAIN', 16, 512, 1024], ['DRAIN', 256, 512, 1024], ['DRAIN', 8192, 12
          ['CLOSE', 8192, 128, 512], ['FAIL', 8192, 128, 512], ['CLOSE', 65536, 64, 256]]
 PROBES = [BENCH + 'SessionStorageProbe.java', BENCH + 'DirectStateProbe.java',
           'scripts/session_storage.py', 'scripts/session_admission.py']
-SOURCES = [SOURCE + name + '.java' for name in ('Frame', 'Pipeline', 'PipelineSession', 'SessionQueue',
-                                                 'SessionOptions', 'WorkerThreads', 'AsyncEmitter')]
+COMMON = [SOURCE + name + '.java' for name in ('Frame', 'Pipeline', 'PipelineSession', 'SessionQueue',
+                                                'SessionOptions', 'WorkerThreads', 'AsyncEmitter')]
+SOURCES = dict.fromkeys('AB', COMMON)
 
 
 def fingerprints(roots):
-    commit = subprocess.check_output(['git', '-C', roots['A'], 'rev-parse', 'HEAD'], text=True).strip()
-    return dict(baseCommit=commit, probeSha256=sha(PROBE), fixtures={p: sha(ROOT / p) for p in PROBES},
-                variants={side: dict(coreJarSha256=sha(root / CORE), sources={p: sha(root / p) for p in SOURCES})
-                          for side, root in roots.items()})
+    return paired_fingerprints(roots, PROBES, SOURCES)
 
 
 def validate(data, feature):
-    if (data['entry'], data['settings'], data['scenarios'], data['columns'], data['blocks'], data['forkOrder']) != (
-            ENTRY, settings(feature), CASES, COLUMNS, 3, ORDER):
-        raise ValueError('unexpected lifetime workload')
-    if (not re.fullmatch('[0-9a-f]{40}', data['baseCommit']) or not data['host']['jvm']
-            or not matches_runtime(data['host']['jvm'][0], feature)):
-        raise ValueError('missing baseline or runtime')
-    if set(data['fixtures']) != set(PROBES) or set(data['variants']) != {'A', 'B'}:
-        raise ValueError('missing sources')
-    hashes = [data['probeSha256'], *data['fixtures'].values()]
-    a, b = (data['variants'][side] for side in 'AB')
-    for part in (a, b):
-        if set(part['sources']) != set(SOURCES):
-            raise ValueError('missing runtime files')
-        hashes.extend([part['coreJarSha256'], *part['sources'].values()])
-    changes = {p for p in SOURCES if a['sources'][p] != b['sources'][p]}
-    if (changes != {SOURCE + 'PipelineSession.java', SOURCE + 'SessionQueue.java'}
-            or a['coreJarSha256'] == b['coreJarSha256']
-            or any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in hashes)):
-        raise ValueError('unexpected lifetime comparison')
+    verify_setup(data, feature, entry=ENTRY, columns=COLUMNS, cases=CASES)
+    verify_pair(data, PROBES, SOURCES, {SOURCE + 'PipelineSession.java', SOURCE + 'SessionQueue.java'})
     for row, (block, fork, side, case) in zip(data['rows'], schedule(CASES), strict=True):
         if ((row['block'], row['fork'], row['variant']) != (block, fork, side)
                 or [row[key] for key in COLUMNS] != case):

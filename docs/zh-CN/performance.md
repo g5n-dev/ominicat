@@ -111,7 +111,7 @@ Camel 同样在同步路由之前只有一个队列，因此队列数量不能�
 | 机制与源码 | 避免或控制的工作 | 仍然存在的成本与边界 |
 | --- | --- | --- |
 | [类型化派发](../../ominicat-core/src/main/java/io/ominicat/core/Pipeline.java) | 同步阶段在同一调用栈上调用下一处理器，不引入每阶段线协议编解码、队列或线程交接。直接嵌入可省去会话调度。 | 当前直接调用使用每条流水线不可变的 `DirectStage` 执行计划，以及每次新建的 `DirectInvocation` 状态。会话的[作用域 sink](../../ominicat-core/src/main/java/io/ominicat/core/SynchronousSink.java) 与捕获的 continuation 保持不变。直接调用方负责串行访问可变处理器并清理；预先建立计划会增加构建成本。 |
-| [会话所有权](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) | 单一拥有者工作线程串行执行线性阶段、重置与逆序清理。外部回调将下一阶段的 continuation 入队。 | FIFO 使用 `ReentrantLock`、`Condition` 和 `ArrayDeque`。队列项和线程交接有成本。异步 continuation 顺序取决于回调到达。 |
+| [会话所有权](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) | 单一拥有者工作线程串行执行线性阶段、重置与逆序清理。外部回调将下一阶段的 continuation 入队。 | `ReentrantLock` 保护 `SessionQueue`。等待空位的提交者使用 `Condition`。工作线程按接纳顺序恢复异步续接。中断会使共享代际失效，工作线程随后执行清理动作，再进行重置。 |
 | [独立工作限额](../../ominicat-core/src/main/java/io/ominicat/core/PipelineSession.java) | 待处理项和活跃异步句柄分别受配置容量的数量限制；饱和会明确反馈。 | 两者不共享一个合并预留池，也不是总内存限制。载荷大小、正在执行的工作和插件状态应分别预算。 |
 | [有界并行组合](../../ominicat-core/src/main/java/io/ominicat/core/ParallelProcessor.java) | 显式分支工作线程和逐分支输出缓冲限制并发与保留的帧引用；全部分支成功后按声明顺序汇合结果。 | 共享截止时间覆盖分支调度／等待，不覆盖所有下游投递。缓冲帧引用不等于载荷字节／RSS 限额，已发射的 sink 外部作用不能回滚。 |
 | [容器处理边界](../../ominicat-server/src/main/java/io/ominicat/server/OminiCatServer.java) | 正常处理器工作在会话工作线程运行，与 Netty NIO 事件循环分离；网络写入前检查待发送编码载荷字节和可写性。 | I/O 回调解码帧并处理连接。会话工作线程构造自己的处理阶段。输出编码、Netty 任务、套接字和原生缓冲都有各自成本。写入完成不等于客户端消费。 |
