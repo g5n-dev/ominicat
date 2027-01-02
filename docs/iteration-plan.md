@@ -853,6 +853,10 @@ Java 17 passed 956 tests with coverage, SBOM and 512 stress seeds. Java 21 and 2
 
 [Resetting a full session queue](performance-audit.md#resetting-a-full-session-queue) bounds clearing work and releases oversized backing arrays. At one million pending frames versus `fbfa5b0`, interrupt return measured 148.42×, 136.68× and 124.02× on Java 17, 21 and 25. Replacement delivery measured 34.30×, 22.82× and 27.45×. At 256 frames delivery measured 1.06–1.16×. See whole-cycle regressions and the rejected contiguous implementation before changing capacity. Java 17 passed 961 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 187 and 187 focused tests. The archive covers 144 JMH forks and 648 reset processes including the rejected alternative.
 
+## Storage after session completion
+
+[Session storage](performance-audit.md#storage-after-session-completion) now returns frame and stage storage to zero slots before notifying the caller. `RetiredSessionStorageTest` checks this in the completion callback. All 288 lifetime processes confirmed the expected slot counts, including one million reference and one million stage slots after graceful drain. Verify startup argument reachability separately on virtual workers. Java 17 coverage and SBOM passed 965 tests with 512 stress seeds. Java 21 and 25 passed 191 and 191 focused checks.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

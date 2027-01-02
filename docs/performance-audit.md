@@ -5925,6 +5925,60 @@ python3 scripts/paired_workload.py reports/local/session-reset.json --base repor
 python3 scripts/paired_workload.py reports/performance-audit/session-reset-2027-01-02/paired.json
 ```
 
+## Storage after session completion
+
+A caller can keep a completed `PipelineSession` to read its metrics. On `e429741` the queue was empty and its payload references were cleared, but a graceful drain still held the arrays at their peak capacity. The worker also kept the table of retired operations and any reusable cancellation buffer. B drops the arrays and releases this bookkeeping after all cleanup, under the lock that publishes terminal state. The callback outcome and rejection counter remain available.
+
+`SessionStorageProbe` holds one ordinary input behind a running stage. The stage fills the remaining slots with continuations before the caller requests drain, close or failure. The first warmup counts both kinds of slots across all pages at peak. Each cycle checks all expected replies, the terminal cause, late emission and input rejection, and accounting. It measures one fresh session from creation through completion and the rejection checks. After the timer stops it reads the arrays and operation field on the retained session. Slots gives the total for **each** kind of array across all pages in all six processes. A released frame array uses a shared empty array. The earlier reset change already dropped the large arrays in the 65536-entry close control. Allocation per lifetime includes all threads and probe checks. Slot counts describe reachable capacity, separate from allocation and GC timing.
+
+The [Java 17](../reports/performance-audit/session-storage-2027-01-02/java17.json), [Java 21](../reports/performance-audit/session-storage-2027-01-02/java21.json), [Java 25](../reports/performance-audit/session-storage-2027-01-02/java25.json) archives contain observations and hashes of the fixture, kernel sources and both JARs. Apple M2 Pro, macOS 26.3 arm64, fixed 512 MiB heap, Homebrew 17.0.21.1 and 21.0.13.1 and Temurin 25.0.5.1. Each case runs three ABBA blocks, with reversed case order in block 2. The 288 fresh JVMs use a single caller. Arrows show A → B means of six process values per side. P50 and P99 use within-process quantiles. The ratio gives the mean and range of three block ratios for P50. At 48 observations P99 is the slowest cycle. Short sessions include worker creation and scheduling.
+
+| Java | Stop | Capacity | Warmup/samples | Slots | P50 µs | A/B | P99 µs | CPU µs | KiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | DRAIN | 16 | 512/1024 | 16 → 0 | 60.95 → 59.97 | 1.02× [0.98–1.07] | 109.44 → 106.65 | 161.59 → 162.69 | 2.55 → 2.55 |
+| 17 | DRAIN | 256 | 512/1024 | 256 → 0 | 76.73 → 76.90 | 1.00× [0.98–1.01] | 138.10 → 140.06 | 244.05 → 248.66 | 6.42 → 6.42 |
+| 17 | DRAIN | 8192 | 128/512 | 8192 → 0 | 433.85 → 439.60 | 0.99× [0.98–0.99] | 552.73 → 558.49 | 527.52 → 536.22 | 130.58 → 130.58 |
+| 17 | DRAIN | 65536 | 64/256 | 65536 → 0 | 2857.63 → 2836.26 | 1.01× [1.00–1.01] | 3169.88 → 3104.13 | 2979.91 → 2957.59 | 1026.68 → 1026.68 |
+| 17 | DRAIN | 1000000 | 8/48 | 1000000 → 0 | 42605.47 → 43199.28 | 0.99× [0.97–1.00] | 44951.84 → 45325.30 | 43009.16 → 43602.76 | 8330.21 → 8328.10 |
+| 17 | CLOSE | 8192 | 128/512 | 8192 → 0 | 176.08 → 176.75 | 1.00× [0.99–1.00] | 248.65 → 250.48 | 284.52 → 289.89 | 134.02 → 134.02 |
+| 17 | FAIL | 8192 | 128/512 | 8192 → 0 | 176.35 → 178.36 | 0.99× [0.98–1.00] | 243.99 → 272.17 | 276.60 → 289.67 | 133.94 → 133.94 |
+| 17 | CLOSE | 65536 | 64/256 | 0 → 0 | 727.56 → 730.84 | 1.00× [0.99–1.00] | 864.21 → 897.47 | 845.17 → 850.70 | 1030.12 → 1030.11 |
+| 21 | DRAIN | 16 | 512/1024 | 16 → 0 | 53.42 → 51.99 | 1.04× [0.94–1.18] | 98.93 → 103.15 | 182.92 → 177.28 | 6.45 → 6.41 |
+| 21 | DRAIN | 256 | 512/1024 | 256 → 0 | 64.65 → 63.82 | 1.01× [0.99–1.03] | 127.58 → 129.82 | 218.20 → 226.53 | 9.70 → 9.67 |
+| 21 | DRAIN | 8192 | 128/512 | 8192 → 0 | 424.97 → 425.11 | 1.00× [1.00–1.00] | 540.10 → 554.17 | 575.83 → 577.12 | 134.44 → 134.38 |
+| 21 | DRAIN | 65536 | 64/256 | 65536 → 0 | 2940.28 → 2939.38 | 1.00× [1.00–1.00] | 3187.53 → 3124.13 | 3124.80 → 3124.70 | 1030.16 → 1030.19 |
+| 21 | DRAIN | 1000000 | 8/48 | 1000000 → 0 | 42324.90 → 42048.41 | 1.01× [1.00–1.02] | 45223.64 → 44377.00 | 42951.06 → 42516.88 | 8333.91 → 8331.27 |
+| 21 | CLOSE | 8192 | 128/512 | 8192 → 0 | 165.71 → 167.68 | 0.99× [0.97–1.01] | 268.06 → 268.75 | 332.18 → 335.88 | 138.01 → 138.05 |
+| 21 | FAIL | 8192 | 128/512 | 8192 → 0 | 162.45 → 164.87 | 0.99× [0.93–1.04] | 283.20 → 269.97 | 328.16 → 334.67 | 138.13 → 137.99 |
+| 21 | CLOSE | 65536 | 64/256 | 0 → 0 | 740.42 → 735.40 | 1.01× [0.99–1.02] | 938.36 → 955.87 | 940.13 → 941.33 | 1033.70 → 1033.71 |
+| 25 | DRAIN | 16 | 512/1024 | 16 → 0 | 55.34 → 57.35 | 0.97× [0.91–1.02] | 100.78 → 103.01 | 172.85 → 174.45 | 5.93 → 5.92 |
+| 25 | DRAIN | 256 | 512/1024 | 256 → 0 | 56.04 → 54.65 | 1.03× [0.98–1.05] | 116.93 → 114.02 | 151.65 → 151.71 | 9.05 → 8.99 |
+| 25 | DRAIN | 8192 | 128/512 | 8192 → 0 | 424.58 → 428.69 | 0.99× [0.98–1.00] | 522.71 → 528.44 | 542.38 → 547.55 | 134.46 → 134.52 |
+| 25 | DRAIN | 65536 | 64/256 | 65536 → 0 | 2812.97 → 2782.38 | 1.01× [0.98–1.03] | 3039.26 → 3067.12 | 3005.05 → 2977.68 | 1030.48 → 1030.59 |
+| 25 | DRAIN | 1000000 | 8/48 | 1000000 → 0 | 43996.14 → 43836.41 | 1.00× [0.99–1.01] | 46552.32 → 45962.88 | 44881.68 → 44375.92 | 8334.56 → 8331.13 |
+| 25 | CLOSE | 8192 | 128/512 | 8192 → 0 | 173.41 → 175.40 | 0.99× [0.97–1.01] | 265.31 → 259.28 | 304.74 → 314.23 | 138.26 → 138.25 |
+| 25 | FAIL | 8192 | 128/512 | 8192 → 0 | 172.07 → 170.08 | 1.01× [1.01–1.02] | 260.56 → 261.70 | 300.71 → 302.07 | 138.10 → 138.28 |
+| 25 | CLOSE | 65536 | 64/256 | 0 → 0 | 738.90 → 741.94 | 1.00× [0.99–1.00] | 875.56 → 930.41 | 921.34 → 929.81 | 1033.92 → 1033.96 |
+
+The operation table was reachable on A for every case and absent on B. On each JDK the largest graceful drain released a million reference slots and a million integer slots. Allocations per lifetime barely changed. At 256 frames the Java 17 median changed by 0.17 µs. Across the matrix, the largest median increase was 3.6% at 16 frames on Java 25. Java 17 failure P99 increased from 243.99 to 272.17 µs. The checks cover session-owned storage even when a cancellation action throws. A separate reachability test is needed for the worker's initial task, which can retain an output target after a virtual thread exits.
+
+Separate Java 17 JFR recordings cover startup and 128 warmup and 1024 measured sessions at 65536 slots. Rows give the leading CPU leaf and sample count, the top weighted allocation class, collections and summed pauses.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `drain-65536` | A | `SessionQueue.add` (35) | `Frame[]` | 5 | 6.13 |
+| `drain-65536` | B | `SessionQueue.add` (42) | `Frame[]` | 5 | 5.98 |
+
+```sh
+git worktree add --detach reports/local/storage-base e429741e3a820f1329c478c0f6be251bccea36ba
+(cd reports/local/storage-base && ./mvnw -B -ntp -pl ominicat-core -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-benchmarks -am -DskipTests clean package
+# Run once with each matching JDK on PATH.
+feature=17
+python3 scripts/session_storage.py "reports/local/storage-$feature.json" --java "$feature" --collect reports/local/storage-base
+python3 scripts/session_storage.py "reports/performance-audit/session-storage-2027-01-02/java$feature.json" --java "$feature"
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
