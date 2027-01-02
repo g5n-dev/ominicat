@@ -358,7 +358,7 @@ Swap stages without changing the kernel. For a model pipeline, select provider p
 
 Speech recognition and synthesis adapters use **utterance/turn requests**. They do not provide continuous provider-native streaming ASR/TTS, WebRTC, acoustic echo cancellation, or automatic speaker diarization. The browser supports manual interruption. The [ASR/TTS interaction guide](docs/scenario-coverage.md) maps practical needs to technical mechanisms, runnable fixtures and remaining gaps, including assistant history and automatic barge-in.
 
-Ready-to-edit configurations include [voice](config/voice.yaml), [vision](config/vision.yaml), [separate audio tracks](config/dual-stream.yaml), [transcript policies](config/conversation.yaml), and [a step sequence](config/steps.yaml).
+Ready-to-edit configurations include [voice](config/voice.yaml), [interactive voice with 20 ms playback frames](config/voice-streaming.yaml), [vision](config/vision.yaml), [separate audio tracks](config/dual-stream.yaml), [transcript policies](config/conversation.yaml), and [a step sequence](config/steps.yaml).
 
 ## Embed the runtime
 

@@ -1,5 +1,6 @@
 package io.ominicat.server;
 
+import static io.ominicat.server.VoiceFixtures.*;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,10 +34,6 @@ class VoiceRecoveryTest {
     private static final boolean EXAMPLE_TIMEOUT = Boolean.getBoolean("ominicat.testVoiceExampleTimeout");
     private static final int IDLE_MILLIS = EXAMPLE_TIMEOUT ? 10_000 : 500;
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final FrameCodec CODEC = new FrameCodec();
-    private static final String INTERRUPT = "{\"type\":\"interrupt\"}";
-    private static final String BOUNDARY = "{\"type\":\"turn_end\"}";
-    private static final String END = "{\"type\":\"end\"}";
     private static final byte[] OLD = samples(320, (byte) 11);
     private static final byte[] NEW = samples(160, (byte) 22);
     private static final byte[] REPLY = samples(240, (byte) 33);
@@ -263,35 +260,12 @@ class VoiceRecoveryTest {
         return bytes;
     }
 
-    private static void sendTurn(RawWebSocketClient socket, byte[] pcm, long offset) throws Exception {
-        assertEquals(101, socket.status);
-        socket.text(CODEC.encode(new Frame.Audio(ByteBuffer.wrap(pcm), 16000, 1, "mic", offset)));
-        socket.text(BOUNDARY);
-    }
-
-    private static void expect(RawWebSocketClient socket, String json) throws IOException {
-        var message = socket.read();
-        assertEquals(1, message.opcode());
-        assertEquals(json, message.text());
-    }
-
     private static void verifyReplacement(RawWebSocketClient socket, boolean chunks, long start) throws Exception {
         expect(socket, CODEC.encode(new Frame.Text("new reply")));
         expect(socket, CODEC.encode(chunks
                 ? new Frame.Audio(ByteBuffer.wrap(REPLY), 24000, 1, "speech", start)
                 : new Frame.Audio(ByteBuffer.wrap(REPLY), 24000, 1)));
-        expect(socket, BOUNDARY); // Chat completion.
-        expect(socket, BOUNDARY); // Upstream boundary with an empty speech buffer.
-        socket.text(END);
-        expect(socket, END);
-        assertEquals(1000, socket.read().closeCode());
-    }
-
-    private static void awaitEmpty(OminiCatServer server) throws InterruptedException {
-        long start = System.nanoTime();
-        var empty = new OminiCatServer.Resources(0, 0, 0, 0, 0);
-        while (!server.resources().equals(empty) && System.nanoTime() - start < SECONDS.toNanos(3)) Thread.sleep(5);
-        assertEquals(empty, server.resources());
+        finish(socket);
     }
 
     private record Request(Stage stage, int turn, byte[] body) { }

@@ -463,6 +463,7 @@ java -cp 'ominicat-server/target/ominicat-server.jar:plugins/*' \
 
 - [离线回显](config/demo.yaml)：文字、音频、图像和转写的传输验证。
 - [语音管线](config/voice.yaml)：分段转写 → 提示模板 → 流式文本生成 → 语音合成。
+- [交互语音](config/voice-streaming.yaml)使用 20 毫秒播放帧，在上一句仍在合成时处理下一句。
 - [图像输入](config/vision.yaml)：编码图像进入兼容模型接口。
 - [独立音轨](config/dual-stream.yaml)：声道拆分、各流隔离及可配置归属。
 - [会话策略](config/conversation.yaml)、[步骤流程](config/steps.yaml)和[确定性回放](docs/zh-CN/examples/README.md)。

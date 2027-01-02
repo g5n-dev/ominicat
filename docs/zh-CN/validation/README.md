@@ -89,6 +89,17 @@ python validation/summarize.py reports/local/deep/soak reports/local/deep/analys
 
 [首段语音实验](../performance-audit.md#聊天最后一次增量前的语音合成)用 `--collect first-speech-off` 做跨版本对照，用 `--collect first-speech` 比较分隔符选项。两阶段 WebSocket 夹具核对文本、PCM 字节、位置、顺序和 HTTP 请求数。`VoiceRecoveryTest` 覆盖五阶段示例。
 
+## 交互语音配置
+
+`StreamingVoiceTest` 在下一轮聊天发出 256 段增量时保持上一轮合成连接开启，检查完整交付和打断替换，包括提示历史及采样位置。独立用例在合成仍有进展时让后续边界排队超时，并核对文本可以续期而注释不能。旧 HTTP 响应结束前就重新连接，还检查取消的队列计时器不会影响替换轮次。以下试验使用两份示例原有的超时配置。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+./mvnw -B -ntp -pl ominicat-server -am -Dtest=StreamingVoiceTest -Dominicat.testVoiceExampleTimeout=true -Dsurefire.failIfNoSpecifiedTests=false test
+python3 scripts/paired_transport.py reports/local/streaming-example.json --collect streaming-example
+python3 scripts/paired_transport.py reports/performance-audit/streaming-example-2027-01-02/paired.json
+```
+
 ## 验证检查器本身
 
 `NegativeControl.java` 在调用方选择的回环端口上提供故意错误的 `corrupt` 和 `drop` 夹具。将其与其他驱动程序一起编译，用观测器端口运行夹具，再让短时 `Soak` 指向它。损坏夹具必须无法通过载荷检查；丢弃夹具必须无法通过每客户端进度检查，即使错误在测量停止后才到达。其观测器值明确为占位值，因此这些对照不属于资源测量。[已记录的负向对照](../../../reports/deep/harness-controls.json) 保留了两次预期拒绝。

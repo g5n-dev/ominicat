@@ -1,0 +1,55 @@
+# Interactive option. Requires OPENAI_API_KEY and a client that plays positioned PCM.
+# Microphone input is still utterance-based. Send turn_end after each utterance.
+# Queues count waiting frames, including passthrough data and turn boundaries.
+host: 127.0.0.1
+port: 8080
+# Bounds both pending session work and live operations across all stages.
+queueCapacity: 512
+maxSessions: 32
+maxFrameBytes: 1048576
+idleTimeoutSeconds: 120
+initializationTimeoutSeconds: 10
+resetTimeoutSeconds: 10
+writeTimeoutSeconds: 10
+drainTimeoutSeconds: 90
+stages:
+  - type: openai-transcribe
+    options:
+      model: gpt-4o-mini-transcribe
+      apiKeyEnv: OPENAI_API_KEY
+      maxAudioBytes: "4194304"
+      timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
+      providerQueueCapacity: "64"
+      providerQueueTimeoutMillis: "30000"
+  - type: transcript-gate
+  - type: prompt-template
+    options:
+      inputSpeaker: user
+      role: assistant
+      instruction: "Give a concise response to the latest turn."
+      maxTurns: "16"
+  - type: openai-chat
+    options:
+      model: gpt-4o-mini
+      apiKeyEnv: OPENAI_API_KEY
+      maxOutputTokens: "256"
+      timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
+      # Comments and empty deltas cannot keep a stalled response alive.
+      contentIdleTimeoutMillis: "10000"
+      providerQueueCapacity: "64"
+      providerQueueTimeoutMillis: "30000"
+  - type: openai-speech
+    options:
+      model: gpt-4o-mini-tts
+      apiKeyEnv: OPENAI_API_KEY
+      voice: alloy
+      # Emit 960 bytes of 24 kHz mono PCM before waiting for more speech.
+      pcmChunkMillis: "20"
+      maxTextChars: "4096"
+      timeoutSeconds: "30"
+      bodyIdleTimeoutMillis: "10000"
+      # Accommodate a burst of text deltas while the preceding reply plays.
+      providerQueueCapacity: "320"
+      providerQueueTimeoutMillis: "30000"

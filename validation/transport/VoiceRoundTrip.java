@@ -70,19 +70,12 @@ public final class VoiceRoundTrip {
     }
 
     private static RuntimeConfig configuration(Path file, int port, int millis, boolean queued, boolean upstream,
-                                                 boolean timed) throws IOException {
+                                                 boolean timed, boolean published) throws IOException {
         String url = "http://127.0.0.1:" + port + "/v1";
         String example = Files.readString(file).replace("\nport: 8080\n", "\nport: 0\n")
                 .replace("apiKeyEnv: OPENAI_API_KEY", "apiKeyEnv: \"\"\n      baseUrl: " + url)
                 .replaceAll("(?m)^      model: .+$", "      model: synthetic");
-        if (millis > 0) example = example.replace("voice: alloy", "voice: alloy\n      pcmChunkMillis: \"" + millis + "\"");
-        if (queued) example = example.replace("voice: alloy", "voice: alloy\n      providerQueueCapacity: \"16\"");
-        if (upstream) {
-            example = example.replace("maxAudioBytes:", "providerQueueCapacity: \"64\"\n      maxAudioBytes:")
-                    .replace("maxOutputTokens:", "providerQueueCapacity: \"64\"\n      maxOutputTokens:");
-        }
-        if (timed) example = example.replace("providerQueueCapacity:",
-                "providerQueueTimeoutMillis: \"5000\"\n      providerQueueCapacity:");
+        if (!published) example = customize(example, millis, queued, upstream, timed);
         Path temporary = Files.createTempFile("ominicat-voice-", ".yaml");
         RuntimeConfig config;
         try {
@@ -94,11 +87,18 @@ public final class VoiceRoundTrip {
                 List.of("openai-transcribe", "transcript-gate", "prompt-template", "openai-chat", "openai-speech"))) {
             throw new AssertionError("unexpected voice example");
         }
+        if (published && config.queueCapacity() != (millis == 0 ? 128 : 512)) {
+            throw new AssertionError("unexpected session capacity");
+        }
         for (var stage : config.stages()) {
             var options = stage.options();
             if (stage.type().startsWith("openai-") && (!url.equals(options.get("baseUrl"))
                     || !"".equals(options.get("apiKeyEnv")) || !"synthetic".equals(options.get("model")))) {
                 throw new AssertionError("synthetic endpoints required");
+            }
+            if (published) {
+                checkPublished(stage, millis);
+                continue;
             }
             if (stage.type().startsWith("openai-")) {
                 String expected = stage.type().equals("openai-speech")
@@ -110,6 +110,35 @@ public final class VoiceRoundTrip {
             }
         }
         return config;
+    }
+
+    private static void checkPublished(RuntimeConfig.Stage stage, int millis) {
+        if (!stage.type().startsWith("openai-")) return;
+        boolean speech = stage.type().equals("openai-speech");
+        boolean chat = stage.type().equals("openai-chat");
+        boolean stream = millis != 0;
+        String queue = speech ? "320" : "64";
+        var options = stage.options();
+        if (!"30".equals(options.get("timeoutSeconds")) || !"10000".equals(options.get("bodyIdleTimeoutMillis"))
+                || !java.util.Objects.equals(stream ? queue : null, options.get("providerQueueCapacity"))
+                || !java.util.Objects.equals(stream ? "30000" : null, options.get("providerQueueTimeoutMillis"))
+                || !java.util.Objects.equals(stream && chat ? "10000" : null, options.get("contentIdleTimeoutMillis"))
+                || !java.util.Objects.equals(stream && speech ? "20" : null, options.get("pcmChunkMillis"))
+                || options.containsKey("firstSpeechDelimiter")) {
+            throw new AssertionError("unexpected voice example settings");
+        }
+    }
+
+    private static String customize(String example, int millis, boolean queued, boolean upstream, boolean timed) {
+        if (millis > 0) example = example.replace("voice: alloy", "voice: alloy\n      pcmChunkMillis: \"" + millis + "\"");
+        if (queued) example = example.replace("voice: alloy", "voice: alloy\n      providerQueueCapacity: \"16\"");
+        if (upstream) {
+            example = example.replace("maxAudioBytes:", "providerQueueCapacity: \"64\"\n      maxAudioBytes:")
+                    .replace("maxOutputTokens:", "providerQueueCapacity: \"64\"\n      maxOutputTokens:");
+        }
+        if (timed) example = example.replace("providerQueueCapacity:",
+                "providerQueueTimeoutMillis: \"5000\"\n      providerQueueCapacity:");
+        return example;
     }
 
     private static void respond(HttpExchange exchange, String type, String value, int delay) throws IOException {
@@ -202,14 +231,15 @@ public final class VoiceRoundTrip {
     }
 
     public static void main(String[] args) throws Exception {
-        String scenario = args[0];
+        boolean published = args[0].startsWith("example-");
+        String scenario = published ? args[0].substring("example-".length()) : args[0];
         boolean waitTrial = scenario.startsWith("wait-");
         boolean gap = scenario.startsWith("gap-") || waitTrial && !scenario.equals("wait-burst");
         boolean offloadTrial = gap || waitTrial || scenario.equals("upstream-burst");
         boolean pair = gap || scenario.startsWith("pair-");
         boolean queueTrial = pair || offloadTrial || scenario.startsWith("single-");
         int millis = switch (args[1]) {
-            case "A" -> queueTrial ? 20 : 0;
+            case "A" -> !published && queueTrial ? 20 : 0;
             case "B" -> 20;
             default -> throw new IllegalArgumentException(args[1]);
         };
@@ -237,13 +267,13 @@ public final class VoiceRoundTrip {
         http.start();
         try {
             RuntimeConfig config = configuration(Path.of(args[2]), http.getAddress().getPort(),
-                    millis, queued, upstream, timed);
+                    millis, queued, upstream, timed, published);
             try (var server = new OminiCatServer(config, new PluginRegistry()).start()) {
                 try (var client = new RawWebSocketClient(server.port())) {
                     if (client.status != 101) throw new AssertionError("upgrade");
                     client.socket.setSoTimeout(10000);
                     client.socket.setReceiveBufferSize(1 << 20);
-                    TransportTrial.run(scenario, (trial.speech.frames() + 4) * (pair ? 2 : 1), warmup, samples,
+                    TransportTrial.run(args[0], (trial.speech.frames() + 4) * (pair ? 2 : 1), warmup, samples,
                             index -> trial.exchange(client, index, pair));
                     client.text(END);
                     expect(client, END);
