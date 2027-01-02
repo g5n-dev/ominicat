@@ -7,6 +7,7 @@
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const query = new URLSearchParams(location.search);
   const chunks = query.has('chunks'), finish = query.get('finish');
+  const packetSamples = 24 * Number(query.get('packet') || 20);
   let player = null;
   const records = [];
   let source, stream, active, finished = false, expected = 0;
@@ -95,7 +96,7 @@
       }
       await until(() => r.boundaries === 2 && r.ended === count && r.feedMs > 0, 16000);
       check(r.played === count && r.bytes === count * 2 && r.text === 'turn ' + turn, 'turn content');
-      check(r.frames === (chunks ? count / 480 : 1), 'PCM frames');
+      check(r.frames === (chunks ? count / packetSamples : 1), 'PCM frames');
       records.push(r);
     }
     if (!finish) return $('finish').click();
@@ -129,7 +130,7 @@
           const size = atob(frame.data).length;
           check(frame.channels === 1 && frame.sampleRate === 24000, 'wire format');
           if (chunks) {
-            check(size === 960 && frame.startSample === expected && frame.streamId === 'speech', 'position');
+            check(size === packetSamples * 2 && frame.startSample === expected && frame.streamId === 'speech', 'position');
             expected += size / 2;
           }
           active.bytes += size;

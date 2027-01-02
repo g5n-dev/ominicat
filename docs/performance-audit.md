@@ -5228,6 +5228,32 @@ python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples
 python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/held.json
 ```
 
+## HTTP delivery and speech packet duration
+
+The [Studio fixture](#from-recording-stop-to-playback) uses `config/voice-streaming.yaml` on one browser/server build at `26760cb`. Only `pcmChunkMillis` varies within a comparison. A keeps 20 ms, B uses 10 ms and C uses 100 ms. Each five-second response contains the same 120000 PCM samples at 24 kHz. The synthetic peer writes [480 bytes every 10 ms](../reports/performance-audit/studio-cadence-2027-01-02/peer-10.json) or [1920 bytes every 40 ms](../reports/performance-audit/studio-cadence-2027-01-02/peer-40.json), starting one interval after headers. The checks require enough bytes for the first packet, the expected length, track and position of every received packet, both turn boundaries and exact playback samples. A service that withholds PCM until the end has a [separate control](#from-recording-stop-to-playback).
+
+The archives pin both configurations, the browser driver, Java sources, JAR and environment. Each comparison uses 18 independent Google Chrome 159.0.8154.113 and Java 17 server pairs on Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1 with a fixed 512 MiB heap. Each pair plays two immediate 100 ms warmup replies followed by two measured replies. Blocks use ABCCBA, BCAACB and CABBAC. Each time cell reports the mean and range of six process averages in ms. Start and completion are relative to stopping the microphone. The ratio compares planned start in A with the indicated setting in each block. Gaps count replies with at least one positive scheduling gap. No device latency, browser allocations or remote model behavior was measured.
+
+| HTTP ms | PCM ms | Packets | Planned start | A/setting | Last ended | Gaps |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 20 | 250 | 44.12 [41.45–46.10] | — | 5042.39 [5040.95–5044.65] | 2/12 |
+| 10 | 10 | 500 | 33.62 [30.75–35.45] | 1.31 [1.29–1.34]× | 5031.86 [5030.10–5033.25] | 2/12 |
+| 10 | 100 | 50 | 125.24 [122.80–127.60] | 0.35 [0.34–0.36]× | 5123.58 [5121.25–5126.65] | 2/12 |
+| 40 | 20 | 250 | 69.39 [67.80–70.75] | — | 5068.21 [5065.00–5069.65] | 1/12 |
+| 40 | 10 | 500 | 69.78 [65.30–72.20] | 0.99 [0.97–1.02]× | 5067.68 [5062.35–5072.05] | 0/12 |
+| 40 | 100 | 50 | 150.23 [147.60–152.55] | 0.46 [0.46–0.46]× | 5148.95 [5145.90–5151.60] | 3/12 |
+
+With 10 ms HTTP writes, halving the PCM packet duration advanced planned playback by 10.51 ms. For 40 ms writes, the same change doubled the message count with no consistent timing benefit. A 100 ms packet must wait for three 40 ms writes, so its first possible delivery is at 120 ms. The small sample does not establish a gap rate for any setting. The interactive example retains 20 ms. Check actual HTTP delivery before choosing a shorter packet.
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+PYTHONPATH=scripts python3 -m unittest test_paired_studio_voice
+for p in peer-10 peer-40; do
+  python3 scripts/paired_studio_voice.py "reports/local/$p.json" --profile "$p" --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-cadence-2027-01-02/$p.json"
+done
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

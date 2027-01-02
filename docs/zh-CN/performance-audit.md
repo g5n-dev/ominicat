@@ -5228,6 +5228,32 @@ python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples
 python3 scripts/paired_studio_voice.py reports/performance-audit/studio-examples-2027-01-02/held.json
 ```
 
+## HTTP 发包周期与语音分块时长
+
+[Studio 夹具](#从停止录音到播放)使用 `26760cb` 的同一版页面和服务端，以及 `config/voice-streaming.yaml`。每组比较只改 `pcmChunkMillis`。A 保持 20 毫秒，B 设为 10 毫秒，C 设为 100 毫秒。每个五秒回复都含相同的 120000 个 24 kHz PCM 采样。合成对端发出响应头后等待一个周期，随后[每 10 毫秒写入 480 字节](../../reports/performance-audit/studio-cadence-2027-01-02/peer-10.json)或[每 40 毫秒写入 1920 字节](../../reports/performance-audit/studio-cadence-2027-01-02/peer-40.json)。检查首包对应的字节是否已足量发出、每包长度、轨道与采样位置、两条轮次边界和全部播放采样。服务到末尾才发送 PCM 时另有[对照](#从停止录音到播放)。
+
+归档固定两份配置、浏览器驱动、Java 源码、JAR 和运行环境。每组比较在 Apple M2 Pro、macOS 26.3 arm64 上独立启动 18 对 Google Chrome 159.0.8154.113 及 Java 17 服务端进程，使用 Homebrew Java 17.0.21.1 和固定 512 MiB 堆。每对进程先用两次立即返回的 100 毫秒回复预热，再测两次回复。区组顺序为 ABCCBA、BCAACB、CABBAC。时间列以毫秒给出六个进程均值的平均值及范围。起播和播完均从停止录音算起。倍数为各区组 A 与对应分块时长的计划起播时间之比。间隙统计至少出现一次调度间隙的回复数。未测设备延迟、浏览器分配量或远程模型表现。
+
+| HTTP 毫秒 | PCM 毫秒 | 包数 | 计划起播 | A/当前组 | 播放结束 | 有间隙 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 20 | 250 | 44.12 [41.45–46.10] | — | 5042.39 [5040.95–5044.65] | 2/12 |
+| 10 | 10 | 500 | 33.62 [30.75–35.45] | 1.31 [1.29–1.34]× | 5031.86 [5030.10–5033.25] | 2/12 |
+| 10 | 100 | 50 | 125.24 [122.80–127.60] | 0.35 [0.34–0.36]× | 5123.58 [5121.25–5126.65] | 2/12 |
+| 40 | 20 | 250 | 69.39 [67.80–70.75] | — | 5068.21 [5065.00–5069.65] | 1/12 |
+| 40 | 10 | 500 | 69.78 [65.30–72.20] | 0.99 [0.97–1.02]× | 5067.68 [5062.35–5072.05] | 0/12 |
+| 40 | 100 | 50 | 150.23 [147.60–152.55] | 0.46 [0.46–0.46]× | 5148.95 [5145.90–5151.60] | 3/12 |
+
+上游每 10 毫秒写入一次时，分块时长减半让计划起播提前 10.51 毫秒。上游每 40 毫秒写入一次时，消息数量仍翻倍，起播没有稳定改善。100 毫秒分块要等三次 40 毫秒的写入，最早在 120 毫秒时才能发送。样本量较小，不能据此推算各设置的间隙发生率。交互示例保留 20 毫秒，建议先确认实际 HTTP 发包周期再选用更短的分块。
+
+```sh
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+PYTHONPATH=scripts python3 -m unittest test_paired_studio_voice
+for p in peer-10 peer-40; do
+  python3 scripts/paired_studio_voice.py "reports/local/$p.json" --profile "$p" --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-cadence-2027-01-02/$p.json"
+done
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。
