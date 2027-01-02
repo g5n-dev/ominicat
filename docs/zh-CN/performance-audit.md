@@ -5143,6 +5143,49 @@ for p in burst paced; do
 done
 ```
 
+## Studio 播放时的 PCM 解码
+
+A 使用 `7c05b5a`。B 通过解码后每包的视图读取小端有符号采样。支持 `Uint8Array.fromBase64` 的浏览器直接得到字节，其余浏览器仍转换 `atob` 返回的二进制字符串。待播放的连续音频最多保留 100 个视图，写入一个音频缓冲区，无需反复拼接输入。仍核对同轨连续性，每段不超过一秒及 1 MiB，合计最多 15 秒和 32 段。
+
+[解码测量](../../reports/performance-audit/studio-decoding-2027-01-02/browser.json)用 Apple M2 Pro、macOS 26.3 arm64 和 Google Chrome 159.0.8154.113 在 JSON 解析后调用页面函数。测试时钟与音频接收端保留各声道输出，在计时外逐采样核验。一次操作解码并调度一个 20 毫秒包、一个五秒整包或突发的 250 个包，采样率为 24 kHz。回退组隐藏原生解码。计时包含类型化数组创建，不含日志渲染、真实音频设备、网络传输或 JVM 执行。未测量浏览器分配量。
+
+探针预热 3 批，测量 7 批。每组对比按 ABBA、BAAB、ABBA 顺序启动 12 个独立进程。时间列为六个进程均值的平均值与范围，倍数为三个配对区组的均值及范围，文件含代码和浏览器指纹。
+
+| 输入 | 每批操作数 | A µs/op | B µs/op | A/B |
+| --- | ---: | ---: | ---: | ---: |
+| mono-20ms | 4096 | 4.12 [4.04–4.22] | 1.81 [1.74–1.88] | 2.27 [2.26–2.30] |
+| mono-5s | 24 | 742.96 [732.74–751.79] | 172.22 [169.64–174.40] | 4.31 [4.29–4.35] |
+| stereo-5s | 12 | 1476.39 [1463.10–1491.67] | 337.10 [325.00–351.19] | 4.38 [4.34–4.44] |
+| burst-5s | 12 | 724.40 [719.05–739.29] | 324.01 [310.71–333.33] | 2.24 [2.18–2.30] |
+| legacy-20ms | 4096 | 3.65 [3.49–3.73] | 2.53 [2.42–2.65] | 1.44 [1.42–1.48] |
+| legacy-burst | 12 | 705.95 [695.24–715.48] | 525.00 [507.14–540.48] | 1.34 [1.34–1.35] |
+
+独立的[突发](../../reports/performance-audit/studio-decoding-2027-01-02/burst.json)和[原速](../../reports/performance-audit/studio-decoding-2027-01-02/paced.json)试验使用[完整 Studio 夹具](#studio-浏览器语音实测)，每组在同一主机上启动 12 对独立浏览器和服务端进程。使用本地合成 HTTP 对端和固定 512 MiB 堆的 Homebrew Java 17.0.21.1。两版都用 20 毫秒 PCM 分块和 8 毫秒提前量。先用两次 100 毫秒回复预热，再测两次五秒回复，每次核验全部 120000 个采样。下表除调度间隙总时长外，均从点击停止起计，单位为毫秒。两份文件均记录两版服务端 JAR 指纹。
+
+| 观测项 | 突发 A | 突发 B | 原速 A | 原速 B |
+| --- | ---: | ---: | ---: | ---: |
+| 收到首包 | 16.50 [14.60–18.70] | 14.33 [12.70–17.00] | 41.23 [37.05–45.00] | 41.03 [38.40–44.50] |
+| 首次调度 | 16.63 [14.65–18.80] | 14.48 [12.90–17.15] | 41.39 [37.15–45.20] | 41.23 [38.60–44.80] |
+| 计划起播 | 24.63 [22.65–26.80] | 22.48 [20.90–25.15] | 49.39 [45.15–53.20] | 49.23 [46.60–52.80] |
+| 间隙 | 0.00 [0.00–0.00] | 0.00 [0.00–0.00] | 0.56 [0.00–2.00] | 0.00 [0.00–0.00] |
+| 最后播放结束事件 | 5022.22 [5019.50–5024.10] | 5019.43 [5016.60–5021.30] | 5048.45 [5045.15–5051.30] | 5047.13 [5044.60–5051.30] |
+
+使用原生解码时，处理单个 20 毫秒包测得 2.27×。在同一浏览器中强制回退并直接读取二进制字符串中的采样，小包和突发分别测得 1.44× 和 1.34×。一整个五秒立体声包约节省 1.14 毫秒。收益限于该操作。完整突发试验中的首包本身就提前了 2.17 毫秒。原速响应时，从收到第一包到首次调度的时间由 0.17 变为 0.20 毫秒。两版浏览器计时范围有较大重叠，当前证据不足以判断感知延迟有变化。
+
+```sh
+git worktree add --detach reports/local/decode-base 7c05b5afb672d0e2c4be56b5d77374e327fe0cf4
+(cd reports/local/decode-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package
+node --test scripts/test_console.cjs
+python3 scripts/verify_playback.py /path/to/chromium
+python3 scripts/paired_media.py reports/local/decode.json --base reports/local/decode-base --browser /path/to/chromium --profile decoding
+python3 scripts/paired_media.py reports/performance-audit/studio-decoding-2027-01-02/browser.json
+for p in paced burst; do
+  python3 scripts/paired_studio_voice.py "reports/local/decode-$p.json" --profile "$p" --base reports/local/decode-base --browser /path/to/chromium
+  python3 scripts/paired_studio_voice.py "reports/performance-audit/studio-decoding-2027-01-02/$p.json"
+done
+```
+
 ## 其余优化候选
 
 调整写入组上限时，请在实际目标并发量下复跑[突发与打断对照](#websocket-有序分组写入)，覆盖慢读端并测量单帧尾延迟。

@@ -49,3 +49,16 @@ class MediaMeasurementTest(unittest.TestCase):
             mutate(data)
             with self.assertRaises(ValueError), redirect_stdout(StringIO()):
                 media.summarize(data)
+
+    def test_decoding_checks_all_samples_and_retains_fallback_runs(self):
+        path = media.ROOT / 'reports/performance-audit/studio-decoding-2027-01-02/browser.json'
+        data = media.parse_json(path.name, media.privacy_check(path.name, path.read_bytes()))
+        with redirect_stdout(StringIO()):
+            summary = media.summarize(data)
+        self.assertEqual(set(media.DECODING['cases']), set(summary))
+        for name, field, change in [('burst-5s', 'packets', 249), ('stereo-5s', 'channels', 1),
+                                    ('mono-20ms', 'checked', 0), ('legacy-burst', 'fallback', False)]:
+            invalid = copy.deepcopy(data)
+            invalid['rows'][0]['results'][name][field] = change
+            with self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                media.summarize(invalid)
