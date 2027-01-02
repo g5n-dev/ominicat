@@ -5254,6 +5254,83 @@ for p in peer-10 peer-40; do
 done
 ```
 
+## Buffering microphone packets
+
+Recognition buffers PCM until a boundary. With no prior task outstanding, it can finish the bounded append on the session worker. Any earlier request, waiting packet or pending timeout prevents this shortcut. `MicrophoneQueueTest` sends 500 distinct packets through a 512-slot session with a one-slot provider queue. The loopback endpoint checks every byte of the 10 s WAV. It also holds a previous upload while another packet waits, verifies rejection at capacity and checks cancellation, reset and the byte limit. `QueueDeadlineTest` covers expiry behind active work.
+
+`MicrophoneIngressProbe` opens a fresh one-stage session, submits 1–500 immutable 640-byte packets at 16 kHz, sends a text marker, drains and checks the output and accounting. No HTTP is issued. `timed` uses 1024 waiting slots and a 30 s budget, `queued` disables the budget and `sync` also disables the provider queue. Allocation includes the caller. The Java 17 GC profiler can miss allocations by short-lived workers. The socket measurements below count all JVM threads.
+
+Baseline `b9860b4` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/mic-ingress-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `timed-1` | 90894.14 [90150.03–91875.77] | 89720.40 [88843.11–90493.15] | 1.01× [1.01–1.02] | 10515.90 → 10409.08 |
+| `timed-25` | 96042.30 [94581.68–98024.43] | 93065.64 [91443.16–96171.80] | 1.03× [1.03–1.04] | 17012.42 → 13326.72 |
+| `timed-256` | 179779.49 [172118.56–190520.79] | 112920.24 [111799.76–113548.95] | 1.59× [1.57–1.61] | 90477.22 → 49633.09 |
+| `timed-500` | 278963.15 [274838.79–284100.07] | 132216.17 [131015.10–133900.30] | 2.11× [2.09–2.14] | 163848.98 → 83366.86 |
+| `queued-500` | 249331.03 [243549.84–254858.52] | 131749.03 [130703.21–132302.68] | 1.89× [1.86–1.92] | 147041.88 → 83070.79 |
+| `sync-25` | 40806.82 [40635.23–41155.80] | 41005.08 [40582.75–41251.44] | 1.00× [0.99–1.00] | 5299.76 → 5360.13 |
+| `sync-500` | 69715.59 [69046.04–70173.26] | 70650.25 [69640.84–72041.66] | 0.99× [0.97–1.00] | 56604.88 → 56636.81 |
+
+At 25 and 500 packets the timed batch ratios were 1.03× [1.03–1.04] and 2.11× [2.09–2.14]. Allocation for 500 packets was 160 → 81 KiB/op. Without queue deadlines it measured 1.89× [1.86–1.92]. The synchronous 500-packet control measured 0.99× [0.97–1.00].
+
+A separate overload check uses the same JARs, 64 waiting slots, 500 packets and 48 warmups before counting 160 sessions per build on Java 17.0.21.1 / 21.0.13.1 / 25.0.5.1. Successful baseline counts were 38 / 24 / 11 in that order. All three candidate runs completed 160. Failed sessions count as rejections and do not enter any latency table. The result depends on the relative speeds of the two workers.
+
+The [socket comparison](../reports/performance-audit/mic-socket-2027-01-02/paired.json) uses the same two server JARs with `config/voice-streaming.yaml`. Only the port, credentials, models and endpoints are replaced for local testing. Each TCP turn sends all microphone packets without pacing, then a boundary. The peers check the complete WAV, the prompt and both chat deltas. The client verifies all 50 reply packets and both boundaries. First ends when the first PCM reply passes validation. Full ends after the final turn boundary. The same paired order runs 12 fresh Java 17 processes per row with 48 warmups and 128 samples each. Values show means and ranges over processes, paired ratios over blocks and separate means for per-process P99, CPU and allocation, including all peers.
+
+| Microphone packets | First A ms | First B ms | Full A ms | Full B ms | Full A/B | Full P99 ms | CPU ms | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 | 2.29 [2.24–2.32] | 2.27 [2.15–2.38] | 2.63 [2.57–2.66] | 2.61 [2.51–2.70] | 1.00× [1.00–1.01] | 4.07 → 3.91 | 12.82 → 12.07 | 1130.15 → 1124.81 |
+| 100 | 3.62 [3.39–3.74] | 3.76 [3.40–4.28] | 3.93 [3.69–4.06] | 4.07 [3.70–4.62] | 0.97× [0.92–1.00] | 5.24 → 6.04 | 20.28 → 19.43 | 1873.79 → 1850.19 |
+| 500 | 13.08 [12.44–13.35] | 13.99 [13.73–14.13] | 13.36 [12.74–13.66] | 14.26 [14.01–14.41] | 0.94× [0.93–0.95] | 15.59 → 16.37 | 40.92 → 34.39 | 5842.52 → 5715.65 |
+
+In the [write control](../reports/performance-audit/mic-writes-2027-01-02/paired.json) the same fixture increases only the ASR waiting capacity to 512 on both builds. This keeps the 500-packet burst within the bound even if the ASR worker has not started. The first schedule issues six socket writes per microphone frame for header, mask and payload. The second uses a 2048-byte buffer and flushes one complete frame at a time. Write counts refer to Java calls, not TCP packets. Both check every WAV upload and reply as above. Send measures elapsed time through the final input flush. ASR check ends when the peer has verified the uploaded WAV. Both start at the beginning of the client send loop. The two clocks overlap. The columns show the same process and block statistics as above.
+
+| Write pattern | Send A ms | Send B ms | ASR check A ms | ASR check B ms | Full ms | Full A/B | Full P99 ms | CPU ms | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Six per packet | 11.68 [11.43–11.83] | 12.42 [12.24–12.62] | 12.21 [11.95–12.34] | 12.96 [12.76–13.19] | 13.68 → 14.46 | 0.95× [0.92–0.96] | 15.98 → 16.20 | 41.20 → 34.21 | 5849.46 → 5715.34 |
+| One per frame | 2.17 [2.07–2.23] | 2.18 [1.86–2.37] | 2.85 [2.73–2.96] | 2.78 [2.48–2.97] | 4.45 → 4.37 | 1.02× [0.97–1.09] | 5.92 → 5.97 | 22.91 → 20.92 | 5746.88 → 5662.05 |
+
+Keep the change for admission under a burst and lower CPU cost. Full turns with 25 packets were effectively unchanged. With the usual unbuffered peer the mean rose by 0.14 ms at 100 packets and 0.90 ms at 500 packets, and both P99 values rose. At 500 packets the mean CPU cost fell by 16%. In the 512-slot control, 0.74 ms of the 0.79 ms elapsed increase with six writes per packet appeared before the client finished sending. With one write per frame the elapsed ratio straddled parity. Socket activity on both sides overlaps the send loop. These timings locate the increase but cannot assign it to a particular scheduler or kernel operation. The leading CPU samples in the socket recordings came from generating fixture data at startup. Check packet pacing and client buffering on the target system. The example still uses 64 ASR waiting slots.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `timed-500` | A | `AbstractQueuedSynchronizer.acquire` (38) | `Object[]` | 56 | 50.73 |
+| `timed-500` | B | `AbstractQueuedSynchronizer.acquire` (17) | `Object[]` | 107 | 83.48 |
+
+A separate socket recording includes setup, 48 warmups and 128 measured turns of 500 microphone packets, including all peers.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `example-mic-500` | A | `Random.nextBytes` (50) | `byte[]` | 13 | 40.20 |
+| `example-mic-500` | B | `Random.nextBytes` (47) | `byte[]` | 13 | 34.93 |
+
+Run the following after the build commands below. Change the Java runtime for each overload check.
+
+```sh
+python3 scripts/paired_transport.py reports/local/mic-socket.json --base reports/local/mic-ingress-base --collect mic-socket
+python3 scripts/paired_transport.py reports/performance-audit/mic-socket-2027-01-02/paired.json
+python3 scripts/paired_transport.py reports/local/mic-writes.json --base reports/local/mic-ingress-base --collect mic-writes
+python3 scripts/paired_transport.py reports/performance-audit/mic-writes-2027-01-02/paired.json
+probe=ominicat-benchmarks/target/ominicat-benchmarks.jar
+for root in reports/local/mic-ingress-base .; do
+  jar="$root/ominicat-server/target/ominicat-server.jar"
+  java -Xms512m -Xmx512m -Dominicat.serverSha256="$(shasum -a 256 "$jar" | cut -d' ' -f1)" \
+    -Dominicat.probeSha256="$(shasum -a 256 "$probe" | cut -d' ' -f1)" \
+    -cp "$jar:$probe" io.ominicat.benchmarks.MicrophoneIngressProbe
+done
+```
+
+```sh
+git worktree add --detach reports/local/mic-ingress-base b9860b4c3a46432f4a04c36a402f786c78ab585f
+(cd reports/local/mic-ingress-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/mic-ingress.json --base reports/local/mic-ingress-base --collect mic-ingress
+python3 scripts/paired_workload.py reports/performance-audit/mic-ingress-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.

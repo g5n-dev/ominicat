@@ -811,6 +811,12 @@ The [playback decoder](performance-audit.md#decoding-pcm-for-studio-playback) re
 
 [PCM timing](performance-audit.md#http-delivery-and-speech-packet-duration) covers 36 fresh browser and server pairs. Going from 20 ms to 10 ms advanced planned playback by 10.51 ms with 10 ms HTTP writes and had no consistent benefit with 40 ms writes. The shorter setting doubles the WebSocket message count. Keep 20 ms in the interactive example and check the target service before tuning. All 7 browser fixture checks and 107 Node tests passed. All four clean close checks played 120000 samples. Earlier browser results were validated again.
 
+## Buffering microphone packets
+
+[Buffering microphone packets](performance-audit.md#buffering-microphone-packets) on the session worker when recognition is idle allows 500 packets through a one-slot provider queue. An active or waiting call retains FIFO order and its original deadline. Across 84 JMH JVMs the 500-packet timed batch measured 2.11× [2.09–2.14]. Across 36 socket JVMs the 500-packet turn measured 0.94×, allocating 5842.52 → 5715.65 KiB per turn. With 512 waiting slots on both sides, 24 additional loopback JVMs measured 0.95× with six writes per frame and 1.02× with one buffered write.
+
+Java 17 passed 941 tests with coverage, SBOM and 512 stress seeds. Java 21 and 25 passed 127 and 84 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

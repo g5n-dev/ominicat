@@ -505,6 +505,14 @@ WORKLOADS['timeout-phases'] = dict(WORKLOADS['content-timeout'],
     shared=[*WORKLOADS['content-timeout']['shared'], TRANSPORT + 'ServerMetrics.java',
             TRANSPORT + 'WebSocketEndpoint.java', TRANSPORT + 'WebSocketWrites.java', TRANSPORT + 'DeadlineStage.java', *[BODY + filename + '.java' for filename in (
                 'ResponseBudget', 'QueueDeadline', 'QueuedProvider', 'ProviderTimers', 'SpeechTurn')]])
+WORKLOADS['mic-ingress'] = dict(
+    fixture='MicrophoneIngressProbe', method='submit', parameter='scenario',
+    scenarios=['timed-1', 'timed-25', 'timed-256', 'timed-500', 'queued-500', 'sync-25', 'sync-500'],
+    variants={'A': None, 'B': None}, source=BODY + 'QueuedProvider.java',
+    shared=[*[CORE + name + '.java' for name in ('Frame', 'Pipeline', 'PipelineSession', 'WorkerThreads',
+                                                 'SessionQueue', 'spi/PluginRegistry')],
+            *[BODY + name + '.java' for name in ('TranscriptionFactory', 'PcmUtterance', 'CompatibleClient',
+                                                 'QueueDeadline', 'ProviderTimers', 'Options')]])
 WORKLOADS['queue-alarms'] = dict(
     fixture='QueueAlarmProbe', method='submit', parameter='scenario', worker_teardown=True,
     scenarios=['live-1', 'live-16', 'live-256', 'live-1024', 'held-1', 'held-16', 'held-256', 'held-1024',

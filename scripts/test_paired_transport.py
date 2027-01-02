@@ -30,6 +30,8 @@ ARCHIVES = {
     'first-speech-off': 'first-speech-off-2027-01-02',
     'first-speech': 'first-speech-2027-01-02',
     'streaming-example': 'streaming-example-2027-01-02',
+    'mic-socket': 'mic-socket-2027-01-02',
+    'mic-writes': 'mic-writes-2027-01-02',
     'timeout-counts': 'timeout-counts-2027-01-01',
     'capacity': 'capacity-2027-01-01',
     'yaml': 'yaml-settings-2027-01-01',
@@ -533,3 +535,25 @@ class TransportEvidenceTest(unittest.TestCase):
         del bad['hashes']['runtime'][trial.STREAMING_EXAMPLE]
         with self.assertRaisesRegex(ValueError, 'source or artifact'):
             trial.summarize(bad)
+
+    def test_microphone_write_control_validates_both_clock_boundaries(self):
+        normal = self.matrix_metadata('mic-socket')
+        controls = self.matrix_metadata('mic-writes')
+        for side in 'AB':
+            self.assertEqual(normal['hashes'][side], controls['hashes'][side])
+        self.assertTrue(normal['hashes']['fixture'].items() <= controls['hashes']['fixture'].items())
+        for field in ('sendNs', 'uploadNs'):
+            for wrong in (0, -1, 2**62, True):
+                data = self.saved('mic-writes')
+                data['rows'][0]['counters'][field] = wrong
+                with self.assertRaisesRegex(ValueError, 'microphone timing'):
+                    trial.summarize(data)
+
+    def test_microphone_uses_identical_streaming_options_and_replies(self):
+        data = self.saved('mic-socket')
+        a, b = (data['hashes'][side] for side in 'AB')
+        self.assertEqual({trial.SERVER, *trial.MIC_INGRESS}, {path for path in a if a[path] != b[path]})
+        self.assertEqual(a[trial.STREAMING_EXAMPLE], b[trial.STREAMING_EXAMPLE])
+        data['rows'][0]['responses'] = 5
+        with self.assertRaisesRegex(ValueError, 'workload'):
+            trial.summarize(data)

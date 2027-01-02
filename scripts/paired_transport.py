@@ -324,6 +324,18 @@ WORKLOADS['streaming-example'] = dict(
            'example-pair-paced-5s': {'A': 10, 'B': 508}},
     iterations=dict.fromkeys(('example-paced-1s', 'example-paced-5s',
                               'example-delayed-5s', 'example-pair-paced-5s'), (2, 5)))
+MIC_INGRESS = [BODY + 'TranscriptionFactory.java', SPEECH_QUEUE]
+WORKLOADS['mic-socket'] = dict(
+    VOICE, config=STREAMING_EXAMPLE, flags=['B'],
+    shared=[path for path in WORKLOADS['streaming-example']['shared'] + [BODY + 'ProviderTimeout.java']
+            if path not in MIC_INGRESS and path != VOICE['config']],
+    changed=MIC_INGRESS, added=[],
+    cases={'example-burst': 54, 'example-mic-100': 54, 'example-mic-500': 54})
+WORKLOADS['mic-writes'] = dict(
+    WORKLOADS['mic-socket'], fixture='MicrophoneTiming',
+    helpers=[*VOICE['helpers'], PROBES + 'VoiceRoundTrip.java'],
+    classes=[*VOICE['classes'], 'VoiceRoundTrip.class'],
+    cases={'example-writes-500': 54, 'example-buffered-500': 54})
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
@@ -410,6 +422,11 @@ def summarize(data):
                     or not all(positive(counts[name]) for name in roles)
                     or type(counts['compilationMs']) is not int or not 0 <= counts['compilationMs'] < 2**63):
                 raise ValueError('invalid turn CPU counters')
+        if spec['fixture'] == 'MicrophoneTiming':
+            counts = row.get('counters')
+            if (not isinstance(counts, dict) or set(counts) != {'sendNs', 'uploadNs'}
+                    or any(not positive(t) or t > row['first']['totalNs'] for t in counts.values())):
+                raise ValueError('invalid microphone timing')
         if 'spacing_ns' in spec:
             elapsed = row.get('elapsedNs')
             if (not positive(elapsed) or elapsed < row['complete']['totalNs']

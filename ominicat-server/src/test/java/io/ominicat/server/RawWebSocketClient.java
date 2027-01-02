@@ -1,8 +1,10 @@
 package io.ominicat.server;
 
+import java.io.BufferedOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -13,10 +15,13 @@ import java.util.Base64;
 final class RawWebSocketClient implements AutoCloseable {
     final Socket socket;
     final int status;
+    private final OutputStream output;
 
     RawWebSocketClient(int port) throws IOException { this(port, ""); }
 
-    RawWebSocketClient(int port, String extraHeaders) throws IOException {
+    RawWebSocketClient(int port, String extraHeaders) throws IOException { this(port, extraHeaders, false); }
+
+    RawWebSocketClient(int port, String extraHeaders, boolean bufferFrames) throws IOException {
         socket = new Socket();
         try {
             socket.setReceiveBufferSize(1024);
@@ -34,6 +39,8 @@ final class RawWebSocketClient implements AutoCloseable {
                 if (value < 0) throw new EOFException("Upgrade response ended early");
                 headers.append((char) value);
             }
+            // The optional buffer joins small header and payload writes until frame() flushes.
+            output = bufferFrames ? new BufferedOutputStream(socket.getOutputStream(), 2048) : socket.getOutputStream();
             status = Integer.parseInt(headers.substring(0, headers.indexOf("\r\n")).split(" ")[1]);
         } catch (IOException | RuntimeException failure) {
             try { socket.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
@@ -44,7 +51,6 @@ final class RawWebSocketClient implements AutoCloseable {
     void text(String text) throws IOException { frame(1, text.getBytes(StandardCharsets.UTF_8)); }
 
     synchronized void frame(int opcode, byte[] payload) throws IOException {
-        var output = socket.getOutputStream();
         output.write(0x80 | opcode);
         if (payload.length < 126) output.write(0x80 | payload.length);
         else if (payload.length <= 65535) {
