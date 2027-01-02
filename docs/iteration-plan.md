@@ -779,6 +779,12 @@ Java 17 coverage and SBOM passed 925 tests with 512 stress seeds. Java 21 passed
 
 [Speech packet timeout](performance-audit.md#waiting-for-a-complete-speech-packet) extends `contentIdleTimeoutMillis` to chunked `openai-speech`. The default remains `0`. The streaming example uses 12000 ms. Full packets renew this wait. Partial bytes do not. Java 17 coverage and SBOM passed 932 tests with 512 stress seeds. Java 21 passed 172 focused tests and Java 25 passed 36. The full example timers ran on Java 17 and 25. The disabled/enabled ratios in 108 JMH forks were 1.00 [0.99–1.00] at 48000 bytes and 0.98 [0.96–1.00] at 240002 bytes with byte idle enabled.
 
+## Parsing short chat events within one response
+
+[Short chat event parsing](performance-audit.md#parsing-short-chat-events-within-one-response) reuses parser state within a single HTTP response. With 128 deltas, 1.17× in the decoder became 1.04× over loopback HTTP, with 47.2% less allocation on the latter path. One-delta requests and large events saw no consistent speedup. Java 25 passed 139 focused tests. Checks cover 2000 adjacent events, 2000 mutated objects, truncated fields, duplicate keys and a peer holding the connection open.
+
+Java 17 coverage and SBOM passed 936 tests and 512 stress seeds. Java 21 passed 139 focused tests.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

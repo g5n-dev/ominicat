@@ -43,6 +43,12 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
     }
 
     static void readStream(CompatibleClient.Response response, FrameSink next) throws Exception {
+        try (var deltas = new ChatDelta()) {
+            readEvents(response, next, deltas);
+        }
+    }
+
+    private static void readEvents(CompatibleClient.Response response, FrameSink next, ChatDelta deltas) throws Exception {
         SseLines lines = new SseLines(response.stream());
         var event = new SseLines.Event();
         int consumed = 0;
@@ -55,7 +61,7 @@ public final class ChatFactory implements ConcurrentProcessorFactory {
             if (length == 0) {
                 if (event.length() == 0) continue;
                 if (event.matches("[DONE]")) return;
-                String content = ChatDelta.read(event.data(), event.length());
+                String content = deltas.read(event.data(), event.length());
                 event.clear();
                 if (content != null && !content.isEmpty()) {
                     response.checkActive();

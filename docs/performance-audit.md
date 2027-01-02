@@ -4987,6 +4987,61 @@ python3 scripts/paired_workload.py reports/performance-audit/pcm-progress-repeat
 ./mvnw -B -ntp -pl ominicat-server -am -Dtest=SpeechContentTimeoutTest,StreamingVoiceTest -Dominicat.testVoiceExampleTimeout=true -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
+## Parsing short chat events within one response
+
+The first comparison covers UTF-8 decoding, bounded SSE framing, JSON validation and exact ordered text without HTTP. The old path (A) made one parser per event. B uses one reader per response for complete object candidates up to 2048 UTF-16 units with no surrounding whitespace. Each read exposes only one event. Both the unread input and Jackson’s buffered characters must be exhausted before emission. Long events, padded objects and other roots keep direct array parsing. A reader for every payload slowed large strings in a pilot. The threshold limits copying and leaves all existing line and event limits intact.
+
+The single event, eight large comments and eight large payloads are controls. Other cases use 128 deltas. `metadata` adds request IDs, nested fields, escaped text and Unicode. `mixed` interleaves eight 4096-character prefixes. `padded` appends two spaces per event.
+
+Baseline `b724f21` (A) and candidate (B) use the same [first fixture](../reports/performance-audit/event-window-2027-01-02/paired.json) and [second fixture](../reports/performance-audit/event-window-http-2027-01-02/paired.json) on separate server JARs. Both archives include all iterations and SHA-256 hashes for sources and artifacts. Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1, JMH 1.37, 512 MiB fixed heap and one caller with GC profiling. Each JVM runs 3 × 500 ms warmup, then 5 × 500 ms measurement. The sixth iteration with teardown is archived separately for fixtures that own workers. Times show the mean and range of six JVM means per side. A/B reports the mean and range of three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `one` | 966.33 [953.51–991.29] | 977.74 [963.84–1005.44] | 0.99× [0.97–1.01] | 26016.01 → 26072.01 |
+| `ascii` | 27771.34 [27120.49–28393.71] | 23735.57 [23251.14–24209.29] | 1.17× [1.17–1.18] | 123552.33 → 32168.28 |
+| `unicode-cr` | 37999.36 [36556.86–38728.00] | 33246.46 [32131.93–34002.97] | 1.14× [1.12–1.17] | 127648.45 → 36264.39 |
+| `fragmented` | 53800.30 [52703.10–54553.30] | 49224.12 [48182.08–49840.07] | 1.09× [1.08–1.10] | 127648.63 → 36264.58 |
+| `multiline` | 28280.41 [27738.37–28582.71] | 23978.39 [23597.30–24185.98] | 1.18× [1.16–1.19] | 123552.34 → 32168.28 |
+| `comment-32k` | 108540.53 [106248.08–110378.89] | 106280.07 [106168.72–106392.38] | 1.02× [1.02–1.03] | 33173.28 → 28173.24 |
+| `payload-16k` | 154263.88 [152137.00–156033.69] | 154135.03 [152379.25–156639.07] | 1.00× [0.99–1.01] | 310961.82 → 311017.82 |
+| `metadata` | 99207.01 [96720.37–104839.63] | 95565.82 [93263.37–97017.70] | 1.04× [1.02–1.07] | 131709.17 → 40305.12 |
+| `mixed` | 65088.80 [64825.22–65528.53] | 61166.68 [60741.52–61486.36] | 1.06× [1.06–1.07] | 201700.77 → 116064.72 |
+| `padded` | 27879.14 [27222.67–28345.66] | 27779.04 [27251.57–28522.81] | 1.00× [1.00–1.01] | 123552.33 → 123608.33 |
+
+Reading 128 short ASCII deltas took 27.77 → 23.74 µs and allocation fell 74.0%. The Unicode and seven-byte fragment ratios were 1.14× and 1.09×. With metadata the time ratio was 1.04× and allocation fell from 131709 to 40305 B/op. A single delta measured 0.99×. Large and padded cases were near parity. Those last two controls each allocated 56 B/op more, independent of event count in these runs.
+
+The second comparison uses local HTTP, the same server JARs and content deadlines on both sides. The comments case inserts a heartbeat and an empty update before each real delta.
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `chat-1` | 128063.12 [124581.08–132919.62] | 130349.59 [126734.82–139252.02] | 0.98× [0.96–1.02] | 81095.40 → 80943.27 |
+| `chat-128` | 177008.31 [175734.68–179015.29] | 169483.20 [165018.04–171704.68] | 1.04× [1.04–1.06] | 193307.62 → 102001.38 |
+| `chat-128-idle` | 177854.31 [174742.77–182495.82] | 171559.37 [167884.14–179120.24] | 1.04× [1.02–1.05] | 193412.17 → 102168.99 |
+| `chat-128-comments` | 227882.12 [224159.13–236632.49] | 211621.16 [210310.02–213578.54] | 1.08× [1.06–1.09] | 292706.07 → 109095.48 |
+| `chat-1024` | 596740.99 [573931.24–682915.75] | 547780.75 [524485.07–633562.26] | 1.09× [1.00–1.19] | 980162.26 → 243329.84 |
+
+The HTTP path took 177.01 → 169.48 µs for 128 deltas and 227.88 → 211.62 µs with comments. At 1024 deltas, allocation fell 75.2%, while the three time ratios ranged from 1.00× to 1.19×. One delta measured 0.98× [0.96–1.02]. Streaming helps amortize the per-response state.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `metadata` | A | `UTF_8$Decoder.decodeArrayLoop` (107) | `JsonReadContext` | 21 | 29.60 |
+| `metadata` | B | `UTF_8$Decoder.decodeArrayLoop` (103) | `byte[]` | 8 | 12.56 |
+| `chat-128-comments` | A | `ReaderBasedJsonParser._parseName` (12) | `ReaderBasedJsonParser` | 20 | 41.38 |
+| `chat-128-comments` | B | `ReaderBasedJsonParser._parseName` (14) | `byte[]` | 9 | 20.50 |
+
+```sh
+git worktree add --detach reports/local/event-window-base b724f214d3e91beba189a9dbdb01ae8bdfb9f460
+(cd reports/local/event-window-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+for key in event-window event-window-http; do
+  python3 scripts/paired_workload.py "reports/local/$key.json" --base reports/local/event-window-base --collect "$key"
+done
+python3 scripts/paired_workload.py reports/performance-audit/event-window-2027-01-02/paired.json
+python3 scripts/paired_workload.py reports/performance-audit/event-window-http-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
