@@ -57,9 +57,9 @@ def matches_runtime(banner, feature):
     return re.match(rf'(?:openjdk|java) version "{feature}[."]', banner)
 
 
-def collect(base, feature=17, *, cases=SCENARIOS):
+def collect(base, feature=17, *, cases=SCENARIOS, entry=ENTRY, columns=COLUMNS, identify=fingerprints):
     roots = {'A': base, 'B': ROOT}
-    hashes = fingerprints(roots)
+    hashes = identify(roots)
     jvm = subprocess.check_output(['java', '-version'], text=True, stderr=subprocess.STDOUT).strip().splitlines()
     if len(jvm) != 3 or not matches_runtime(jvm[0], feature):
         raise ValueError(f'expected a clean Java {feature} version banner')
@@ -67,20 +67,20 @@ def collect(base, feature=17, *, cases=SCENARIOS):
     if platform.system() == 'Darwin':
         cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
     host = dict(cpu=cpu, processors=os.cpu_count(), os=platform.platform(), arch=platform.machine(), jvm=jvm)
-    report = dict(**hashes, host=host, settings=settings(feature), entry=ENTRY, columns=COLUMNS,
+    report = dict(**hashes, host=host, settings=settings(feature), entry=entry, columns=columns,
                   scenarios=cases, blocks=3, forkOrder=ORDER, rows=[])
     for block, fork, side, scenario in schedule(cases):
         core = hashes['variants'][side]['coreJarSha256']
         probe = hashes['probeSha256']
         command = ['java', *report['settings'], '-Dominicat.directState.coreSha256=' + core,
                    '-Dominicat.directState.probeSha256=' + probe, '-cp',
-                   os.pathsep.join((str(roots[side] / CORE), str(PROBE))), ENTRY, *map(str, scenario)]
+                   os.pathsep.join((str(roots[side] / CORE), str(PROBE))), entry, *map(str, scenario)]
         print('Block', block, 'fork', fork, side, scenario, flush=True)
         lines = subprocess.check_output(command, text=True, timeout=270).splitlines()
         if len(lines) != 3 or lines[:2] != ['DIRECT_STATE_CORE_SHA256=' + core, 'DIRECT_STATE_PROBE_SHA256=' + probe]:
             raise ValueError('missing or mismatched probe origins')
         report['rows'].append(dict(block=block, fork=fork, variant=side, **parse_json('sample', lines[2])))
-    if fingerprints(roots) != hashes:
+    if identify(roots) != hashes:
         raise ValueError('sources or JARs changed during collection')
     return report
 

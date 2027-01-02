@@ -25,7 +25,7 @@ OminiCat 是用于多模态会话的 Java 17+ 微内核。内核提供调度与�
 | 入口 | 执行与所有权 | 成本边界 |
 | --- | --- | --- |
 | `Pipeline.process(frame, sink)` | 在调用方线程同步调用处理器。调用方串行访问有状态处理器，并负责清理。已被会话接管或包含 `AsyncProcessor` 的管线拒绝直接使用。 | 预绑定的 `DirectStage` 计划提供后继节点；每次处理器调用创建新的作用域内 `DirectInvocation`。不引入会话 FIFO 或阶段间编解码。 |
-| `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。`SessionQueue` 用按需增长的环形缓冲区保存帧，最大长度是配置容量。阶段编号零代表外部输入，异步续接的下一阶段编号与帧按位置对应。工作线程取走帧时清除引用。丢弃队列时在同一把锁内清除两个已占用区段。 | 同步调用使用 `SessionInvocation` 保存续接并检查所属线程。执行仍有队列锁、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
+| `openSession(...).trySubmit(frame)` | 有界 FIFO 为一个所有者工作线程提供任务。`SessionQueue` 用按需增长的环形缓冲区保存帧，最大长度是配置容量。阶段编号零代表外部输入，异步续接的下一阶段编号与帧按位置对应。工作线程取走帧时清除引用。切换代次时，最多 8192 个槽位的环会清空占用的两个区段。更大的环在同一把锁内释放全部帧和阶段编号数组。首个数组最多存储 65536 项，上一代的积压数量可以加速这个数组在下一代的扩容。更大的积压按需分段，每段最多 65536 项。窗口移动时可以复用同样大小的空段。 | 同步调用使用 `SessionInvocation` 保存续接并检查所属线程。执行仍有队列锁、generation 检查和线程交接成本。已接纳的入队顺序决定续接顺序。 |
 
 [![预绑定的直接阶段拓扑与逐次调用状态](../assets/previews/reports--performance-audit--direct-state-2026-11-02--structure-zh-CN.png)](../assets/zh-CN/reports/performance-audit/direct-state-2026-11-02/structure.svg)
 

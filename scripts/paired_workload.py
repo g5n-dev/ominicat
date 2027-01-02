@@ -371,6 +371,12 @@ WORKLOADS['queue-cursor'] = dict(
     variants={'A': None, 'B': None}, source=CORE + 'SessionQueue.java',
     shared=[CORE + name + '.java' for name in (
         'PipelineSession', 'SessionOptions', 'Pipeline', 'Frame', 'WorkerThreads', 'SynchronousSink')])
+WORKLOADS['session-reset'] = dict(
+    WORKLOADS['queue-cursor'],
+    scenarios=['input-1', 'worker-1', 'worker-512', 'worker-4096', 'worker-65536',
+               'worker-131073', 'worker-1000000', 'callback-512', 'mixed-512', 'mixed-65536'])
+WORKLOADS['session-reset-mixed'] = dict(
+    WORKLOADS['session-reset'], scenarios=['mixed-512', 'mixed-65536'])
 # Hold the FIFO implementation fixed for the incremental release and callback comparisons.
 WORKLOADS['policy-start'] = dict(WORKLOADS['excerpts'],
     scenarios=['one-live-256', 'one-turn-256', 'one-turn-10000', 'one-dense-10000', 'one-wide-10000', 'one-excerpt-10000',

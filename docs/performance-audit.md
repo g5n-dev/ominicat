@@ -5738,6 +5738,193 @@ python3 scripts/paired_workload.py reports/local/audio-fields.json --base report
 python3 scripts/paired_workload.py reports/performance-audit/audio-fields-2027-01-02/paired.json
 ```
 
+## Resetting a full session queue
+
+`SessionQueue` stores a bounded ring and the stage index needed to resume each frame. An interrupt, cancellation or failure advances the generation. For rings up to 8192 slots this still clears both occupied spans. Large rings drop their frame and stage arrays together, even if already drained. The first new frame uses 16 slots. For a backlog above 8192 the previous count, capped at 65536, can skip intermediate sizes once it fits within eight times the current ring size. The hint expires at the next reset. Beyond 65536 slots the ring acquires bounded pages on demand. A moving backlog can reuse pages outside its occupied range. A 257-frame window that traversed a million-slot ring after a 65793-frame burst used three full pages including the first array and a shorter final page. The configured queue limit still applies and the worker keeps its separately selected frame until release.
+
+The following JMH control runs `SessionQueueProbe` without interruptions. It checks frame identity, order, continuation stage and terminal accounting. The numbers measure a complete burst of prebuilt frames on a persistent session, after any initial growth. `worker` emits a full burst in an async processor. `callback` emits from the benchmark thread and `mixed` alternates outside submissions and continuations. A separate sixth iteration includes teardown.
+
+Baseline `6dcb649` (A) and candidate (B) use one shared JMH 1.37 fixture and separate server JARs on the same Apple M2 Pro, macOS 26.3 arm64, Homebrew Java 17.0.21.1. One caller, fixed 512 MiB heap, GC profiler, 3 × 500 ms warmup and 5 × 500 ms measurement per fork. The [observations and SHA-256 fingerprints](../reports/performance-audit/session-reset-2027-01-02/paired.json) include all iterations plus hashes of the relevant sources and artifacts. Times give the mean and range of six fork means per side. Speedup gives the mean and range of the three block ratios (ABBA, BAAB, ABBA).
+
+| Scenario | A ns/op | B ns/op | A/B | B/op (A → B) |
+| --- | ---: | ---: | ---: | ---: |
+| `input-1` | 6170.30 [6094.70–6257.63] | 6016.28 [5942.39–6107.73] | 1.03× [1.01–1.04] | 32.08 → 32.08 |
+| `worker-1` | 6312.70 [6248.20–6416.38] | 6299.11 [6153.25–6383.42] | 1.00× [1.00–1.01] | 96.08 → 100.08 |
+| `worker-512` | 31960.68 [31175.00–34735.74] | 31424.31 [31301.23–31694.89] | 1.02× [1.00–1.06] | 104.39 → 104.38 |
+| `worker-4096` | 187675.82 [185969.91–191506.80] | 186651.70 [184055.38–190386.80] | 1.01× [0.99–1.02] | 106.20 → 106.18 |
+| `worker-65536` | 2777135.22 [2767498.05–2786106.25] | 2712996.31 [2636310.63–2743757.84] | 1.02× [1.02–1.03] | 136.21 → 135.51 |
+| `worker-131073` | 5581551.68 [5530812.99–5645117.36] | 5536561.49 [5436519.45–5700866.91] | 1.01× [0.98–1.02] | 169.06 → 168.82 |
+| `worker-1000000` | 42191479.81 [41421016.03–42648978.47] | 42401396.98 [41738855.78–42731581.25] | 1.00× [0.99–1.00] | 575.31 → 581.59 |
+| `callback-512` | 45277.10 [43001.36–46884.36] | 44654.78 [43648.74–46308.29] | 1.01× [1.00–1.04] | 1039.56 → 1003.06 |
+| `mixed-512` | 44296.60 [43510.73–45907.44] | 44488.58 [42960.75–45807.41] | 1.00× [0.98–1.02] | 6943.90 → 7024.33 |
+| `mixed-65536` | 12914176.21 [10138250.79–19573275.21] | 12065940.29 [10326947.82–13267410.42] | 1.08× [0.90–1.26] | 1953006.40 → 2090276.95 |
+
+After the first mixed run, we repeated only those two cases in 24 more JVMs, keeping both artifacts and all settings. [JSON](../reports/performance-audit/session-reset-mixed-2027-01-02/paired.json)
+
+| Case | A ns | B ns | A/B | B/op |
+| --- | ---: | ---: | ---: | ---: |
+| `mixed-512` | 44384.17 [43321.26–46166.80] | 43365.03 [41923.72–44613.17] | 1.02× [1.01–1.04] | 6992.72 → 6914.47 |
+| `mixed-65536` | 13150177.32 [12197951.80–15972112.13] | 12409500.87 [11495317.17–12927752.18] | 1.06× [0.98–1.12] | 2220286.05 → 2178593.25 |
+
+```sh
+python3 scripts/paired_workload.py reports/local/session-reset-mixed.json --collect session-reset-mixed --base reports/local/session-reset-base
+```
+
+In steady state a 131073-frame burst crosses two page boundaries. Its block ratios straddled parity. One million frames took 0.5% longer on average. The 65536-frame mixed case had a slow A fork at 19.57 ms. The time and allocation ranges vary with contention. In the separate repeat the allocation difference reversed direction and the time range still crossed parity. Both mixed recordings put thread wakeups first for CPU samples and lock wait nodes first for allocation. These observations do not establish a faster mixed path.
+
+Separate full-process JFR recordings include startup, two 1 s warmups and three 1 s measurements. Each row gives the leading CPU leaf and sample count, the highest weighted allocation class, collections and summed pauses. Compare normalized allocation in the JMH tables.
+
+| Case | Side | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | --- | ---: | ---: |
+| `worker-131073` | A | `SessionQueueProbe.check` (54) | `ConcurrentHashMap$Node[]` | 1 | 1.82 |
+| `worker-131073` | B | `AbstractQueuedSynchronizer.signalNext` (57) | `ConcurrentHashMap$Node[]` | 1 | 1.39 |
+| `mixed-65536` | A | `LockSupport.unpark` (76) | `AbstractQueuedSynchronizer$ExclusiveNode` | 4 | 8.36 |
+| `mixed-65536` | B | `LockSupport.unpark` (78) | `AbstractQueuedSynchronizer$ExclusiveNode` | 4 | 7.41 |
+
+### Interrupt to replacement output
+
+`ResetBacklogProbe` blocks a real session processor, submits the specified number of references to one immutable frame, times `interrupt()`, queues a replacement, then releases the old processor. That processor tries to emit stale output. Each cycle requires exactly one reset and only the replacement frame at the sink. The probe verifies cancelled, processed, rejected and failed counts after drain. No HTTP, model calls or audio encoding.
+
+Each comparison uses three ABBA blocks per capacity and JDK. The middle block reverses capacity order. Each side has six fresh JVMs per case. Warmup/measured cycles are 2048/4096 at capacity 256, 512/1024 at 4096, 8192 and 8193, 128/512 at 65536 and 128/256 at one million. Host and heap match the JMH controls, with Homebrew Java 17.0.21.1 and 21.0.13.1 and Temurin 25.0.5.1. The first table averages per-fork medians in µs. The ratio columns show the mean and range of three block ratios. Call measures only the return of `interrupt()`. Reply includes that call and the wait until the caller observes verified replacement output. Cycle additionally includes initial dispatch and filling the queue. The second table averages per-fork P99 values and gives whole-process CPU µs and KiB allocated per cycle. These intervals overlap. Small samples make the largest P99 cases especially sensitive to pauses.
+
+#### Why the queue uses pages
+
+The first implementation dropped a single ring and rebuilt it as one contiguous array. We rejected it even though it cut the Java 17 interrupt call from 252.45 to 5.51 µs for a million pending frames. Against the same previous kernel, whole-cycle P99 rose from 9.53 to 118.06 ms and CPU from 9.15 to 46.14 ms. Whole-cycle P99 also rose from 12.96 to 134.19 ms on Java 21 and 10.03 to 129.26 ms on Java 25. The repeated million-frame cycles used the same settings and checks in both trials. The six-capacity comparison used 216 more processes ([Java 17](../reports/performance-audit/session-reset-2027-01-02/contiguous/java17.json), [Java 21](../reports/performance-audit/session-reset-2027-01-02/contiguous/java21.json), [Java 25](../reports/performance-audit/session-reset-2027-01-02/contiguous/java25.json)). To reproduce this alternative, use the [rejected patch](../reports/performance-audit/session-reset-2027-01-02/contiguous/contiguous.patch) in a disposable copy of the candidate and follow the commands below.
+
+Extra Java 17 JFR recordings use the same probe JAR for the previous kernel (A), contiguous prototype (C) and paged implementation (B). They cover startup and 128 warmup and 256 measured million-frame cycles. Each row shows the most sampled CPU leaf and count, leading weighted allocation type and collection totals. The recordings are separate from the timing runs.
+
+| Build | CPU | Allocation | GC count | Pause ms |
+| --- | --- | --- | ---: | ---: |
+| A | `SessionQueue.add` (187) | `ConcurrentHashMap$Node[]` | 0 | 0.00 |
+| C | `SessionQueue.add` (187) | `Frame[]` | 31 | 116.60 |
+| B | `SessionQueue.add` (146) | `Frame[]` | 8 | 13.10 |
+
+#### Queue change alone from `6dcb649`
+
+[Java 17](../reports/performance-audit/session-reset-2027-01-02/java17.json), [Java 21](../reports/performance-audit/session-reset-2027-01-02/java21.json), [Java 25](../reports/performance-audit/session-reset-2027-01-02/java25.json)
+
+| JDK | Frames | Call | Call A/B | Reply | Reply A/B | Cycle | Cycle A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 256 | 0.90 → 0.95 | 0.94× [0.90, 1.00] | 7.65 → 7.68 | 1.00× [0.91, 1.05] | 16.88 → 17.51 | 0.96× [0.93, 1.01] |
+| 17 | 4096 | 1.77 → 1.70 | 1.04× [1.00, 1.10] | 9.52 → 9.46 | 1.01× [1.00, 1.03] | 53.15 → 53.27 | 1.00× [0.98, 1.02] |
+| 17 | 8192 | 2.97 → 2.80 | 1.06× [0.99, 1.15] | 10.94 → 10.58 | 1.03× [0.99, 1.11] | 88.83 → 89.15 | 1.00× [0.96, 1.03] |
+| 17 | 8193 | 2.76 → 0.80 | 3.48× [3.19, 3.88] | 10.53 → 8.74 | 1.20× [1.19, 1.22] | 87.10 → 90.63 | 0.96× [0.93, 0.99] |
+| 17 | 65536 | 17.91 → 1.69 | 10.58× [10.18, 10.80] | 26.53 → 10.22 | 2.60× [2.55, 2.62] | 585.34 → 602.57 | 0.97× [0.94, 0.99] |
+| 17 | 1000000 | 261.31 → 3.04 | 85.93× [83.35, 90.46] | 275.60 → 14.00 | 19.68× [19.22, 20.60] | 9079.03 → 8707.91 | 1.04× [1.04, 1.05] |
+| 21 | 256 | 1.13 → 1.24 | 0.91× [0.85, 0.95] | 8.92 → 9.06 | 0.98× [0.97, 1.00] | 21.02 → 21.34 | 0.99× [0.97, 1.01] |
+| 21 | 4096 | 2.01 → 1.97 | 1.02× [1.00, 1.03] | 11.99 → 11.80 | 1.02× [1.00, 1.03] | 64.55 → 63.48 | 1.02× [1.00, 1.03] |
+| 21 | 8192 | 3.05 → 3.10 | 0.98× [0.95, 1.01] | 13.01 → 13.19 | 0.99× [0.97, 1.01] | 119.52 → 121.79 | 0.98× [0.91, 1.03] |
+| 21 | 8193 | 3.06 → 1.08 | 2.83× [2.66, 3.06] | 13.01 → 11.45 | 1.14× [1.11, 1.16] | 122.67 → 122.35 | 1.00× [0.99, 1.02] |
+| 21 | 65536 | 18.10 → 2.05 | 8.85× [8.46, 9.38] | 31.61 → 15.38 | 2.06× [2.02, 2.11] | 808.51 → 845.65 | 0.96× [0.87, 1.00] |
+| 21 | 1000000 | 269.53 → 3.64 | 74.08× [72.96, 75.76] | 288.72 → 22.12 | 13.05× [12.82, 13.27] | 12364.91 → 10365.38 | 1.19× [1.15, 1.22] |
+| 25 | 256 | 1.51 → 1.65 | 0.92× [0.86, 0.96] | 9.49 → 9.96 | 0.95× [0.94, 0.97] | 22.12 → 23.00 | 0.96× [0.96, 0.97] |
+| 25 | 4096 | 4.38 → 4.48 | 0.98× [0.94, 1.01] | 14.88 → 15.19 | 0.98× [0.95, 1.02] | 66.10 → 66.17 | 1.00× [0.98, 1.02] |
+| 25 | 8192 | 7.35 → 7.38 | 1.00× [0.99, 1.00] | 17.90 → 18.03 | 0.99× [0.97, 1.01] | 105.50 → 105.34 | 1.00× [1.00, 1.00] |
+| 25 | 8193 | 7.42 → 1.48 | 5.03× [4.77, 5.24] | 18.15 → 12.28 | 1.48× [1.46, 1.49] | 105.81 → 103.26 | 1.02× [1.01, 1.03] |
+| 25 | 65536 | 50.96 → 2.42 | 21.12× [20.52, 22.27] | 66.76 → 18.19 | 3.67× [3.57, 3.72] | 667.34 → 630.10 | 1.06× [1.04, 1.08] |
+| 25 | 1000000 | 716.87 → 5.04 | 143.12× [127.27, 152.71] | 738.78 → 24.93 | 29.65× [28.85, 30.33] | 9663.28 → 10590.75 | 0.91× [0.87, 0.94] |
+
+| JDK | Frames | Call P99 | Reply P99 | Cycle P99 | CPU | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 256 | 3.88 → 4.14 | 17.26 → 17.60 | 34.60 → 36.19 | 40.52 → 43.05 | 0.11 → 0.10 |
+| 17 | 4096 | 5.56 → 5.87 | 20.68 → 19.63 | 74.22 → 79.15 | 71.79 → 74.38 | 0.14 → 0.14 |
+| 17 | 8192 | 7.80 → 7.01 | 38.61 → 20.97 | 212.21 → 112.94 | 110.72 → 107.89 | 0.13 → 0.14 |
+| 17 | 8193 | 7.13 → 4.74 | 20.63 → 19.48 | 110.12 → 129.79 | 106.32 → 124.70 | 0.13 → 48.22 |
+| 17 | 65536 | 31.47 → 8.85 | 64.08 → 34.06 | 679.87 → 705.74 | 603.13 → 638.77 | 0.14 → 320.25 |
+| 17 | 1000000 | 352.45 → 20.59 | 383.52 → 59.72 | 9597.97 → 9740.26 | 9117.61 → 8866.12 | 0.14 → 3971.17 |
+| 21 | 256 | 4.56 → 5.04 | 21.76 → 21.56 | 42.97 → 43.24 | 47.02 → 50.03 | 0.14 → 0.14 |
+| 21 | 4096 | 7.82 → 6.96 | 30.94 → 29.42 | 98.09 → 95.08 | 100.21 → 98.62 | 0.19 → 0.18 |
+| 21 | 8192 | 9.26 → 9.08 | 31.38 → 30.58 | 166.09 → 159.11 | 153.47 → 157.79 | 0.18 → 0.18 |
+| 21 | 8193 | 8.90 → 8.01 | 29.62 → 31.25 | 159.66 → 161.01 | 154.72 → 167.20 | 0.18 → 48.27 |
+| 21 | 65536 | 45.08 → 15.24 | 96.01 → 55.72 | 970.85 → 952.12 | 902.18 → 915.81 | 0.19 → 320.31 |
+| 21 | 1000000 | 379.08 → 24.29 | 414.79 → 73.24 | 13167.43 → 11263.62 | 12481.54 → 10565.79 | 0.19 → 3971.28 |
+| 25 | 256 | 5.79 → 5.96 | 23.08 → 25.36 | 46.61 → 48.85 | 67.06 → 75.48 | 0.16 → 0.18 |
+| 25 | 4096 | 10.56 → 10.06 | 34.21 → 33.84 | 99.40 → 100.27 | 117.69 → 113.27 | 0.20 → 0.20 |
+| 25 | 8192 | 13.65 → 13.33 | 35.95 → 35.98 | 140.37 → 139.86 | 150.56 → 155.36 | 0.20 → 0.20 |
+| 25 | 8193 | 13.69 → 7.39 | 36.24 → 31.60 | 140.37 → 142.60 | 150.22 → 162.71 | 0.20 → 48.29 |
+| 25 | 65536 | 72.48 → 18.10 | 112.24 → 57.72 | 773.28 → 731.64 | 712.84 → 676.96 | 0.21 → 320.31 |
+| 25 | 1000000 | 805.03 → 29.26 | 839.72 → 80.12 | 10037.02 → 11928.06 | 9735.15 → 10795.01 | 0.20 → 3971.28 |
+
+The threshold is a retention policy. A full 8192-slot ring can be reused. At 8193, dropping it buys a shorter interrupt at the cost of allocating another 48 KiB on the next full cycle. Repeated million-frame resets allocate about 3971 KiB per cycle. Reply P99 fell on all three JDKs at that capacity. Whole-cycle P99 moved from 9.60 to 9.74 ms on Java 17 and from 10.04 to 11.93 ms on Java 25. Java 25 median cycle time rose 9.6% despite the shorter call. Keep queues close to the backlog that actually needs to be admitted.
+
+#### Across revisions from `fbfa5b0` including the original FIFO and worker
+
+[Java 17](../reports/performance-audit/session-reset-2027-01-02/initial17.json), [Java 21](../reports/performance-audit/session-reset-2027-01-02/initial21.json), [Java 25](../reports/performance-audit/session-reset-2027-01-02/initial25.json)
+
+| JDK | Frames | Call | Call A/B | Reply | Reply A/B | Cycle | Cycle A/B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 256 | 1.04 → 0.94 | 1.11× [1.02, 1.16] | 8.04 → 7.57 | 1.06× [1.04, 1.10] | 18.29 → 17.06 | 1.07× [1.06, 1.09] |
+| 17 | 4096 | 2.83 → 1.76 | 1.60× [1.58, 1.64] | 10.50 → 9.39 | 1.12× [1.11, 1.13] | 67.12 → 53.29 | 1.26× [1.22, 1.30] |
+| 17 | 8192 | 4.69 → 2.80 | 1.68× [1.65, 1.70] | 12.64 → 10.42 | 1.21× [1.19, 1.23] | 117.90 → 89.17 | 1.32× [1.30, 1.33] |
+| 17 | 8193 | 4.66 → 0.78 | 5.96× [5.44, 6.37] | 12.63 → 8.53 | 1.48× [1.47, 1.50] | 118.07 → 90.40 | 1.31× [1.30, 1.32] |
+| 17 | 65536 | 32.01 → 1.72 | 18.67× [18.21, 19.23] | 42.29 → 10.29 | 4.11× [4.09, 4.14] | 642.93 → 601.33 | 1.07× [1.06, 1.08] |
+| 17 | 1000000 | 472.74 → 3.19 | 148.42× [135.67, 159.14] | 498.16 → 14.54 | 34.30× [32.00, 35.76] | 9185.85 → 8696.92 | 1.06× [1.05, 1.06] |
+| 21 | 256 | 1.20 → 1.17 | 1.03× [1.00, 1.06] | 10.15 → 8.99 | 1.13× [1.09, 1.16] | 23.71 → 21.03 | 1.13× [1.08, 1.16] |
+| 21 | 4096 | 3.06 → 1.97 | 1.56× [1.47, 1.67] | 14.88 → 11.86 | 1.26× [1.18, 1.32] | 78.94 → 64.00 | 1.23× [1.16, 1.29] |
+| 21 | 8192 | 4.90 → 3.05 | 1.61× [1.57, 1.63] | 16.83 → 13.07 | 1.29× [1.28, 1.31] | 130.89 → 121.84 | 1.08× [1.01, 1.17] |
+| 21 | 8193 | 4.92 → 1.06 | 4.66× [4.59, 4.75] | 16.68 → 11.33 | 1.47× [1.45, 1.49] | 127.19 → 120.21 | 1.06× [1.00, 1.11] |
+| 21 | 65536 | 32.62 → 1.97 | 16.55× [15.72, 17.26] | 47.62 → 14.83 | 3.21× [3.16, 3.26] | 646.13 → 841.60 | 0.77× [0.77, 0.77] |
+| 21 | 1000000 | 463.19 → 3.40 | 136.68× [128.42, 143.32] | 497.38 → 21.81 | 22.82× [22.08, 23.22] | 9604.06 → 10040.59 | 0.96× [0.89, 1.01] |
+| 25 | 256 | 1.56 → 1.50 | 1.04× [0.88, 1.22] | 10.84 → 9.35 | 1.16× [1.13, 1.23] | 26.28 → 21.87 | 1.20× [1.15, 1.25] |
+| 25 | 4096 | 4.04 → 4.31 | 0.94× [0.93, 0.95] | 15.87 → 14.86 | 1.07× [1.05, 1.08] | 77.76 → 65.70 | 1.18× [1.18, 1.19] |
+| 25 | 8192 | 6.74 → 7.33 | 0.92× [0.92, 0.92] | 18.90 → 17.94 | 1.05× [1.05, 1.06] | 124.49 → 105.15 | 1.18× [1.18, 1.19] |
+| 25 | 8193 | 6.70 → 1.42 | 4.74× [4.47, 4.94] | 18.57 → 12.01 | 1.55× [1.53, 1.55] | 124.92 → 101.94 | 1.23× [1.20, 1.24] |
+| 25 | 65536 | 45.45 → 2.49 | 18.32× [17.54, 19.46] | 62.40 → 18.40 | 3.39× [3.28, 3.47] | 838.33 → 628.05 | 1.33× [1.32, 1.35] |
+| 25 | 1000000 | 640.74 → 5.21 | 124.02× [109.78, 136.62] | 676.48 → 24.68 | 27.45× [26.12, 28.52] | 12036.44 → 10327.88 | 1.17× [1.16, 1.17] |
+
+| JDK | Frames | Call P99 | Reply P99 | Cycle P99 | CPU | KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 17 | 256 | 4.28 → 4.17 | 19.15 → 19.17 | 39.73 → 37.91 | 53.88 → 42.74 | 8.32 → 0.10 |
+| 17 | 4096 | 6.92 → 5.81 | 23.57 → 19.16 | 108.16 → 71.27 | 91.43 → 73.94 | 128.38 → 0.14 |
+| 17 | 8192 | 9.14 → 7.18 | 24.82 → 20.98 | 156.81 → 112.39 | 155.27 → 107.18 | 256.38 → 0.13 |
+| 17 | 8193 | 8.99 → 4.84 | 24.83 → 18.75 | 155.10 → 115.63 | 151.26 → 112.71 | 256.41 → 48.22 |
+| 17 | 65536 | 48.00 → 9.69 | 72.05 → 36.17 | 1095.47 → 816.14 | 803.01 → 643.58 | 2048.38 → 320.25 |
+| 17 | 1000000 | 604.82 → 21.09 | 632.38 → 58.25 | 13113.96 → 9879.42 | 12234.49 → 8934.81 | 31250.38 → 3971.17 |
+| 21 | 256 | 4.80 → 4.40 | 25.62 → 22.11 | 52.72 → 44.59 | 66.31 → 46.52 | 8.40 → 0.14 |
+| 21 | 4096 | 8.85 → 7.05 | 36.84 → 30.10 | 125.84 → 97.63 | 143.44 → 96.04 | 128.42 → 0.19 |
+| 21 | 8192 | 12.09 → 9.94 | 36.87 → 32.31 | 209.88 → 160.57 | 220.71 → 155.63 | 256.42 → 0.18 |
+| 21 | 8193 | 11.51 → 6.74 | 36.62 → 29.35 | 216.62 → 154.97 | 216.65 → 158.11 | 256.46 → 48.27 |
+| 21 | 65536 | 51.78 → 16.06 | 91.38 → 54.38 | 931.70 → 936.15 | 832.44 → 909.04 | 2048.46 → 320.31 |
+| 21 | 1000000 | 628.87 → 21.60 | 664.78 → 89.50 | 14104.19 → 10979.89 | 13292.07 → 10236.14 | 31250.84 → 3971.28 |
+| 25 | 256 | 5.61 → 5.56 | 27.55 → 23.48 | 53.78 → 46.73 | 82.48 → 65.79 | 8.41 → 0.17 |
+| 25 | 4096 | 8.92 → 9.74 | 34.03 → 32.52 | 114.37 → 98.36 | 129.65 → 115.69 | 128.44 → 0.20 |
+| 25 | 8192 | 14.15 → 13.78 | 39.99 → 36.89 | 178.26 → 142.37 | 179.75 → 153.01 | 256.44 → 0.20 |
+| 25 | 8193 | 13.58 → 8.24 | 37.49 → 30.92 | 169.11 → 139.77 | 173.28 → 154.55 | 256.47 → 48.29 |
+| 25 | 65536 | 65.34 → 17.06 | 101.53 → 55.86 | 1162.29 → 723.32 | 977.27 → 674.87 | 2048.46 → 320.32 |
+| 25 | 1000000 | 725.81 → 29.25 | 772.38 → 82.38 | 17342.10 → 11606.85 | 15894.46 → 10525.55 | 31250.82 → 3971.28 |
+
+At one million pending frames, the interrupt call exceeded 100× in all nine blocks versus the original implementation. Observing the replacement took 22.82–34.30× less time by the mean block ratios. The original version allocated about 31250 KiB per cycle. The complete Java 21 cycle took 4.5% longer at a million and 30.3% longer at 65536. At 256 the mean reply ratios were only 1.06–1.16×. The workload exercises one blocked processor with no outstanding asynchronous cancellation actions. No network or application throughput claim follows.
+
+After the JMH builds below, use the following commands for the original kernel and the two reset comparisons. Collect all three comparisons with Java 17. To collect on another supported JDK, select it on PATH, change the output names and set `--java`.
+
+```sh
+git worktree add --detach reports/local/session-reset-initial fbfa5b05087ab76dcefd14d76c42aabc631a9540
+(cd reports/local/session-reset-initial && ./mvnw -B -ntp -pl ominicat-core -am -DskipTests clean package)
+for j in 17 21 25; do
+  python3 scripts/session_resets.py reports/performance-audit/session-reset-2027-01-02/java"$j".json --java "$j"
+  python3 scripts/session_resets.py reports/performance-audit/session-reset-2027-01-02/initial"$j".json --initial --java "$j"
+done
+python3 scripts/session_resets.py reports/local/reset-increment.json --collect reports/local/session-reset-base
+python3 scripts/session_resets.py reports/local/reset-complete.json --initial --collect reports/local/session-reset-initial
+git worktree add --detach reports/local/session-reset-contiguous HEAD
+(
+  cd reports/local/session-reset-contiguous
+  file=ominicat-core/src/main/java/io/ominicat/core/SessionQueue.java
+  git show 6dcb649011434dd5559f5a1b1c378a70827f9415:"$file" > "$file"
+  git apply --unidiff-zero reports/performance-audit/session-reset-2027-01-02/contiguous/contiguous.patch
+  ./mvnw -B -ntp -DskipTests clean package
+  python3 scripts/session_resets.py ../reset-contiguous.json --collect ../session-reset-base
+)
+```
+
+```sh
+git worktree add --detach reports/local/session-reset-base 6dcb649011434dd5559f5a1b1c378a70827f9415
+(cd reports/local/session-reset-base && ./mvnw -B -ntp -pl ominicat-server -am -DskipTests clean package)
+./mvnw -B -ntp -DskipTests clean package
+python3 scripts/paired_workload.py reports/local/session-reset.json --base reports/local/session-reset-base --collect session-reset
+python3 scripts/paired_workload.py reports/performance-audit/session-reset-2027-01-02/paired.json
+```
+
 ## Remaining optimization candidates
 
 For changes to the write group limits, repeat the [burst and interrupt comparisons](#ordered-websocket-write-groups) under target concurrency. Include slow readers and measure single-frame tails.
