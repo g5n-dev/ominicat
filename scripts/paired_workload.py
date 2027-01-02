@@ -490,6 +490,16 @@ WORKLOADS['audio-fields'] = dict(
     variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InlineMedia.java',
     shared=[*CONTROL_SOURCES, TRANSPORT + 'InboundFrames.java', TRANSPORT + 'ControlFrames.java',
             TRANSPORT + 'JsonBytes.java', TRANSPORT + 'PlainTranscript.java'], extra=TRANSPORT + 'PlainFields.java')
+WORKLOADS['media-scan'] = dict(
+    fixture='WireDecodeProbe', method='read', parameter='scenario',
+    scenarios=['audio-640', 'audio-positioned', 'audio-3840', 'audio-48k', 'image-64k', 'image-512k',
+               'image-studio', 'image-escaped', 'image-unicode', 'image-extra', 'image-moved',
+               'image-studio-extra', 'image-studio-note', 'image-envelope', 'text-64k',
+               'transcript', 'turn-end'],
+    variants={'A': 'inbound', 'B': 'inbound'}, source=TRANSPORT + 'InlineMedia.java',
+    shared=[*CONTROL_SOURCES, TRANSPORT + 'ControlFrames.java', TRANSPORT + 'JsonBytes.java',
+            TRANSPORT + 'PlainFields.java', TRANSPORT + 'PlainTranscript.java'],
+    changed=[TRANSPORT + 'InboundFrames.java'])
 WORKLOADS['control-write'] = dict(
     fixture='WireEncodeProbe', method='message', parameter='scenario', scenarios=[*CONTROL_CASES, 'speech-started'],
     variants={'A': 'encoded', 'B': 'encoded'}, source=TRANSPORT + 'OutboundFrames.java',
@@ -617,7 +627,7 @@ def schedule(spec):
 
 
 def source_files(spec, side):
-    paths = [spec['source'], *spec.get('shared', [])]
+    paths = [spec['source'], *spec.get('shared', []), *spec.get('changed', [])]
     if side == 'A':
         paths.extend(spec.get('removed', []))
     if side == 'B':

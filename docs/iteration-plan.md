@@ -873,6 +873,10 @@ Java 17 coverage and SBOM passed 987 tests and 512 stress seeds. Java 21 and 25 
 
 Java 17 passed 991 tests under coverage and SBOM with 512 seeds. Java 21 and 25 passed 222 and 222 targeted tests. Each JDK also passed 32768 seeds with 33554432 callback operations.
 
+## Locating the end of inline media
+
+[Inline media](performance-audit.md#locating-the-end-of-inline-media) checks escapes and the closing quote together on contiguous buffers. Across 204 JVMs both 640-byte PCM layouts reached 1.15× and 64 KiB images reached 1.30×. Two runs with 786432 verified WebSocket exchanges put images at 1.03× on average and short audio near parity. Watch the extra 32–41 B on small packets before adding more per-frame state. Java 17 passed 995 coverage and SBOM tests with 512 stress seeds. Java 21 and 25 passed 185 and 185 focused checks. Each runtime also ran 65536 seeded codec comparisons.
+
 ## Ready queue
 
 ### Temporal and annotation semantics

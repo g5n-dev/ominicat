@@ -29,7 +29,8 @@ public class WireDecodeProbe {
             "start", "turn-end", "end", "interrupt", "interrupt-envelope", "spaced",
             "transcript-short", "transcript-studio", "transcript-legacy", "transcript-caption",
             "transcript-escape", "transcript-large", "transcript-extra", "transcript-envelope",
-            "audio-positioned", "audio-extra", "audio-escaped", "audio-track"})
+            "audio-positioned", "audio-extra", "audio-escaped", "audio-track", "image-unicode", "image-extra",
+            "image-studio-extra", "image-studio-note", "image-moved"})
     public String scenario;
     @Param({"legacy", "inbound"}) public String mode;
     private Object wire, content;
@@ -87,7 +88,8 @@ public class WireDecodeProbe {
             case "audio-640" -> new Frame.Audio(payload(640), 16000, 1);
             case "audio-3840" -> new Frame.Audio(payload(3840), 16000, 1);
             case "audio-48k" -> new Frame.Audio(payload(48000), 24000, 1);
-            case "image-64k", "image-studio", "image-escaped" -> new Frame.Image(payload(65536), "image/png");
+            case "image-64k", "image-studio", "image-escaped", "image-unicode", "image-extra",
+                    "image-studio-extra", "image-studio-note", "image-moved" -> new Frame.Image(payload(65536), "image/png");
             case "image-512k" -> new Frame.Image(payload(524288), "image/jpeg");
             case "image-envelope" -> new FrameEnvelope(new Frame.Image(payload(65536), "image/png"),
                     "a", "session", "t", "c", "", 1, 2, 3);
@@ -107,7 +109,7 @@ public class WireDecodeProbe {
         if ("transcript-extra".equals(scenario)) json = json.substring(0, json.length() - 1) + ",\"extra\":null}";
         if ("audio-extra".equals(scenario)) json = json.substring(0, json.length() - 1) + ",\"extra\":true}";
         if ("spaced".equals(scenario)) json = "{ \"type\": \"interrupt\" }";
-        if ("image-studio".equals(scenario)) {
+        if (scenario.startsWith("image-studio")) {
             var image = (Frame.Image) expected;
             var data = new byte[image.data().remaining()];
             image.data().get(data);
@@ -115,6 +117,20 @@ public class WireDecodeProbe {
                     + java.util.Base64.getEncoder().encodeToString(data) + "\"}";
         }
         if ("image-escaped".equals(scenario)) json = json.replace("image/png", "image\\/png");
+        if ("image-unicode".equals(scenario)) {
+            int at = json.indexOf("\"data\":\"") + 16;
+            String code = String.format(java.util.Locale.ROOT, "\\u%04x", (int) json.charAt(at));
+            json = json.substring(0, at) + code + json.substring(at + 1);
+        }
+        if ("image-moved".equals(scenario)) {
+            int at = json.indexOf(",\"mimeType\"");
+            json = json.substring(0, at) + ",\"extra\":\"" + "q".repeat(5001) + "\"" + json.substring(at);
+        }
+        if ("image-extra".equals(scenario) || "image-studio-extra".equals(scenario)
+                || "image-studio-note".equals(scenario)) {
+            int width = "image-studio-note".equals(scenario) ? 5001 : 5000;
+            json = json.substring(0, json.length() - 1) + ",\"extra\":\"" + "q".repeat(width) + "\"}";
+        }
         if ("many-values".equals(scenario)) {
             json = "{\"extra\":[" + "\"v\",".repeat(16_384) + "null]," + json.substring(1);
         }

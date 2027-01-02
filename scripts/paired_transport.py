@@ -397,6 +397,13 @@ WORKLOADS['callback-base'] = dict(
                                                      'DeadlineStage', 'InboundFrames', 'OutboundFrames', 'WriteDeadline',
                                                      'PipelineAssembly', 'PlainText', 'ControlFrames', 'ServerCapacity',
                                                      'ServerMetrics')]])
+_MEDIA_CHANGED = [TRANSPORT + 'InlineMedia.java', TRANSPORT + 'InboundFrames.java']
+WORKLOADS['media-delivery'] = dict(
+    WORKLOADS['configured-long'],
+    cases={'quiet': 1, 'voice': 1, 'image': 1, 'conversation': 3},
+    shared=[p for p in _SHORT['shared'] + _SHORT['changed'] + _SHORT['added']
+            if p not in _MEDIA_CHANGED] + [CORE + 'CancellationActions.java', TRANSPORT + 'PlainFields.java'],
+    changed=_MEDIA_CHANGED, added=[])
 WORKLOADS['idle-tail'] = dict(WORKLOADS['drain-late'], warmup=512, samples=4096,
                               cases={'sixteen': 4}, flags=['drain-tail'])
 
